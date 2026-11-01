@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,6 +20,7 @@ pytestmark = pytest.mark.live
 RUNNING_SPEED = 0.15  # tiles per tick
 TICKS_PER_ORE = 120  # iron ore mining time 1 s at the character's mining speed 0.5
 TICKS_PER_GEAR = 30  # iron-gear-wheel takes 0.5 s
+MOD_DIR = Path(__file__).resolve().parents[2] / "mod" / "factobot"
 
 # A flat, empty lab around the origin, so every test builds exactly what it needs.
 LAB = """
@@ -252,6 +255,42 @@ def test_crafts_finish_in_queue_order_at_their_craft_time(world: World) -> None:
     world.run_to_tick(started + 4 * (TICKS_PER_GEAR + 1) + 2)
     assert job(world, belts["id"])["state"] == "done"
     assert world.lua("storage.agent.character.get_item_count('transport-belt')") == 2
+
+
+def test_a_craft_finished_just_before_a_0_2_0_save_still_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The current mod labelled 0.2.0, with storage put in 0.2.0's shape, so
+    # loading the save with the real mod runs the migration.
+    old_mod = tmp_path / "factobot"
+    shutil.copytree(MOD_DIR, old_mod)
+    info = json.loads((old_mod / "info.json").read_text())
+    (old_mod / "info.json").write_text(json.dumps({**info, "version": "0.2.0"}))
+    run_dir = tmp_path / "run"
+
+    monkeypatch.setenv("FACTOBOT_MOD_DIR", os.fspath(old_mod))
+    with start_world(seed=1, run_dir=run_dir) as world:
+        world.pause()
+        give(world, "iron-plate", 6)
+        craft = world.agent.call("craft", {"recipe": "iron-gear-wheel", "count": 3})
+        # on_tick counts before the tick's crafting, so on the tick the first
+        # gear finishes the count taken at the last look is one ahead of the
+        # queue. Save then, as 0.2.0 would have: a count, no queue.
+        actual = "storage.agent.character.crafting_queue[1].count"
+        while world.lua(actual) == 3:
+            world.run_ticks(1)
+        assert world.lua(actual) == 2
+        assert world.lua("storage.agent.crafts.queue[1].count") == 3
+        assert world.lua("storage.agent.crafts.completed") == 0
+        world.lua("local crafts = storage.agent.crafts crafts.queued = 3 crafts.queue = nil")
+    monkeypatch.delenv("FACTOBOT_MOD_DIR")
+
+    with start_world(run_dir=run_dir) as world:
+        world.pause()
+        assert world.lua("storage.agent.crafts.completed") == 1
+        world.run_ticks(3 * (TICKS_PER_GEAR + 1))
+        assert job(world, craft["id"])["state"] == "done"
+        assert world.lua("storage.agent.character.get_item_count('iron-gear-wheel')") == 3
 
 
 @pytest.mark.parametrize(

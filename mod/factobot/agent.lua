@@ -1334,6 +1334,27 @@ local function count_completed_crafts(character)
   crafts.queue = queue
 end
 
+-- A save from 0.2.0 kept only the number of crafts queued at the last look,
+-- and on_tick counts before the tick's crafting runs, so a craft that
+-- finished since is in that number but not in the queue. Count it as
+-- finished, crediting the queue's head recipe (0.2.0 didn't store which one
+-- it was), then keep the queue itself from here on.
+function M.migrate_crafts()
+  local s = storage.agent
+  local crafts = s.crafts
+  local character = s.character
+  local queue = (character and character.valid) and queue_snapshot(character) or {}
+  local finished = (crafts.queued or 0) - total_crafts(queue)
+  if finished > 0 then
+    crafts.completed = crafts.completed + finished
+    if queue[1] then
+      credit_crafts(character, queue[1].recipe, finished)
+    end
+  end
+  crafts.queue = queue
+  crafts.queued = nil
+end
+
 local function missing_ingredients(character, recipe)
   local parts = {}
   for _, ingredient in pairs(recipe.ingredients) do
