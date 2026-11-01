@@ -2,11 +2,15 @@
 
 A benchmark where AI agents play Factorio through a command line: they read game state, walk, mine, craft, build and research under the same limits a human player has, while the game runs in real time.
 
-Status: early development. The daemon starts a pinned Factorio headless server with the factobot mod, and `fac status` reports live game state through it. The action and observation commands, the Inspect AI tasks and the scoring come next; `docs/decisions.md` has the plan.
+Status: early development. The daemon starts a pinned Factorio headless server with the factobot mod. The agent has a body and can look around (`fac observe`, `fac map`), walk, mine and hand-craft, with the game's own speeds, reach and craft times. Building, research, the Inspect AI tasks and the scoring come next; `docs/decisions.md` has the plan.
 
 ```console
-$ fac status
-{"id":1,"ok":true,"result":{"daemon":{"protocol":1,"version":"0.1.0"},"game":{"connected_players":0,"game_version":"2.1.24","mod_version":"0.1.0","speed":1,"tick":165,"tick_paused":false}},"v":1}
+$ fac walk -38.5,-2.5 --wait
+{"id":1,"ok":true,"result":{"distance_walked":38.31,"ended_tick":276,"id":1,"kind":"walk","position":{"x":-37.31,"y":-2.43},"started_tick":17,"state":"done","target":{"x":-38.5,"y":-2.5}},"v":1}
+$ fac mine -38.5,-2.5 --count 2 --wait
+{"id":1,"ok":true,"result":{"count":2,"ended_tick":520,"id":2,"kind":"mine","mined":[{"count":2,"name":"iron-ore"}],"started_tick":278,"state":"done","target":{"name":"iron-ore","position":{"x":-38.5,"y":-2.5}}},"v":1}
+$ fac craft iron-gear-wheel --count 5
+{"error":{"code":"rejected","message":"can hand-craft 4 iron-gear-wheel right now, not 5; one craft needs iron-plate 2 (have 8)"},"id":1,"ok":false,"v":1}
 ```
 
 ## How it fits together

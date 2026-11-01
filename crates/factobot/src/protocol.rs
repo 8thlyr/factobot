@@ -42,8 +42,11 @@ pub enum ErrorCode {
     /// The request was not valid protocol JSON or used another version.
     BadRequest,
     UnknownMethod,
-    /// The game rejected the call or the mod raised an error.
+    /// The game or the factobot mod failed to run the call.
     GameError,
+    /// The game's rules forbid the action: out of reach, recipe locked,
+    /// missing ingredients, nothing to mine. The message says why.
+    Rejected,
     /// The daemon could not reach the game.
     Unavailable,
 }

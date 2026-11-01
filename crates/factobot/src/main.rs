@@ -9,12 +9,17 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::server::ServerConfig;
 
 /// Play Factorio from the command line. Every command prints one JSON object
 /// on stdout: `{"ok": true, "result": ...}` or `{"ok": false, "error": ...}`.
+///
+/// The game runs in real time and does not wait for you. Positions are map
+/// tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`
+/// and `craft` start a job and return at once; follow it with `fac job ID`,
+/// or pass `--wait` to block until it ends.
 #[derive(Parser)]
 #[command(name = "fac", version)]
 struct Cli {
@@ -33,6 +38,77 @@ enum Command {
     /// Show the daemon and game state: game tick, versions, connected players.
     #[command(after_help = "Examples:\n  fac status\n  fac status | jq .result.game.tick")]
     Status,
+    /// What the agent sees around itself: position, reach, inventory,
+    /// crafting queue, running jobs, nearby entities and resources.
+    #[command(after_help = "Examples:\n  fac observe\n  fac observe --radius 24")]
+    Observe {
+        /// How far to look, in tiles (1 to 32).
+        #[arg(long, default_value_t = 10.0, value_parser = parse_finite)]
+        radius: f64,
+    },
+    /// Resource patches on the explored map, nearest first: ore, stone,
+    /// coal, oil. Walking reveals the area around the agent.
+    #[command(after_help = "Examples:\n  fac map")]
+    Map,
+    /// Walk to a position along a planned route, at running speed. One walk
+    /// goes at most 500 tiles.
+    #[command(
+        after_help = "Examples:\n  fac walk 12,-30\n  fac walk 12,-30 --within 2 --wait\n\nA new walk or mine replaces the running one."
+    )]
+    Walk {
+        /// Destination as X,Y.
+        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
+        to: (f64, f64),
+        /// Stop once this close to the destination, in tiles (0 to 10).
+        /// Use it to walk up to something solid, like a tree.
+        #[arg(long, default_value_t = 1.0, value_parser = parse_finite)]
+        within: f64,
+        #[command(flatten)]
+        wait: WaitArg,
+    },
+    /// Mine the resource, tree or rock at a position. It must be in reach:
+    /// see `reach` in `fac observe`.
+    #[command(
+        after_help = "Examples:\n  fac mine -74.5,-6.5 --count 10 --wait\n  fac mine 11.3,-58.6            # a tree: mines it down\n\nA new walk or mine replaces the running one."
+    )]
+    Mine {
+        /// Position as X,Y.
+        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
+        at: (f64, f64),
+        /// Units to take from a resource tile (trees and rocks always come
+        /// down whole).
+        #[arg(long, default_value_t = 1)]
+        count: u32,
+        #[command(flatten)]
+        wait: WaitArg,
+    },
+    /// Hand-craft items. Ingredients leave the inventory at once; missing
+    /// intermediates are crafted first. Crafting runs alongside walking
+    /// and mining.
+    #[command(
+        after_help = "Examples:\n  fac craft iron-gear-wheel --count 4\n  fac craft stone-furnace --wait"
+    )]
+    Craft {
+        /// Recipe name, e.g. iron-gear-wheel.
+        recipe: String,
+        #[arg(long, default_value_t = 1)]
+        count: u32,
+        #[command(flatten)]
+        wait: WaitArg,
+    },
+    /// Show a job, or wait for it to end.
+    #[command(after_help = "Examples:\n  fac job 3\n  fac job 3 --wait 30")]
+    Job {
+        id: u64,
+        #[command(flatten)]
+        wait: WaitArg,
+    },
+    /// List running jobs.
+    #[command(after_help = "Examples:\n  fac jobs")]
+    Jobs,
+    /// Stop a running walk or mine job.
+    #[command(after_help = "Examples:\n  fac cancel 3")]
+    Cancel { id: u64 },
     /// Run the daemon in the foreground: start a headless server, then serve
     /// agent commands until SIGINT or SIGTERM. Harness use only.
     #[command(
@@ -72,6 +148,14 @@ enum Command {
     /// Harness debug tools on the dev socket. Agents do not get this socket.
     #[command(hide = true, subcommand)]
     Dev(DevCommand),
+}
+
+#[derive(clap::Args)]
+struct WaitArg {
+    /// Block until the job ends, at most this many seconds of real time
+    /// (default 60, up to 600). The game keeps running while you wait.
+    #[arg(long, num_args = 0..=1, default_missing_value = "60", value_parser = parse_finite)]
+    wait: Option<f64>,
 }
 
 #[derive(Subcommand)]
@@ -163,6 +247,42 @@ async fn main() -> ExitCode {
             }
         }
         Command::Status => agent_call(&cli.socket, "status", Value::Null).await,
+        Command::Observe { radius } => {
+            agent_call(&cli.socket, "observe", json!({ "radius": radius })).await
+        }
+        Command::Map => agent_call(&cli.socket, "map", Value::Null).await,
+        Command::Walk {
+            to: (x, y),
+            within,
+            wait,
+        } => {
+            let params = json!({ "x": x, "y": y, "within": within });
+            job_call(&cli.socket, "walk", params, wait.wait).await
+        }
+        Command::Mine {
+            at: (x, y),
+            count,
+            wait,
+        } => {
+            let params = json!({ "x": x, "y": y, "count": count });
+            job_call(&cli.socket, "mine", params, wait.wait).await
+        }
+        Command::Craft {
+            recipe,
+            count,
+            wait,
+        } => {
+            let params = json!({ "recipe": recipe, "count": count });
+            job_call(&cli.socket, "craft", params, wait.wait).await
+        }
+        Command::Job { id, wait } => match wait.wait {
+            Some(timeout) => {
+                agent_call(&cli.socket, "wait", json!({ "id": id, "timeout": timeout })).await
+            }
+            None => agent_call(&cli.socket, "job", json!({ "id": id })).await,
+        },
+        Command::Jobs => agent_call(&cli.socket, "jobs", Value::Null).await,
+        Command::Cancel { id } => agent_call(&cli.socket, "cancel", json!({ "id": id })).await,
         Command::Dev(command) => {
             let socket = dev_socket(&cli.socket, cli.dev_socket);
             let (method, params) = match command {
@@ -231,15 +351,39 @@ fn parse_size(text: &str) -> Result<(u32, u32), String> {
     }
 }
 
+/// Start a job, then with `--wait` block until it ends and print the job.
+async fn job_call(
+    socket: &std::path::Path,
+    method: &str,
+    params: Value,
+    wait: Option<f64>,
+) -> ExitCode {
+    let Some(timeout) = wait else {
+        return agent_call(socket, method, params).await;
+    };
+    let started = client::call(socket, method, params).await;
+    let id = match &started {
+        Ok(response) if response.ok => response.result.as_ref().and_then(|job| job["id"].as_u64()),
+        _ => None,
+    };
+    match id {
+        Some(id) => agent_call(socket, "wait", json!({ "id": id, "timeout": timeout })).await,
+        None => print_response(started),
+    }
+}
+
 async fn agent_call(socket: &std::path::Path, method: &str, params: Value) -> ExitCode {
-    let response = client::call(socket, method, params).await;
+    print_response(client::call(socket, method, params).await)
+}
+
+fn print_response(response: anyhow::Result<protocol::Response>) -> ExitCode {
     let (body, ok) = match response {
         Ok(response) => {
             let ok = response.ok;
             (serde_json::to_value(&response), ok)
         }
         Err(err) => (
-            Ok(serde_json::json!({
+            Ok(json!({
                 "ok": false,
                 "error": {"code": "unavailable", "message": format!("{err:#}")},
             })),
