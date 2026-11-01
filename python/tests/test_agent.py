@@ -619,6 +619,13 @@ def test_inspect_sees_32_tiles(world: World) -> None:
     assert "you can see 32 tiles" in rejected(world, "inspect", {"x": 32.5, "y": 0.5})
 
 
+def test_inspect_names_a_diagonal_direction(world: World) -> None:
+    put(world, "straight-rail", 4, 2, ", direction=defines.direction.northeast")
+
+    assert world.lua("game.surfaces[1].find_entity('straight-rail', {4, 2}).direction") == 2
+    assert world.agent.call("inspect", {"x": 4, "y": 2})["direction"] == "northeast"
+
+
 def test_mining_a_building_returns_it_with_what_it_holds(world: World) -> None:
     give(world, "stone-furnace", 2)
     give(world, "iron-ore", 5)
