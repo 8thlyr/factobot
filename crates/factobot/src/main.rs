@@ -3,6 +3,7 @@ mod daemon;
 mod protocol;
 mod rcon;
 mod server;
+mod viewer;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -36,7 +37,7 @@ enum Command {
     /// agent commands until SIGINT or SIGTERM. Harness use only.
     #[command(
         hide = true,
-        after_help = "Examples:\n  fac daemon\n  fac daemon --seed 42\n  fac daemon --save tests/worlds/start.zip\n  fac daemon --run-dir /tmp/fb-1 --rcon-port 27016 --game-port 34198 --socket /tmp/fb-1/fac.sock"
+        after_help = "Examples:\n  fac daemon\n  fac daemon --seed 42 --camera\n  fac daemon --seed 42 --viewer          # watch in a window on $DISPLAY\n  fac daemon --save tests/worlds/start.zip\n  fac daemon --run-dir /tmp/fb-1 --rcon-port 27016 --game-port 34198 --socket /tmp/fb-1/fac.sock"
     )]
     Daemon {
         /// Extracted Factorio headless build.
@@ -58,6 +59,15 @@ enum Command {
         /// Start from a copy of this save (only used when the run directory has no save).
         #[arg(long)]
         save: Option<PathBuf>,
+        /// Keep a spectator client on a private Xvfb display for `fac dev screenshot`.
+        #[arg(long)]
+        camera: bool,
+        /// Keep a spectator client open in a window on the current display.
+        #[arg(long)]
+        viewer: bool,
+        /// Extracted graphical Factorio build, for --camera and --viewer.
+        #[arg(long, env = "FACTOBOT_CLIENT_DIR", default_value_os_t = default_client_dir())]
+        client_dir: PathBuf,
     },
     /// Harness debug tools on the dev socket. Agents do not get this socket.
     #[command(hide = true, subcommand)]
@@ -81,6 +91,24 @@ enum DevCommand {
     /// Deterministic fingerprint of every entity on the map, with the tick.
     #[command(after_help = "Examples:\n  fac dev hash")]
     Hash,
+    /// Render part of the map to a PNG with the camera client (daemon needs
+    /// --camera). Coordinates are map tiles; zoom 1 is the game's default.
+    #[command(
+        after_help = "Examples:\n  fac dev screenshot\n  fac dev screenshot --at 10,-4 --zoom 0.5 --size 1920x1080 -o /tmp/base.png"
+    )]
+    Screenshot {
+        /// Map position at the centre of the image, as X,Y.
+        #[arg(long, default_value = "0,0", value_parser = parse_pair)]
+        at: (f64, f64),
+        #[arg(long, default_value_t = 1.0, value_parser = parse_finite)]
+        zoom: f64,
+        /// Image size in pixels, as WIDTHxHEIGHT.
+        #[arg(long, default_value = "1280x720", value_parser = parse_size)]
+        size: (u32, u32),
+        /// Where to write the PNG [default: <run dir>/screenshots/].
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
 }
 
 #[tokio::main]
@@ -99,6 +127,9 @@ async fn main() -> ExitCode {
             rcon_port,
             seed,
             save,
+            camera,
+            viewer,
+            client_dir,
         } => {
             let config = ServerConfig {
                 factorio_dir,
@@ -109,11 +140,21 @@ async fn main() -> ExitCode {
                 seed,
                 initial_save: save,
             };
+            let viewers = daemon::Viewers {
+                client_dir,
+                kinds: [
+                    (camera, viewer::Kind::Camera),
+                    (viewer, viewer::Kind::Viewer),
+                ]
+                .into_iter()
+                .filter_map(|(on, kind)| on.then_some(kind))
+                .collect(),
+            };
             let sockets = daemon::Sockets {
                 dev: dev_socket(&cli.socket, cli.dev_socket),
                 agent: cli.socket,
             };
-            match daemon::run(config, sockets).await {
+            match daemon::run(config, viewers, sockets).await {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("fac daemon: {err:#}");
@@ -145,6 +186,21 @@ async fn main() -> ExitCode {
                     ("snapshot", serde_json::json!({ "path": path }))
                 }
                 DevCommand::Hash => ("world_hash", Value::Null),
+                DevCommand::Screenshot {
+                    at: (x, y),
+                    zoom,
+                    size: (width, height),
+                    output,
+                } => {
+                    let output = output.map(|path| std::path::absolute(&path).unwrap_or(path));
+                    (
+                        "screenshot",
+                        serde_json::json!({
+                            "x": x, "y": y, "zoom": zoom,
+                            "width": width, "height": height, "path": output,
+                        }),
+                    )
+                }
             };
             agent_call(&socket, method, params).await
         }
@@ -153,6 +209,26 @@ async fn main() -> ExitCode {
 
 fn dev_socket(agent: &std::path::Path, explicit: Option<PathBuf>) -> PathBuf {
     explicit.unwrap_or_else(|| agent.with_file_name("dev.sock"))
+}
+
+fn parse_finite(text: &str) -> Result<f64, String> {
+    match text.trim().parse::<f64>() {
+        Ok(value) if value.is_finite() => Ok(value),
+        _ => Err(format!("expected a finite number, got {text:?}")),
+    }
+}
+
+fn parse_pair(text: &str) -> Result<(f64, f64), String> {
+    let (a, b) = text.split_once(',').ok_or("expected X,Y")?;
+    Ok((parse_finite(a)?, parse_finite(b)?))
+}
+
+fn parse_size(text: &str) -> Result<(u32, u32), String> {
+    let (w, h) = text.split_once('x').ok_or("expected WIDTHxHEIGHT")?;
+    match (w.parse(), h.parse()) {
+        (Ok(w), Ok(h)) => Ok((w, h)),
+        _ => Err(format!("expected WIDTHxHEIGHT, got {text:?}")),
+    }
 }
 
 async fn agent_call(socket: &std::path::Path, method: &str, params: Value) -> ExitCode {
@@ -198,14 +274,24 @@ fn whoami() -> String {
 
 /// `FACTORIO_VERSION` comes from mise.toml, read at runtime or else baked in
 /// when `fac` was built under mise.
-fn default_factorio_dir() -> PathBuf {
-    let version = std::env::var("FACTORIO_VERSION")
+fn factorio_version() -> String {
+    std::env::var("FACTORIO_VERSION")
         .ok()
         .or(option_env!("FACTORIO_VERSION").map(str::to_owned))
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn default_factorio_dir() -> PathBuf {
     data_home("XDG_CACHE_HOME", ".cache")
         .join("factobot/factorio")
-        .join(version)
+        .join(factorio_version())
+}
+
+/// Where `scripts/fetch-factorio --client` puts the graphical build.
+fn default_client_dir() -> PathBuf {
+    data_home("XDG_CACHE_HOME", ".cache")
+        .join("factobot/factorio")
+        .join(format!("{}-client", factorio_version()))
 }
 
 fn default_run_dir() -> PathBuf {

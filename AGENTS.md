@@ -15,6 +15,8 @@ Observe the game; never infer its state from your own code. `docs/development.md
 
 - **Test worlds** (`factobot.harness.start_world`): set up the exact situation with Lua, step to exact ticks with `run_to_tick`, then assert on what the game reports. Every new agent command gets a live test built this way, covering the limits it must enforce as well as the happy path.
 - **`fac dev lua`** answers "what is actually in the world now" during development; `fac dev reload` loads mod edits without losing the world.
+- **Screenshots** (`World.screenshot` with `start_world(camera=True)`, or `fac dev screenshot`): after any change that builds or moves things, render the area and read the PNG. Positions, directions and belt layouts are easy to get subtly wrong in code and obvious in a picture.
+- **Playtests** (`mise run playtest -- playtests/<task>.md`): once a command works, check that an agent finds and uses it correctly from `--help` alone, and fix the help text or error messages it stumbles on.
 - **`calls.jsonl`** in the run directory shows every call and the tick it landed on when a run misbehaves.
 - **`fac dev hash`** must agree across two runs with the same seed and inputs; a command that breaks that is nondeterministic.
 

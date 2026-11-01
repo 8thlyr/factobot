@@ -50,12 +50,20 @@ description = "Unit tests (no game needed)"
 run = "cargo test --workspace --locked"
 
 [tasks.test-live]
-description = "End-to-end tests: Python client -> fac daemon -> headless server -> mod"
+description = "End-to-end tests: Python client -> fac daemon -> headless server -> mod (camera tests need the graphical client)"
 depends = ["fetch-factorio"]
 run = [
   "cargo build --locked",
   "uv run --project python pytest python -m live",
 ]
+
+[tasks.dev]
+description = "Persistent dev world with a viewer window on this display and a camera; SEED=n picks the map"
+run = "cargo build && target/debug/fac daemon --viewer --camera --seed ${SEED:-1}"
+
+[tasks.playtest]
+description = "Run Claude Code against a fresh world with only fac: mise run playtest -- playtests/smoke.md"
+run = "cargo build --locked && FACTOBOT_FAC=$PWD/target/debug/fac uv run --project python python -m factobot.playtest"
 
 [tasks.check]
 description = "Everything CI runs"

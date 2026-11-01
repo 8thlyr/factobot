@@ -62,6 +62,60 @@ function methods.world_hash()
   return { tick = game.tick, entities = count, hash = string.format("%08x", sum) }
 end
 
+-- Players named `factobot-*` are the harness's camera and viewer clients.
+-- They watch without a body: no character, no inventory use, so connecting
+-- them never changes the world.
+local function make_spectator(player)
+  if not (player and player.name:find("^factobot%-")) then
+    return
+  end
+  local body = player.character or player.cutscene_character
+  player.set_controller({ type = defines.controllers.spectator })
+  if body and body.valid then
+    body.destroy()
+  end
+end
+
+script.on_event(defines.events.on_player_joined_game, function(event)
+  make_spectator(game.get_player(event.player_index))
+end)
+
+-- Freeplay sets up the world when the first player is created: it builds
+-- the crash site wreck, charts the starting area and plays an intro. That
+-- would make the world depend on whether a camera, a viewer or the agent
+-- joined first, so the benchmark (decision 27) turns the wreck and intro off
+-- and charts the same starting area itself when the map is created. The
+-- wreck's items still go to the player's inventory.
+local CHART_RADIUS = 200 -- freeplay's default chart distance
+
+local function configure_freeplay()
+  local freeplay = remote.interfaces["freeplay"]
+  if not freeplay then
+    return
+  end
+  remote.call("freeplay", "set_skip_intro", true)
+  remote.call("freeplay", "set_disable_crashsite", true)
+end
+
+script.on_init(function()
+  configure_freeplay()
+  local force = game.forces["player"]
+  local surface = game.surfaces[1]
+  local origin = force.get_spawn_position(surface)
+  force.chart(surface, {
+    { origin.x - CHART_RADIUS, origin.y - CHART_RADIUS },
+    { origin.x + CHART_RADIUS, origin.y + CHART_RADIUS },
+  })
+end)
+script.on_configuration_changed(configure_freeplay)
+
+-- Whether a player of this name is connected (the daemon waits on this
+-- after launching a camera or viewer client).
+function methods.player_connected(params)
+  local player = game.get_player(params.name)
+  return player ~= nil and player.connected
+end
+
 local function reply(payload)
   payload.tick = game.tick
   rcon.print(helpers.table_to_json(payload))

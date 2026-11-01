@@ -3,15 +3,18 @@
 //!
 //! - the agent socket, with the agent-facing methods only;
 //! - the dev socket, with those plus harness tools (`lua`, `reload`,
-//!   `snapshot`, `world_hash`). Agents never get this socket.
+//!   `snapshot`, `world_hash`, `screenshot`). Agents never get this socket.
 //!
-//! Every call on either socket is appended to `<run_dir>/calls.jsonl`.
+//! Optionally it also supervises graphical spectator clients (`viewer.rs`):
+//! a camera for screenshots and a window for watching live. Every call on
+//! either socket is appended to `<run_dir>/calls.jsonl`.
 
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -24,6 +27,20 @@ use tokio::sync::Mutex;
 use crate::protocol::{ErrorBody, ErrorCode, PROTOCOL_VERSION, Request, Response};
 use crate::rcon::Rcon;
 use crate::server::{Server, ServerConfig};
+use crate::viewer::{self, Viewer};
+
+/// How long a camera or viewer client may take to load and join.
+const JOIN_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long the camera may take to write a screenshot.
+const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Graphical clients the daemon keeps connected.
+#[derive(Debug, Clone)]
+pub struct Viewers {
+    /// Extracted graphical build: contains `bin/x64/factorio` and `data/`.
+    pub client_dir: PathBuf,
+    pub kinds: Vec<viewer::Kind>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Surface {
@@ -43,12 +60,84 @@ impl Surface {
 struct Game {
     server: Server,
     rcon: Rcon,
+    viewers: Vec<Viewer>,
+}
+
+impl Game {
+    /// Start the server, then each viewer, and wait until every viewer has
+    /// joined as a spectator.
+    async fn start(config: &ServerConfig, viewers: &Viewers) -> Result<Self> {
+        let (server, rcon) = Server::start(config).await?;
+        let mut game = Self {
+            server,
+            rcon,
+            viewers: Vec::new(),
+        };
+        for &kind in &viewers.kinds {
+            let viewer = Viewer::start(
+                kind,
+                &viewers.client_dir,
+                &config.run_dir.join("mods"),
+                &config.run_dir,
+                config.game_port,
+            )
+            .await?;
+            game.viewers.push(viewer);
+            game.wait_until_joined(kind).await?;
+        }
+        Ok(game)
+    }
+
+    async fn wait_until_joined(&mut self, kind: viewer::Kind) -> Result<()> {
+        let name = kind.player_name();
+        let deadline = Instant::now() + JOIN_TIMEOUT;
+        let command = format!("/factobot player_connected {}", json!({ "name": name }));
+        loop {
+            let reply: Value = serde_json::from_str(self.rcon.exec(&command).await?.trim())?;
+            if reply["result"] == Value::Bool(true) {
+                return Ok(());
+            }
+            let viewer = self.viewers.last_mut().expect("viewer just pushed");
+            if let Some(status) = viewer.exit_status() {
+                bail!(
+                    "{name} exited before joining ({status}); see {}",
+                    viewer
+                        .write_dir
+                        .parent()
+                        .unwrap_or(&viewer.write_dir)
+                        .join("client.log")
+                        .display()
+                );
+            }
+            if Instant::now() > deadline {
+                bail!("{name} did not join within {JOIN_TIMEOUT:?}");
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    /// Disconnect the viewers, then save and stop the server.
+    async fn stop(&mut self) -> Result<()> {
+        for viewer in &mut self.viewers {
+            viewer.stop().await;
+        }
+        self.server.stop(Some(&mut self.rcon)).await
+    }
+
+    fn camera_dir(&self) -> Option<PathBuf> {
+        self.viewers
+            .iter()
+            .find(|viewer| viewer.kind == viewer::Kind::Camera)
+            .map(|camera| camera.write_dir.clone())
+    }
 }
 
 struct State {
     config: ServerConfig,
+    viewers: Viewers,
     game: Mutex<Game>,
     calls: std::sync::Mutex<fs::File>,
+    screenshots: AtomicU64,
 }
 
 pub struct Sockets {
@@ -56,7 +145,7 @@ pub struct Sockets {
     pub dev: PathBuf,
 }
 
-pub async fn run(config: ServerConfig, sockets: Sockets) -> Result<()> {
+pub async fn run(config: ServerConfig, viewers: Viewers, sockets: Sockets) -> Result<()> {
     // Install handlers before start-up: it can take a minute, and a signal
     // that hit the default handler would orphan the Factorio child.
     let mut sigint = signal(SignalKind::interrupt())?;
@@ -90,13 +179,13 @@ pub async fn run(config: ServerConfig, sockets: Sockets) -> Result<()> {
     };
 
     let started = tokio::select! {
-        // Dropping the start future kills the child (`kill_on_drop`).
+        // Dropping the start future kills the children (`kill_on_drop`).
         _ = sigint.recv() => None,
         _ = sigterm.recv() => None,
-        started = Server::start(&config) => Some(started),
+        started = Game::start(&config, &viewers) => Some(started),
     };
-    let (server, rcon) = match started {
-        Some(Ok(started)) => started,
+    let game = match started {
+        Some(Ok(game)) => game,
         Some(Err(err)) => {
             remove_sockets();
             return Err(err);
@@ -108,8 +197,10 @@ pub async fn run(config: ServerConfig, sockets: Sockets) -> Result<()> {
     };
     let state = Arc::new(State {
         config,
-        game: Mutex::new(Game { server, rcon }),
+        viewers,
+        game: Mutex::new(game),
         calls: std::sync::Mutex::new(calls),
+        screenshots: AtomicU64::new(0),
     });
     eprintln!(
         "factobot daemon ready on {} (dev: {})",
@@ -126,9 +217,7 @@ pub async fn run(config: ServerConfig, sockets: Sockets) -> Result<()> {
     };
 
     remove_sockets();
-    let mut game = state.game.lock().await;
-    let Game { server, rcon } = &mut *game;
-    server.stop(Some(rcon)).await?;
+    state.game.lock().await.stop().await?;
     outcome
 }
 
@@ -266,6 +355,7 @@ async fn handle(state: &State, surface: Surface, request: &Request) -> Outcome {
             Err(err) => (Err(err), None),
         },
         (Surface::Dev, "world_hash") => split(call_mod(state, "world_hash", &Value::Null).await),
+        (Surface::Dev, "screenshot") => (screenshot(state, &request.params).await, None),
         (Surface::Dev, "lua") => match request.params.get("code").and_then(Value::as_str) {
             Some(code) => split(call_command(state, &format!("/factobot-dev {code}")).await),
             None => (
@@ -317,26 +407,102 @@ fn bad_params(message: &str) -> ErrorBody {
 
 /// Stop the server (it saves on quit), optionally copy the save to
 /// `snapshot`, and start it again from that save with the current mod code.
+/// Viewers disconnect first and rejoin afterwards.
 async fn restart(state: &State, snapshot: Option<&Path>) -> Result<(), ErrorBody> {
     let unavailable = |err: anyhow::Error| ErrorBody {
         code: ErrorCode::Unavailable,
         message: format!("{err:#}"),
     };
     let mut game = state.game.lock().await;
-    let Game { server, rcon } = &mut *game;
-    server.stop(Some(rcon)).await.map_err(unavailable)?;
+    game.stop().await.map_err(unavailable)?;
     // A bad snapshot path must not leave the world down: start the server
     // again whatever the copy did, then report the copy's error.
     let copied = match snapshot {
         Some(path) => copy_save(&state.config.run_dir.join("save.zip"), path),
         None => Ok(()),
     };
-    let (server, rcon) = Server::start(&state.config).await.map_err(unavailable)?;
-    *game = Game { server, rcon };
+    *game = Game::start(&state.config, &state.viewers)
+        .await
+        .map_err(unavailable)?;
     copied.map_err(|err| ErrorBody {
         code: ErrorCode::BadRequest,
         message: format!("{err:#}"),
     })
+}
+
+/// Render part of the map with the camera client and return the PNG path.
+async fn screenshot(state: &State, params: &Value) -> Result<Value, ErrorBody> {
+    let number =
+        |key: &str, default: f64| params.get(key).and_then(Value::as_f64).unwrap_or(default);
+    let (x, y) = (number("x", 0.0), number("y", 0.0));
+    let zoom = number("zoom", 1.0);
+    let (width, height) = (
+        number("width", 1280.0) as u32,
+        number("height", 720.0) as u32,
+    );
+    let sizes_ok = (1..=8192).contains(&width) && (1..=8192).contains(&height);
+    if !sizes_ok || zoom <= 0.0 {
+        return Err(bad_params(
+            "screenshot needs 1-8192 px sizes and a positive zoom",
+        ));
+    }
+    let n = state.screenshots.fetch_add(1, Ordering::Relaxed);
+    let game_path = format!("factobot/shot-{n}.png");
+    let lua = format!(
+        "game.take_screenshot{{player = \"{camera}\", position = {{{x}, {y}}}, \
+         resolution = {{{width}, {height}}}, zoom = {zoom}, path = \"{game_path}\", \
+         show_gui = false, show_entity_info = true, daytime = 0, force_render = true}}",
+        camera = viewer::Kind::Camera.player_name(),
+    );
+    let camera_dir = state
+        .game
+        .lock()
+        .await
+        .camera_dir()
+        .ok_or_else(|| ErrorBody {
+            code: ErrorCode::Unavailable,
+            message: "no camera: start the daemon with --camera".into(),
+        })?;
+    // A file left by an earlier daemon on this run directory must not pass for the new render.
+    let rendered = camera_dir.join("script-output").join(&game_path);
+    let _ = fs::remove_file(&rendered);
+    let (_, tick) = call_command(state, &format!("/factobot-dev {lua}")).await?;
+
+    wait_for_png(&rendered).await.map_err(|err| ErrorBody {
+        code: ErrorCode::GameError,
+        message: format!("{err:#}"),
+    })?;
+    let dest = match params.get("path").and_then(Value::as_str) {
+        Some(path) => PathBuf::from(path),
+        None => state
+            .config
+            .run_dir
+            .join("screenshots")
+            .join(format!("shot-{n}.png")),
+    };
+    copy_save(&rendered, &dest)
+        .and_then(|()| fs::remove_file(&rendered).map_err(Into::into))
+        .map_err(|err| bad_params(&format!("{err:#}")))?;
+    Ok(json!({ "path": dest, "tick": tick, "width": width, "height": height }))
+}
+
+/// The client writes screenshots asynchronously; a PNG is complete once its
+/// IEND chunk is on disk.
+async fn wait_for_png(path: &Path) -> Result<()> {
+    const IEND: &[u8] = b"IEND\xaeB`\x82";
+    let deadline = Instant::now() + SCREENSHOT_TIMEOUT;
+    loop {
+        if fs::read(path).is_ok_and(|bytes| bytes.ends_with(IEND)) {
+            return Ok(());
+        }
+        if Instant::now() > deadline {
+            bail!(
+                "the camera did not write {} within {SCREENSHOT_TIMEOUT:?}",
+                path.display()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 fn copy_save(save: &Path, to: &Path) -> Result<()> {

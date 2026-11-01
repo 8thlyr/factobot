@@ -99,6 +99,33 @@ class World:
             return []
         return [json.loads(line) for line in path.read_text().splitlines()]
 
+    def screenshot(
+        self,
+        path: str | os.PathLike[str],
+        *,
+        at: tuple[float, float] = (0.0, 0.0),
+        zoom: float = 1.0,
+        size: tuple[int, int] = (1280, 720),
+    ) -> Path:
+        """Render the map around `at` to a PNG (needs `start_world(camera=True)`)."""
+        result = self.dev.call(
+            "screenshot",
+            {
+                "x": at[0],
+                "y": at[1],
+                "zoom": zoom,
+                "width": size[0],
+                "height": size[1],
+                "path": os.fspath(Path(path).absolute()),
+            },
+        )
+        return Path(result["path"])
+
+    @property
+    def agent_socket(self) -> Path:
+        """The only socket an agent may be given (alone in its directory)."""
+        return self.run_dir / "agent" / "fac.sock"
+
 
 @contextmanager
 def start_world(
@@ -109,20 +136,28 @@ def start_world(
     setup: str | None = None,
     run_dir: str | os.PathLike[str] | None = None,
     fac: str | os.PathLike[str] | None = None,
+    camera: bool = False,
+    viewer: bool = False,
     startup_timeout: float = 120.0,
 ) -> Iterator[World]:
     """Boot a world, yield it, and stop it (saving) on exit.
 
     `seed` generates a new map; `save` starts from a copy of a save instead.
     `speed` sets `game.speed`; `setup` is Lua run once the world is up.
+    `camera` adds a spectator client on a private Xvfb for `World.screenshot`;
+    `viewer` opens a spectator window on the current display. Both need the
+    graphical build and add up to a minute of startup.
     A temporary run directory is deleted afterwards unless the daemon failed.
     """
     fac_path = Path(fac) if fac else find_fac()
     owned_dir = run_dir is None
     root = Path(run_dir) if run_dir else Path(tempfile.mkdtemp(prefix="factobot-world-"))
     root.mkdir(parents=True, exist_ok=True)
-    sockets = root / "sockets"
-    agent_sock, dev_sock = sockets / "fac.sock", sockets / "dev.sock"
+    # Separate directories, so an agent can be given the agent socket's
+    # directory without the dev socket in it.
+    agent_sock, dev_sock = root / "agent" / "fac.sock", root / "dev" / "dev.sock"
+    if camera or viewer:
+        startup_timeout = max(startup_timeout, 300.0)
 
     args = [
         os.fspath(fac_path),
@@ -138,6 +173,10 @@ def start_world(
         args += ["--seed", str(seed)]
     if save is not None:
         args += ["--save", os.fspath(Path(save).absolute())]
+    if camera:
+        args.append("--camera")
+    if viewer:
+        args.append("--viewer")
 
     log_path = root / "daemon.log"
     with log_path.open("wb") as log:
