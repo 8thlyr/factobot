@@ -519,6 +519,44 @@ c.grid.put{name = "solar-panel-equipment"}"""
     ]
 
 
+@pytest.mark.parametrize(
+    ("method", "extra"),
+    [("insert", {"item": "coal"}), ("take", {}), ("rotate", {}), ("mine", {})],
+)
+def test_using_a_building_needs_it_in_reach_and_yours(
+    world: World, method: str, extra: dict[str, Any]
+) -> None:
+    give(world, "coal", 5)
+    # Clicked 11.5 tiles away, its box edge 11.35 away: past the 10-tile reach.
+    put(world, "burner-inserter", 11.5, 0.5)
+    world.lua(
+        'game.surfaces[1].create_entity{name="burner-inserter", position={3.5, 0.5}, force="enemy"}'
+    )
+
+    def at(x: float, y: float) -> dict[str, Any]:
+        return {"x": x, "y": y, **extra}
+
+    assert "you can reach 10.0" in rejected(world, method, at(11.5, 0.5))
+    assert "that point is 40.00 tiles away" in rejected(world, method, at(40, 0))
+    if method == "mine":
+        assert "can't be mined by hand" in rejected(world, method, at(3.5, 0.5))
+        assert "nothing to mine" in rejected(world, method, at(5.5, 5.5))
+    else:
+        assert "burner-inserter is not yours" in rejected(world, method, at(3.5, 0.5))
+        assert "no building at" in rejected(world, method, at(5.5, 5.5))
+    assert count(world, "coal") == 5
+    assert world.agent.call("jobs")["running"] == []
+    assert world.lua("game.surfaces[1].count_entities_filtered{name='burner-inserter'}") == 2
+
+
+def test_inspect_sees_32_tiles(world: World) -> None:
+    put(world, "wooden-chest", 31.5, 0.5)
+    put(world, "wooden-chest", 32.5, 0.5)
+
+    assert world.agent.call("inspect", {"x": 31.5, "y": 0.5})["name"] == "wooden-chest"
+    assert "you can see 32 tiles" in rejected(world, "inspect", {"x": 32.5, "y": 0.5})
+
+
 def test_mining_a_building_returns_it_with_what_it_holds(world: World) -> None:
     give(world, "stone-furnace", 2)
     give(world, "iron-ore", 5)
