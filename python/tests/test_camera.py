@@ -1,13 +1,16 @@
-"""The camera client: real renders, and watching never changes the world."""
+"""Spectator clients: real renders, remote watchers, and watching never changes the world."""
 
 from __future__ import annotations
 
+import os
 import struct
+import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
-from factobot.harness import start_world
+from factobot.harness import World, start_world
 
 pytestmark = pytest.mark.live
 
@@ -50,3 +53,43 @@ def test_spectators_do_not_change_the_world() -> None:
             return world.world_hash()
 
     assert hash_at(9000, camera=True) == hash_at(9000, camera=False)
+
+
+def spectator(world: World, name: str) -> dict[str, bool] | None:
+    return world.lua(
+        f'local p = game.get_player("{name}"); '
+        "if not (p and p.connected) then return nil end; "
+        "return {spectator = p.controller_type == defines.controllers.spectator, "
+        "body = p.character ~= nil}"
+    )
+
+
+def test_fac_watch_joins_a_listening_daemon_as_a_spectator(tmp_path: Path) -> None:
+    # 127.0.0.2 stands in for a tailnet address: the daemon's own camera has
+    # to follow the server there, and `fac watch` joins from outside.
+    with start_world(seed=5, camera=True, listen="127.0.0.2") as world:
+        assert spectator(world, "factobot-camera") == {"spectator": True, "body": False}
+
+        env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DISPLAY"}
+        env["XDG_STATE_HOME"] = os.fspath(tmp_path)
+        # Any name joins as a spectator, not only the harness's `factobot-*`.
+        fac = os.environ["FACTOBOT_FAC"]
+        watcher = subprocess.Popen(
+            ["xvfb-run", "-a", fac, "watch", f"127.0.0.2:{world.game_port}", "--name", "jc"],
+            env=env,
+            start_new_session=True,
+        )
+        try:
+            deadline = time.monotonic() + 180
+            while (seen := spectator(world, "jc")) is None:
+                assert watcher.poll() is None, (
+                    tmp_path / "factobot/watch/jc/client.log"
+                ).read_text()
+                assert time.monotonic() < deadline, "fac watch did not join"
+                time.sleep(0.5)
+            assert seen == {"spectator": True, "body": False}
+            # The only character on the map is still the agent's own body.
+            assert world.lua('game.surfaces[1].count_entities_filtered{type="character"}') == 1
+        finally:
+            os.killpg(watcher.pid, 15)
+            watcher.wait(timeout=30)
