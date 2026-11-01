@@ -8,7 +8,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.urls]
-Repository = "https://github.com/jonathancostin/factobot"
+Repository = "https://github.com/8thlyr/factobot"
 
 [dependency-groups]
 dev = ["pytest>=9", "ruff>=0.15", "basedpyright>=1.30"]

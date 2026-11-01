@@ -15,16 +15,14 @@ permissions:
 jobs:
   check:
     name: Lint and test
-    runs-on: ubuntu-24.04
+    # The repo's runner on anvil (factobot-home-1). Its home directory
+    # persists, so the Factorio download in ~/.cache is fetched once.
+    runs-on: [self-hosted, linux, x64, factobot]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
       - uses: Swatinem/rust-cache@v2
-      - name: Cache Factorio headless build
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/factobot/factorio
-          key: factorio-${{ hashFiles('mise.toml') }}
       - run: uv sync --project python --locked
       - run: mise run lint
       - run: mise run test

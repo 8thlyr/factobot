@@ -17,7 +17,7 @@ Decided 2026-11-01. Background is in `research.md`.
 | 11 | Language | Rust core + thin Python layer | One Rust binary holds the daemon (RCON, jobs, telemetry, process supervision, synthetic renderer, screenshots), the `fac` CLI and the MCP server. A Python package contains the Inspect AI tasks, scorers and leaderboard tools, and acts as a plain client of the daemon's versioned JSON socket API (no PyO3). The mod stays Lua. MCP via `rmcp` (official SDK, spec 2026-07-28). FLE's Python renderer (MIT) is the reference for a Rust port. autorio, czp3009/factorio-mcp and factorioctl have no license, so we take ideas from them only. |
 | 12 | RCON client | Our own, about 150 lines in `crates/factobot/src/rcon.rs` | The `factorio-rcon` crate (0.1.0, 224 downloads) was too young to depend on. Probed on 2.1.24: Factorio answers each command with exactly one packet regardless of size (300 KB tested) and ignores the empty end-of-response marker, so responses are matched by packet id. |
 | 13 | Agent-facing interface | Binary `fac`, crate `factobot` | Every command prints one JSON object. The daemon calls the mod through the `/factobot` console command, never `/c` or `/sc` (those disable achievements and need a repeated first call). |
-| 14 | Repo and license | `jonathancostin/factobot`, private until launch; MIT OR Apache-2.0 | |
+| 14 | Repo, CI and license | `8thlyr/factobot`, private until launch; CI on the repo's self-hosted runner on anvil; MIT OR Apache-2.0 | The runner (`factobot-home-1`, label `factobot`) runs as the `actions-factobot` user, following the bladeaiui and nexus runners. |
 | 15 | Launch scope | Leaderboard of current frontier models, flagship rocket-run video, technical report, live viewer website | Eval API budget $500-2,000. |
 
 ## Goal
