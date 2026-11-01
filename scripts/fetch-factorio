@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Download, verify and extract the pinned Factorio build into
+# ${XDG_CACHE_HOME:-~/.cache}/factobot/factorio/<version>[-client].
+#
+#   scripts/fetch-factorio            # free headless server (no account needed)
+#   scripts/fetch-factorio --client   # graphical client; needs FACTORIO_USERNAME
+#                                     # and FACTORIO_TOKEN in .env.local
+#
+# Versions and checksums are pinned in mise.toml. Safe to re-run: an existing
+# extraction is left alone.
+set -euo pipefail
+
+: "${FACTORIO_VERSION:?run through mise (mise run fetch-factorio) so mise.toml pins are loaded}"
+
+build=headless
+if [[ "${1:-}" == "--client" ]]; then
+  build=alpha
+elif [[ $# -gt 0 ]]; then
+  echo "usage: $0 [--client]" >&2
+  exit 2
+fi
+
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/factobot/factorio"
+if [[ $build == headless ]]; then
+  dest="$cache/$FACTORIO_VERSION"
+  archive="factorio-headless_linux_$FACTORIO_VERSION.tar.xz"
+  sha256="${FACTORIO_HEADLESS_SHA256:?missing in mise.toml}"
+  query=""
+else
+  dest="$cache/$FACTORIO_VERSION-client"
+  archive="factorio_linux_$FACTORIO_VERSION.tar.xz"
+  sha256="${FACTORIO_CLIENT_SHA256:?missing in mise.toml}"
+  if [[ -z "${FACTORIO_USERNAME:-}" || -z "${FACTORIO_TOKEN:-}" ]]; then
+    cat >&2 <<'EOF'
+The graphical client download needs FACTORIO_USERNAME and FACTORIO_TOKEN in .env.local.
+FACTORIO_TOKEN is the service token (not the mod portal API key). Get it from
+"service-token" in ~/.factorio/player-data.json after logging in to the game once,
+or from https://auth.factorio.com/api-login (see https://wiki.factorio.com/Web_authentication_API).
+EOF
+    exit 1
+  fi
+  query="?username=$FACTORIO_USERNAME&token=$FACTORIO_TOKEN"
+fi
+
+if [[ -x "$dest/bin/x64/factorio" ]]; then
+  echo "$dest already present"
+  exit 0
+fi
+
+mkdir -p "$cache"
+tmp="$(mktemp -d "$cache/.fetch.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+
+echo "downloading $archive"
+curl --fail --location --silent --show-error --retry 3 \
+  --output "$tmp/$archive" \
+  "https://www.factorio.com/get-download/$FACTORIO_VERSION/$build/linux64$query"
+echo "$sha256  $tmp/$archive" | sha256sum --check --quiet
+tar -xJf "$tmp/$archive" -C "$tmp"
+mv "$tmp/factorio" "$dest"
+echo "installed $("$dest/bin/x64/factorio" --version | head -1) at $dest"

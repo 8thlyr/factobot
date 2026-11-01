@@ -1,0 +1,51 @@
+[tools]
+rust = { version = "1.99.1", components = "rustfmt,clippy" }
+uv = "0.13.6"
+stylua = "2.6.0"
+lua-language-server = "3.19.2"
+
+[env]
+_.file = { path = ".env.local", redact = true }
+FACTORIO_VERSION = "2.1.24"
+FACTORIO_HEADLESS_SHA256 = "c49b66cff90aceff87b30f2973af0df7f51712cb2ee3153e0169d9bed46a964f"
+FACTORIO_CLIENT_SHA256 = "8a2ed610d1fb6c0f424edce727621dd00598f65cc6d2008ee7b7513deb025611"
+
+[tasks.fetch-factorio]
+description = "Download and verify the pinned Factorio headless server into ~/.cache/factobot"
+run = "scripts/fetch-factorio"
+
+[tasks.fmt]
+description = "Format Rust, Python and Lua"
+run = [
+  "cargo fmt --all",
+  "uv run --project python ruff format python",
+  "stylua mod",
+]
+
+[tasks.lint]
+description = "Check formatting, lints and types for Rust, Python and Lua"
+run = [
+  "cargo fmt --all --check",
+  "cargo clippy --workspace --all-targets --locked -- -D warnings",
+  "uv run --project python ruff format --check python",
+  "uv run --project python ruff check python",
+  "uv run --project python basedpyright --project python",
+  "stylua --check mod",
+  "lua-language-server --check mod --checklevel=Warning --configpath=../.luarc.json --logpath=target/luals",
+]
+
+[tasks.test]
+description = "Unit tests (no game needed)"
+run = "cargo test --workspace --locked"
+
+[tasks.test-live]
+description = "End-to-end tests: Python client -> fac daemon -> headless server -> mod"
+depends = ["fetch-factorio"]
+run = [
+  "cargo build --locked",
+  "uv run --project python pytest python -m live",
+]
+
+[tasks.check]
+description = "Everything CI runs"
+depends = ["lint", "test", "test-live"]
