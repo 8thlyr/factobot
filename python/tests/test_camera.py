@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import struct
 import subprocess
@@ -79,17 +80,22 @@ def test_fac_watch_joins_a_listening_daemon_as_a_spectator(tmp_path: Path) -> No
             env=env,
             start_new_session=True,
         )
+        log = tmp_path / "factobot/watch/jc/client.log"
         try:
             deadline = time.monotonic() + 180
             while (seen := spectator(world, "jc")) is None:
                 assert watcher.poll() is None, (
-                    tmp_path / "factobot/watch/jc/client.log"
-                ).read_text()
+                    log.read_text()
+                    if log.exists()
+                    else f"fac watch exited {watcher.returncode} before writing {log}"
+                )
                 assert time.monotonic() < deadline, "fac watch did not join"
                 time.sleep(0.5)
             assert seen == {"spectator": True, "body": False}
             # The only character on the map is still the agent's own body.
             assert world.lua('game.surfaces[1].count_entities_filtered{type="character"}') == 1
         finally:
-            os.killpg(watcher.pid, 15)
+            # The group is already gone when fac watch died early.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(watcher.pid, 15)
             watcher.wait(timeout=30)
