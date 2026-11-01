@@ -2,7 +2,7 @@
 
 A benchmark where AI agents play Factorio through a command line: they read game state, walk, mine, craft, build and research under the same limits a human player has, while the game runs in real time.
 
-Status: early development. The daemon starts a pinned Factorio headless server with the factobot mod. The agent has a body and can look around (`fac observe`, `fac map`), walk, mine and hand-craft, with the game's own speeds, reach and craft times. Building, research, the Inspect AI tasks and the scoring come next; `docs/decisions.md` has the plan.
+Status: early development. The daemon starts a pinned Factorio headless server with the factobot mod. The agent has a body and can look around (`fac observe`, `fac map`, `fac inspect`), walk, mine and hand-craft, place buildings, and fuel, load and empty them, with the game's own speeds, reach and craft times. Research, the Inspect AI tasks and the scoring come next; `docs/decisions.md` has the plan.
 
 ```console
 $ fac walk -38.5,-2.5 --wait

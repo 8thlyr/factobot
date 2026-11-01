@@ -1,10 +1,12 @@
--- The agent's body and its actions (decisions 30 to 34).
+-- The agent's body and its actions (decisions 30 to 37).
 --
 -- The agent is a `character` entity with no player attached. Its actions run
 -- as jobs in game time: `walk` and `mine` use the body, so a new one cancels
 -- the running one, and `craft` goes into the character's own hand-craft
--- queue. The engine enforces walking speed, reach, mining speed and craft
--- times; this file only starts actions, steers along paths and keeps score.
+-- queue. Placing, inserting, taking and rotating are instant, as for a
+-- player. The engine enforces walking speed, reach, mining speed, craft
+-- times and what machines accept; this file starts actions, steers along
+-- paths, checks build reach and keeps score.
 
 local M = {}
 
@@ -22,10 +24,8 @@ local OBSERVE_MAX_ENTITIES = 50
 local MINE_MAX_COUNT = 1000
 local CRAFT_MAX_COUNT = 1000
 local WALK_MAX_WITHIN = 10
--- A target point this much beyond mining reach can't be in reach whatever is
--- there: the largest hand-minable box (huge rock) is under 2 tiles from centre.
-local MINE_SELECT_MARGIN = 2
-local HAND_MINABLE = { resource = true, tree = true, ["simple-entity"] = true }
+-- Mined with the shorter resource reach, as the engine does (probed).
+local NATURAL = { resource = true, tree = true, ["simple-entity"] = true }
 
 -- Errors the agent caused carry a code the daemon passes on.
 local function fail(code, message)
@@ -411,6 +411,9 @@ end
 -- Mining ---------------------------------------------------------------------
 
 local function products_of(entity)
+  if entity.type == "item-entity" then
+    return { entity.stack.name }
+  end
   local names = {}
   for _, product in pairs(entity.prototype.mineable_properties.products or {}) do
     if product.type == "item" then
@@ -451,28 +454,68 @@ local function distance_to_box(position, entity)
   return math.sqrt(dx * dx + dy * dy)
 end
 
+-- The entity a player's cursor would pick at a point, other than the agent.
+-- A playerless character mines its selected entity whatever `mining_state`
+-- says (found when an `insert` during a mine job made it mine the furnace it
+-- had selected), so the selection goes back to what it was.
+local function entity_at(character, position)
+  local previous = character.selected
+  character.update_selected_entity(position)
+  local entity = character.selected
+  character.selected = previous
+  if entity == character then
+    return nil
+  end
+  return entity
+end
+
+-- How far past reach a clicked point can be while the building under it is
+-- still in reach: the point can be anywhere in the selection box, and reach
+-- is measured to the box's near side. So the margin is the longest
+-- selection-box diagonal of anything buildable. It depends only on the
+-- prototypes, so every game computes the same value.
+local select_margin
+local function largest_building_span()
+  if not select_margin then
+    select_margin = 0
+    for _, item in pairs(prototypes.item) do
+      local placed = item.place_result
+      if placed then
+        local box = placed.selection_box
+        select_margin = math.max(select_margin, distance(box.left_top, box.right_bottom))
+      end
+    end
+  end
+  return select_margin
+end
+
+-- Reject a point beyond reach before selecting anything there, so a far-off
+-- point reveals nothing about what is there.
+local function check_point_reach(character, target)
+  local reach = character.reach_distance
+  local away = distance(character.position, target)
+  if away > reach + largest_building_span() then
+    reject(string.format("that point is %.2f tiles away; you can reach %.1f tiles", away, reach))
+  end
+end
+
+local function is_own(character, entity)
+  return entity.force.name == character.force.name and entity.type ~= "character"
+end
+
 local function mine(params)
   local character = body()
   local target = position_param(params)
   local count = math.floor(number_param(params, "count", 1, 1, MINE_MAX_COUNT))
-  -- The engine measures mining reach from the character to the target's
-  -- collision box, with the same distance for ore, trees and rocks (probed).
-  local reach = character.resource_reach_distance
-  -- Check the point first, so a far-off target reveals nothing about what is there.
-  local point_away = distance(character.position, target)
-  if point_away > reach + MINE_SELECT_MARGIN then
-    reject(
-      string.format("that point is %.2f tiles away; mining reaches %.1f tiles", point_away, reach)
-    )
-  end
-  character.update_selected_entity(target)
-  local entity = character.selected
+  check_point_reach(character, target)
+  local entity = entity_at(character, target)
   if not entity then
     reject(string.format("nothing to mine at %.2f, %.2f", target.x, target.y))
   end
   ---@cast entity LuaEntity
-  if not HAND_MINABLE[entity.type] then
-    reject(entity.name .. " is not a resource, tree or rock; only those can be mined by hand")
+  local natural = NATURAL[entity.type]
+  if not (natural or entity.type == "item-entity" or is_own(character, entity)) then
+    reject(entity.name .. " can't be mined by hand")
   end
   local mineable = entity.prototype.mineable_properties
   local category = entity.type == "resource" and entity.prototype.resource_category
@@ -484,10 +527,26 @@ local function mine(params)
   then
     reject(entity.name .. " can't be mined by hand")
   end
-  local away = distance_to_box(character.position, entity)
-  if away > reach then
+  if natural then
+    -- The engine measures mining reach from the character to the target's
+    -- collision box, with the same distance for ore, trees and rocks (probed).
+    local reach = character.resource_reach_distance
+    local away = distance_to_box(character.position, entity)
+    if away > reach then
+      reject(
+        string.format("%s is %.2f tiles away; mining reaches %.1f tiles", entity.name, away, reach)
+      )
+    end
+  elseif not character.can_reach_entity(entity) then
+    -- Buildings and items on the ground: the engine's own reach check, to
+    -- the bounding box (probed: it also stops mining beyond it).
     reject(
-      string.format("%s is %.2f tiles away; mining reaches %.1f tiles", entity.name, away, reach)
+      string.format(
+        "%s is %.2f tiles away; you can reach %.1f tiles",
+        entity.name,
+        distance_to_box(character.position, entity),
+        character.reach_distance
+      )
     )
   end
 
@@ -502,6 +561,7 @@ local function mine(params)
     product = products_of(entity)[1],
   })
   state().body_job = job.id
+  character.selected = entity
   character.mining_state = { mining = true, position = entity.position }
   return describe(job)
 end
@@ -523,6 +583,444 @@ local function step_mine(character, job)
   else
     job.mined = M.mined_so_far(character, job)
   end
+end
+
+-- Buildings and machines -----------------------------------------------------
+--
+-- Placing, inserting, taking and rotating are instant for a player, so they
+-- are here too: they return a result, not a job.
+
+local DIRECTIONS = {
+  north = defines.direction.north,
+  east = defines.direction.east,
+  south = defines.direction.south,
+  west = defines.direction.west,
+}
+local DIRECTION_NAMES = {}
+for name, value in pairs(DIRECTIONS) do
+  DIRECTION_NAMES[value] = name
+end
+local STATUS_NAMES = {}
+for name, value in pairs(defines.entity_status) do
+  STATUS_NAMES[value] = name
+end
+-- Inventories `take` empties when no item is named: what a machine made.
+local OUTPUTS = { chest = true, crafter_output = true, burnt_result = true }
+local TRANSFER_MAX_COUNT = 100000
+
+---@return string
+local function string_param(params, key)
+  local value = params[key]
+  if type(value) ~= "string" or value == "" then
+    bad_params(key .. " must be a name")
+  end
+  return value
+end
+
+---@return string?
+local function optional_string_param(params, key)
+  if params[key] == nil then
+    return nil
+  end
+  return string_param(params, key)
+end
+
+-- Item stacks as a sorted list of {name, count}, qualities added together.
+local function item_list(contents)
+  local counts = {}
+  for _, entry in pairs(contents) do
+    counts[entry.name] = (counts[entry.name] or 0) + entry.count
+  end
+  local list = {}
+  for name, count in pairs(counts) do
+    list[#list + 1] = { name = name, count = count }
+  end
+  table.sort(list, function(a, b)
+    return a.name < b.name
+  end)
+  return list
+end
+
+local function inventories_of(entity)
+  local list = {}
+  for index = 1, entity.get_max_inventory_index() do
+    local inventory = entity.get_inventory(index --[[@as defines.inventory]])
+    if inventory and #inventory > 0 then
+      list[#list + 1] = {
+        name = entity.get_inventory_name(index --[[@as defines.inventory]]),
+        slots = #inventory,
+        items = item_list(inventory.get_contents()),
+      }
+    end
+  end
+  return list
+end
+
+-- What an entity looks like up close: what it holds, what it is doing and
+-- where its output goes.
+local function entity_view(entity)
+  local view = {
+    name = entity.name,
+    type = entity.type,
+    position = point(entity.position),
+    direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
+    status = entity.status and STATUS_NAMES[entity.status] or nil,
+    inventories = inventories_of(entity),
+  }
+  if entity.type == "assembling-machine" or entity.type == "furnace" then
+    local recipe = entity.get_recipe()
+    view.recipe = recipe and recipe.name or nil
+    -- An idle furnace has no recipe; it remembers the one it last smelted.
+    local previous = entity.type == "furnace" and entity.previous_recipe
+    if not recipe and previous then
+      view.recipe = type(previous.name) == "string" and previous.name or previous.name.name
+    end
+    view.progress = round(entity.crafting_progress)
+  end
+  if entity.burner then
+    -- The burning item, with its prototype under `name` (probed on 2.1).
+    local burning = entity.burner.currently_burning
+    view.burning = burning and burning.name.name or nil
+  end
+  if entity.type == "mining-drill" then
+    view.mining = entity.mining_target and entity.mining_target.name or nil
+  end
+  if entity.type == "mining-drill" or entity.type == "inserter" then
+    local target = entity.drop_target
+    if target then
+      view.drops_into = { name = target.name, position = point(target.position) }
+    else
+      view.drops_at = point(entity.drop_position)
+    end
+  end
+  return view
+end
+
+-- One of the agent's own entities within interaction reach, as `insert`,
+-- `take` and `rotate` need.
+local function reachable_entity(character, params)
+  local target = position_param(params)
+  check_point_reach(character, target)
+  local entity = entity_at(character, target)
+  if not entity or entity.type == "item-entity" or NATURAL[entity.type] then
+    reject(string.format("no building at %.2f, %.2f", target.x, target.y))
+  end
+  ---@cast entity LuaEntity
+  if not is_own(character, entity) then
+    reject(entity.name .. " is not yours")
+  end
+  if not character.can_reach_entity(entity) then
+    reject(
+      string.format(
+        "%s is %.2f tiles away; you can reach %.1f tiles",
+        entity.name,
+        distance_to_box(character.position, entity),
+        character.reach_distance
+      )
+    )
+  end
+  return entity
+end
+
+-- Where the cursor puts a building: on the tile grid, centred on a tile for
+-- odd sizes and on a tile corner for even ones.
+local function snap(size, value)
+  if size % 2 == 1 then
+    return math.floor(value) + 0.5
+  end
+  return math.floor(value + 0.5)
+end
+
+-- The collision box of a building about to be placed, on the map.
+local function placed_box(prototype, position, direction)
+  local box = prototype.collision_box
+  local turns = direction / defines.direction.east -- quarter turns clockwise
+  local left, top, right, bottom = math.huge, math.huge, -math.huge, -math.huge
+  for _, corner in pairs({
+    { box.left_top.x, box.left_top.y },
+    { box.right_bottom.x, box.right_bottom.y },
+  }) do
+    local x, y = corner[1], corner[2]
+    for _ = 1, turns do
+      x, y = -y, x
+    end
+    left, right = math.min(left, x), math.max(right, x)
+    top, bottom = math.min(top, y), math.max(bottom, y)
+  end
+  return {
+    left_top = { x = position.x + left, y = position.y + top },
+    right_bottom = { x = position.x + right, y = position.y + bottom },
+  }
+end
+
+local function distance_to_area(position, box)
+  local dx = math.max(box.left_top.x - position.x, 0, position.x - box.right_bottom.x)
+  local dy = math.max(box.left_top.y - position.y, 0, position.y - box.right_bottom.y)
+  return math.sqrt(dx * dx + dy * dy)
+end
+
+-- Why the game won't let a building go somewhere, as near as the mod can tell.
+local function placement_problem(character, prototype, box)
+  local surface = character.surface
+  -- Only entities the building would collide with; corpses and the like don't block.
+  local layers = {}
+  for layer in pairs(prototype.collision_mask.layers) do
+    layers[#layers + 1] = layer
+  end
+  for _, other in pairs(surface.find_entities_filtered({ area = box, collision_mask = layers })) do
+    if other == character then
+      return "you are standing there"
+    end
+    if other.type ~= "resource" and other.type ~= "item-entity" then
+      return string.format(
+        "blocked by %s at %s, %s",
+        other.name,
+        round(other.position.x),
+        round(other.position.y)
+      )
+    end
+  end
+  if surface.count_tiles_filtered({ area = box, collision_mask = "water_tile" }) > 0 then
+    return "there is water there"
+  end
+  if prototype.type == "mining-drill" then
+    return "a mining drill needs something it can mine under it"
+  end
+  return "the game doesn't allow it there"
+end
+
+local function place(params)
+  local character = body()
+  local item_name = string_param(params, "item")
+  local item = prototypes.item[item_name]
+  if not item then
+    reject("there is no item called " .. item_name)
+  end
+  local prototype = item.place_result
+  if not prototype then
+    reject(item_name .. " is not a building; only buildings can be placed")
+  end
+  ---@cast prototype LuaEntityPrototype
+  local have = character.get_item_count(item_name)
+  if have == 0 then
+    reject("you have no " .. item_name)
+  end
+  local direction_name = optional_string_param(params, "direction") or "north"
+  local direction = DIRECTIONS[direction_name]
+  if not direction then
+    bad_params("direction must be north, east, south or west")
+  end
+  local target = position_param(params)
+  local quarter = direction == DIRECTIONS.east or direction == DIRECTIONS.west
+  local width = quarter and prototype.tile_height or prototype.tile_width
+  local height = quarter and prototype.tile_width or prototype.tile_height
+  local position = { x = snap(width, target.x), y = snap(height, target.y) }
+
+  -- Build reach is measured like interaction reach: from the character to
+  -- the nearest point of the building's box.
+  local box = placed_box(prototype, position, direction)
+  local away = distance_to_area(character.position, box)
+  local reach = character.build_distance
+  if away > reach then
+    reject(
+      string.format(
+        "%s at %s, %s would be %.2f tiles away; you can build %.1f tiles away",
+        item_name,
+        position.x,
+        position.y,
+        away,
+        reach
+      )
+    )
+  end
+  local surface = character.surface
+  local spec = {
+    name = prototype.name,
+    position = position,
+    direction = direction,
+    force = character.force,
+  }
+  spec.build_check_type = defines.build_check_type.manual
+  if not surface.can_place_entity(spec) then
+    reject(
+      string.format(
+        "can't place %s at %s, %s: %s",
+        item_name,
+        position.x,
+        position.y,
+        placement_problem(character, prototype, box)
+      )
+    )
+  end
+  spec.build_check_type = nil
+  spec.raise_built = true
+  local entity = surface.create_entity(spec)
+  if not entity then
+    reject(string.format("can't place %s at %s, %s", item_name, position.x, position.y))
+  end
+  ---@cast entity LuaEntity
+  character.remove_item({ name = item_name, count = 1 })
+  return entity_view(entity)
+end
+
+-- Where `insert` takes the agent's items from. The gun and armor slots are
+-- left out: what the agent wields and wears stays on it.
+local HELD = {
+  defines.inventory.character_main,
+  defines.inventory.character_ammo,
+  defines.inventory.character_trash,
+}
+
+-- The agent's stacks of an item that `insert` can hand over.
+local function held_stacks(character, item)
+  local stacks = {}
+  for _, index in ipairs(HELD) do
+    local inventory = character.get_inventory(index)
+    for slot = 1, inventory and #inventory or 0 do
+      local stack = inventory[slot]
+      if stack.valid_for_read and stack.name == item then
+        stacks[#stacks + 1] = stack
+      end
+    end
+  end
+  return stacks
+end
+
+-- Move up to `count` items out of `stack` into `target` as a hand would:
+-- they keep their quality, health, ammo, durability and equipment, which
+-- inserting by name would reset. Returns how many moved.
+local function move_items(stack, target, count)
+  local hand = game.create_inventory(1)
+  local held = hand[1]
+  held.transfer_stack(stack, count)
+  local moved = target.insert(held)
+  if moved < held.count then
+    held.count = held.count - moved
+    stack.transfer_stack(held)
+  end
+  hand.destroy()
+  return moved
+end
+
+local function insert(params)
+  local character = body()
+  local entity = reachable_entity(character, params)
+  local item = string_param(params, "item")
+  if not prototypes.item[item] then
+    reject("there is no item called " .. item)
+  end
+  local stacks = held_stacks(character, item)
+  local have = 0
+  for _, stack in ipairs(stacks) do
+    have = have + stack.count
+  end
+  if have == 0 then
+    reject(
+      character.get_item_count(item) > 0 and string.format("your %s is equipped", item)
+        or ("you have no " .. item)
+    )
+  end
+  local count = math.floor(number_param(params, "count", have, 1, TRANSFER_MAX_COUNT))
+  if count > have then
+    reject(string.format("you have %d %s, not %d", have, item, count))
+  end
+  if not entity.can_insert({ name = item, count = 1 }) then
+    reject(string.format("%s doesn't take %s, or has no room for it", entity.name, item))
+  end
+  local inserted = 0
+  local full = false
+  for _, stack in ipairs(stacks) do
+    if not full and inserted < count then
+      local wanted = math.min(stack.count, count - inserted)
+      local moved = move_items(stack, entity, wanted)
+      inserted = inserted + moved
+      full = moved < wanted
+    end
+  end
+  return { inserted = inserted, entity = entity_view(entity) }
+end
+
+local function take(params)
+  local character = body()
+  local entity = reachable_entity(character, params)
+  local item = optional_string_param(params, "item")
+  if item and not prototypes.item[item] then
+    reject("there is no item called " .. item)
+  end
+  local wanted =
+    math.floor(number_param(params, "count", TRANSFER_MAX_COUNT, 1, TRANSFER_MAX_COUNT))
+  local taken = {}
+  local full = false
+  for index = 1, entity.get_max_inventory_index() do
+    local inventory = entity.get_inventory(index --[[@as defines.inventory]])
+    local name = inventory and entity.get_inventory_name(index --[[@as defines.inventory]])
+    if inventory and (item or OUTPUTS[name]) then
+      for slot = 1, #inventory do
+        local stack = inventory[slot]
+        if wanted > 0 and stack.valid_for_read and (not item or stack.name == item) then
+          local stack_name = stack.name
+          local count = math.min(stack.count, wanted)
+          local moved = move_items(stack, character, count)
+          if moved > 0 then
+            taken[stack_name] = (taken[stack_name] or 0) + moved
+            wanted = wanted - moved
+          end
+          full = full or moved < count
+        end
+      end
+    end
+  end
+  local list = {}
+  for name, count in pairs(taken) do
+    list[#list + 1] = { name = name, count = count }
+  end
+  table.sort(list, function(a, b)
+    return a.name < b.name
+  end)
+  if #list == 0 then
+    if full then
+      reject("your inventory is full")
+    end
+    reject(
+      item and string.format("%s has no %s", entity.name, item)
+        or (entity.name .. " has nothing in its output")
+    )
+  end
+  return { taken = list, inventory_full = full, entity = entity_view(entity) }
+end
+
+local function rotate(params)
+  local character = body()
+  local entity = reachable_entity(character, params)
+  if not entity.supports_direction or not entity.rotate({}) then
+    reject(entity.name .. " can't be rotated")
+  end
+  return entity_view(entity)
+end
+
+-- Look at one entity up close, anywhere the agent can see.
+local function inspect(params)
+  local character = body()
+  local target = position_param(params)
+  local away = distance(character.position, target)
+  if away > OBSERVE_MAX_RADIUS then
+    reject(
+      string.format("that point is %.2f tiles away; you can see %d tiles", away, OBSERVE_MAX_RADIUS)
+    )
+  end
+  local entity = entity_at(character, target)
+  if not entity then
+    reject(string.format("nothing at %.2f, %.2f", target.x, target.y))
+  end
+  ---@cast entity LuaEntity
+  local view = entity_view(entity)
+  view.distance = round(distance_to_box(character.position, entity))
+  if entity.type == "resource" then
+    view.amount = entity.amount
+  elseif entity.type == "item-entity" then
+    view.item = entity.stack.name
+  end
+  return view
 end
 
 -- Crafting -------------------------------------------------------------------
@@ -686,6 +1184,8 @@ local function observe(params)
         type = entity.type,
         position = point(entity.position),
         distance = distance(here, entity.position),
+        -- An item on the ground is an `item-on-ground`; this says which item.
+        item = entity.type == "item-entity" and entity.stack.name or nil,
       }
     end
   end
@@ -905,6 +1405,11 @@ M.methods = {
   job = job,
   jobs = jobs,
   cancel = cancel,
+  place = place,
+  insert = insert,
+  take = take,
+  rotate = rotate,
+  inspect = inspect,
 }
 
 return M
