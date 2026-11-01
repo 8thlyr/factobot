@@ -50,6 +50,7 @@ class World:
     agent: Client
     dev: Client
     process: subprocess.Popen[bytes]
+    game_port: int
 
     def lua(self, code: str) -> Any:
         """Run Lua in the game; expressions return their value."""
@@ -138,6 +139,7 @@ def start_world(
     fac: str | os.PathLike[str] | None = None,
     camera: bool = False,
     viewer: bool = False,
+    listen: str | None = None,
     startup_timeout: float = 120.0,
 ) -> Iterator[World]:
     """Boot a world, yield it, and stop it (saving) on exit.
@@ -146,7 +148,8 @@ def start_world(
     `speed` sets `game.speed`; `setup` is Lua run once the world is up.
     `camera` adds a spectator client on a private Xvfb for `World.screenshot`;
     `viewer` opens a spectator window on the current display. Both need the
-    graphical build and add up to a minute of startup.
+    graphical build and add up to a minute of startup. `listen` sets the
+    address the game port listens on (localhost by default), for `fac watch`.
     A temporary run directory is deleted afterwards unless the daemon failed.
     """
     fac_path = Path(fac) if fac else find_fac()
@@ -159,6 +162,7 @@ def start_world(
     if camera or viewer:
         startup_timeout = max(startup_timeout, 300.0)
 
+    game_port = _free_port(socket.SOCK_DGRAM)
     args = [
         os.fspath(fac_path),
         "daemon",
@@ -167,8 +171,10 @@ def start_world(
         "--rcon-port",
         str(_free_port(socket.SOCK_STREAM)),
         "--game-port",
-        str(_free_port(socket.SOCK_DGRAM)),
+        str(game_port),
     ]
+    if listen is not None:
+        args += ["--listen", listen]
     if seed is not None:
         args += ["--seed", str(seed)]
     if save is not None:
@@ -202,7 +208,7 @@ def start_world(
             time.sleep(0.1)
         agent, dev = Client(agent_sock), Client(dev_sock)
         clients += [agent, dev]
-        world = World(run_dir=root, agent=agent, dev=dev, process=process)
+        world = World(run_dir=root, agent=agent, dev=dev, process=process, game_port=game_port)
         if speed is not None:
             world.lua(f"game.speed = {speed}")
         if setup:

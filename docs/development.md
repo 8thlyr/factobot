@@ -58,16 +58,17 @@ fac dev screenshot --at 10,-4 --zoom 0.5 -o /tmp/base.png   # needs a daemon sta
 
 ### Seeing the game
 
-The daemon can keep two graphical spectator clients connected. Both join as players named `factobot-*`, which the mod turns into bodiless spectators, so watching never changes the world (a live test checks the world hash with and without a camera).
+The daemon can keep two graphical spectator clients connected, and other machines can join with `fac watch`. The mod turns every player into a bodiless spectator, so watching never changes the world (a live test checks the world hash with and without a camera).
 
 - `--camera` renders on a private Xvfb display with Mesa llvmpipe, no GPU needed. `fac dev screenshot` and `World.screenshot` use it to write a PNG of any area. Read the PNG to check that a build looks the way the code says it does.
 - `--viewer` opens a normal window on the current display. `mise run dev` (on jcnuc, from a terminal on the desktop) starts a persistent world with a viewer and a camera; pan with WASD, zoom with the mouse wheel. Viewers reconnect after `fac dev reload`.
+- `fac watch HOST` opens that window on another machine, joined to a daemon started with `--listen <address>`. The daemon's game port then listens on that address instead of localhost (Factorio binds one address, so its own camera and viewer connect there too); RCON stays on localhost. To watch a world on anvil from jcnuc, run `mise run serve` on anvil (it listens on anvil's tailnet address) and `mise run watch` from a terminal on jcnuc's desktop (`HOST=` picks another server). Both checkouts must have the same `mod/factobot`, file for file, or Factorio refuses the join with a mod mismatch. The window does not follow a `fac dev reload`; run `mise run watch` again.
 
-Clients take 10 to 25 s to load. Their logs are in `<run dir>/factobot-camera/` and `<run dir>/factobot-viewer/`.
+Clients take 10 to 25 s to load. Their logs are in `<run dir>/factobot-camera/` and `<run dir>/factobot-viewer/`, and for `fac watch` in `~/.local/state/factobot/watch/<name>/`.
 
 ### Playtests
 
-`mise run playtest -- playtests/smoke.md --model sonnet` boots a fresh world and runs Claude Code headless against it. The agent works in an empty temporary directory, and its only allowed tool is running `fac ...`. Its `fac` refuses `dev`, `daemon` and `--dev-socket`, and its sandbox gets the agent socket only, with no host settings, CLAUDE.md, skills or MCP servers. The run directory (`target/playtests/<task>-<time>/`) holds `transcript.jsonl`, the world's `calls.jsonl`, and `summary.json` with turns, cost, `fac` calls and errors, and the final answer. Use it on each new command to see whether an agent can find and use it from `--help` alone. This is a development check, not the benchmark sandbox.
+`mise run playtest -- playtests/smoke.md --model sonnet` boots a fresh world and runs Claude Code headless against it. The agent works in an empty temporary directory, and its only allowed tool is running `fac ...`. Its `fac` refuses `dev`, `daemon`, `watch` and `--dev-socket`, and its sandbox gets the agent socket only, with no host settings, CLAUDE.md, skills or MCP servers. The run directory (`target/playtests/<task>-<time>/`) holds `transcript.jsonl`, the world's `calls.jsonl`, and `summary.json` with turns, cost, `fac` calls and errors, and the final answer. Use it on each new command to see whether an agent can find and use it from `--help` alone. This is a development check, not the benchmark sandbox.
 
 ## Test worlds
 

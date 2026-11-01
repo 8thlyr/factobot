@@ -79,7 +79,7 @@ impl Game {
                 &viewers.client_dir,
                 &config.run_dir.join("mods"),
                 &config.run_dir,
-                config.game_port,
+                config.game_addr(),
             )
             .await?;
             game.viewers.push(viewer);
