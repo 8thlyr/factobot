@@ -226,8 +226,9 @@ enum Command {
     Watch {
         /// Server as HOST or HOST:PORT (port 34197 by default).
         server: String,
-        /// Player name; must be unique on the server.
-        #[arg(long, default_value_t = format!("factobot-watch-{}", hostname()))]
+        /// Player name; must be unique on the server. It also names this
+        /// client's state directory, so it cannot contain a path separator.
+        #[arg(long, default_value_t = format!("factobot-watch-{}", hostname()), value_parser = parse_player_name)]
         name: String,
         /// The factobot Lua mod source.
         #[arg(long, env = "FACTOBOT_MOD_DIR", default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/../../mod/factobot"))]
@@ -491,6 +492,16 @@ fn parse_size(text: &str) -> Result<(u32, u32), String> {
     match (w.parse(), h.parse()) {
         (Ok(w), Ok(h)) => Ok((w, h)),
         _ => Err(format!("expected WIDTHxHEIGHT, got {text:?}")),
+    }
+}
+
+/// A player name that is a single plain path component, so joining it to the
+/// watch state directory never leaves that directory.
+fn parse_player_name(text: &str) -> Result<String, String> {
+    let mut parts = std::path::Path::new(text).components();
+    match (parts.next(), parts.next()) {
+        (Some(std::path::Component::Normal(part)), None) if part == text => Ok(text.to_owned()),
+        _ => Err(format!("expected a plain player name, got {text:?}")),
     }
 }
 
