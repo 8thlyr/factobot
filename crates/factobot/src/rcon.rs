@@ -105,14 +105,21 @@ impl Rcon {
     /// Run one console command and return what it printed via `rcon.print`.
     pub async fn exec(&mut self, command: &str) -> Result<String, RconError> {
         let id = self.send(TYPE_EXEC_COMMAND, command).await?;
-        let reply = self.receive().await?;
-        if reply.id != id || reply.kind != TYPE_RESPONSE_VALUE {
-            return Err(RconError::Protocol(format!(
-                "response (id {}, type {}) does not match request {id}",
-                reply.id, reply.kind
-            )));
+        loop {
+            let reply = self.receive().await?;
+            // A reply to an earlier command that timed out arrives late;
+            // drop it rather than mistaking it for this command's answer.
+            if reply.id < id {
+                continue;
+            }
+            if reply.id != id || reply.kind != TYPE_RESPONSE_VALUE {
+                return Err(RconError::Protocol(format!(
+                    "response (id {}, type {}) does not match request {id}",
+                    reply.id, reply.kind
+                )));
+            }
+            return Ok(reply.body);
         }
-        Ok(reply.body)
     }
 
     async fn send(&mut self, kind: i32, body: &str) -> Result<i32, RconError> {

@@ -71,8 +71,9 @@ impl Server {
             .arg(&run.save)
             .arg("--server-settings")
             .arg(&run.server_settings)
-            .arg("--port")
-            .arg(config.game_port.to_string())
+            // Localhost only: nobody else may join and touch the benchmark world.
+            .arg("--bind")
+            .arg(format!("127.0.0.1:{}", config.game_port))
             .arg("--rcon-bind")
             .arg(&rcon_addr)
             .arg("--rcon-password")

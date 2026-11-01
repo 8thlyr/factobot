@@ -22,12 +22,26 @@ struct State {
 }
 
 pub async fn run(config: ServerConfig, socket: PathBuf) -> Result<()> {
+    // Install handlers before start-up: it can take a minute, and a signal
+    // that hit the default handler would orphan the Factorio child.
+    let mut sigint = signal(SignalKind::interrupt())?;
+    let mut sigterm = signal(SignalKind::terminate())?;
     let listener = bind(&socket)?;
-    let (mut server, rcon) = match Server::start(&config).await {
-        Ok(started) => started,
-        Err(err) => {
+    let started = tokio::select! {
+        // Dropping the start future kills the child (`kill_on_drop`).
+        _ = sigint.recv() => None,
+        _ = sigterm.recv() => None,
+        started = Server::start(&config) => Some(started),
+    };
+    let (mut server, rcon) = match started {
+        Some(Ok(started)) => started,
+        Some(Err(err)) => {
             let _ = fs::remove_file(&socket);
             return Err(err);
+        }
+        None => {
+            let _ = fs::remove_file(&socket);
+            return Ok(());
         }
     };
     let state = Arc::new(State {
@@ -35,8 +49,6 @@ pub async fn run(config: ServerConfig, socket: PathBuf) -> Result<()> {
     });
     eprintln!("factobot daemon ready on {}", socket.display());
 
-    let mut sigint = signal(SignalKind::interrupt())?;
-    let mut sigterm = signal(SignalKind::terminate())?;
     let outcome = tokio::select! {
         _ = sigint.recv() => Ok(()),
         _ = sigterm.recv() => Ok(()),
@@ -53,7 +65,7 @@ pub async fn run(config: ServerConfig, socket: PathBuf) -> Result<()> {
 }
 
 fn bind(socket: &Path) -> Result<UnixListener> {
-    if let Some(dir) = socket.parent() {
+    if let Some(dir) = socket.parent().filter(|dir| !dir.exists()) {
         fs::create_dir_all(dir)?;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
