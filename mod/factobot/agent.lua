@@ -847,14 +847,28 @@ local function place(params)
   return entity_view(entity)
 end
 
--- Where `insert` takes the agent's items from.
+-- Where `insert` takes the agent's items from. The gun and armor slots are
+-- left out: what the agent wields and wears stays on it.
 local HELD = {
   defines.inventory.character_main,
-  defines.inventory.character_guns,
   defines.inventory.character_ammo,
-  defines.inventory.character_armor,
   defines.inventory.character_trash,
 }
+
+-- The agent's stacks of an item that `insert` can hand over.
+local function held_stacks(character, item)
+  local stacks = {}
+  for _, index in ipairs(HELD) do
+    local inventory = character.get_inventory(index)
+    for slot = 1, inventory and #inventory or 0 do
+      local stack = inventory[slot]
+      if stack.valid_for_read and stack.name == item then
+        stacks[#stacks + 1] = stack
+      end
+    end
+  end
+  return stacks
+end
 
 -- Move up to `count` items out of `stack` into `target` as a hand would:
 -- they keep their quality, health, ammo, durability and equipment, which
@@ -879,9 +893,16 @@ local function insert(params)
   if not prototypes.item[item] then
     reject("there is no item called " .. item)
   end
-  local have = character.get_item_count(item)
+  local stacks = held_stacks(character, item)
+  local have = 0
+  for _, stack in ipairs(stacks) do
+    have = have + stack.count
+  end
   if have == 0 then
-    reject("you have no " .. item)
+    reject(
+      character.get_item_count(item) > 0 and string.format("your %s is equipped", item)
+        or ("you have no " .. item)
+    )
   end
   local count = math.floor(number_param(params, "count", have, 1, TRANSFER_MAX_COUNT))
   if count > have then
@@ -892,16 +913,12 @@ local function insert(params)
   end
   local inserted = 0
   local full = false
-  for _, index in ipairs(HELD) do
-    local inventory = character.get_inventory(index)
-    for slot = 1, inventory and #inventory or 0 do
-      local stack = inventory[slot]
-      if not full and inserted < count and stack.valid_for_read and stack.name == item then
-        local wanted = math.min(stack.count, count - inserted)
-        local moved = move_items(stack, entity, wanted)
-        inserted = inserted + moved
-        full = moved < wanted
-      end
+  for _, stack in ipairs(stacks) do
+    if not full and inserted < count then
+      local wanted = math.min(stack.count, count - inserted)
+      local moved = move_items(stack, entity, wanted)
+      inserted = inserted + moved
+      full = moved < wanted
     end
   end
   return { inserted = inserted, entity = entity_view(entity) }

@@ -469,6 +469,45 @@ def test_moved_items_keep_their_health_and_ammo(world: World) -> None:
     assert rounds(stacks(world, agent)) == 43
 
 
+def test_equipped_gun_and_armor_stay_on_the_agent(world: World) -> None:
+    give(world, "wooden-chest", 1)
+    world.lua(
+        """local c = storage.agent.character
+c.get_inventory(defines.inventory.character_guns).insert{name = "pistol"}
+c.get_inventory(defines.inventory.character_ammo).insert{name = "firearm-magazine", count = 2}
+c.get_inventory(defines.inventory.character_armor).insert{name = "modular-armor"}
+c.grid.put{name = "solar-panel-equipment"}"""
+    )
+    world.agent.call("place", {"item": "wooden-chest", "x": 3.5, "y": 0.5})
+    chest = (
+        "game.surfaces[1].find_entity('wooden-chest', {3.5, 0.5})"
+        ".get_inventory(defines.inventory.chest)"
+    )
+    slot = "storage.agent.character.get_inventory(defines.inventory.character_{})"
+
+    for item in ("pistol", "modular-armor"):
+        assert f"your {item} is equipped" in rejected(
+            world, "insert", {"x": 3.5, "y": 0.5, "item": item}
+        )
+    # A spare pistol in the main inventory goes in; the equipped one doesn't.
+    world.lua('storage.agent.character.get_main_inventory().insert{name = "pistol"}')
+    assert world.agent.call("insert", {"x": 3.5, "y": 0.5, "item": "pistol"})["inserted"] == 1
+    assert "equipped" in rejected(world, "insert", {"x": 3.5, "y": 0.5, "item": "pistol"})
+    # Ammo is carried, not equipped.
+    world.agent.call("insert", {"x": 3.5, "y": 0.5, "item": "firearm-magazine"})
+
+    assert stacks(world, slot.format("guns")) == [{"name": "pistol", "count": 1, "health": 1}]
+    assert stacks(world, slot.format("ammo")) == []
+    assert stacks(world, slot.format("armor")) == [
+        {"name": "modular-armor", "count": 1, "health": 1}
+    ]
+    assert world.lua("#storage.agent.character.grid.equipment") == 1
+    assert stacks(world, chest) == [
+        {"name": "pistol", "count": 1, "health": 1},
+        {"name": "firearm-magazine", "count": 2, "health": 1, "ammo": 10},
+    ]
+
+
 def test_mining_a_building_returns_it_with_what_it_holds(world: World) -> None:
     give(world, "stone-furnace", 2)
     give(world, "iron-ore", 5)
