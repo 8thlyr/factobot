@@ -410,6 +410,65 @@ def test_an_inserter_picks_up_from_the_side_it_faces(world: World) -> None:
     assert inventory(south, "chest") == [{"name": "iron-plate", "count": 2}]
 
 
+def stacks(world: World, inventory: str) -> list[dict[str, Any]]:
+    """Every stack in an inventory, with the health and ammo it carries."""
+    found = world.lua(
+        f"""(function()
+  local inv = {inventory}
+  local out = {{}}
+  for i = 1, #inv do
+    local s = inv[i]
+    if s.valid_for_read then
+      out[#out + 1] = {{name = s.name, count = s.count, health = s.health,
+        ammo = s.type == "ammo" and s.ammo or nil}}
+    end
+  end
+  return out
+end)()"""
+    )
+    return found or []  # an empty Lua table comes back as {}
+
+
+def rounds(held: list[dict[str, Any]]) -> int:
+    """Bullets in the magazines: the top one of a stack may be part used."""
+    mags = [s for s in held if s["name"] == "firearm-magazine"]
+    return sum((s["count"] - 1) * 10 + s["ammo"] for s in mags)
+
+
+def test_moved_items_keep_their_health_and_ammo(world: World) -> None:
+    give(world, "wooden-chest", 1)
+    world.lua('storage.agent.character.insert{name="stone-furnace", count=2, health=0.5}')
+    world.lua('storage.agent.character.insert{name="firearm-magazine", count=5, ammo=3}')
+    world.agent.call("place", {"item": "wooden-chest", "x": 3.5, "y": 0.5})
+    chest = (
+        "game.surfaces[1].find_entity('wooden-chest', {3.5, 0.5})"
+        ".get_inventory(defines.inventory.chest)"
+    )
+    agent = "storage.agent.character.get_main_inventory()"
+
+    world.agent.call("insert", {"x": 3.5, "y": 0.5, "item": "stone-furnace", "count": 1})
+    world.agent.call("insert", {"x": 3.5, "y": 0.5, "item": "firearm-magazine", "count": 2})
+
+    in_chest = stacks(world, chest)
+    assert [s for s in in_chest if s["name"] == "stone-furnace"] == [
+        {"name": "stone-furnace", "count": 1, "health": 0.5}
+    ]
+    assert sum(s["count"] for s in in_chest if s["name"] == "firearm-magazine") == 2
+    assert rounds(in_chest) + rounds(stacks(world, agent)) == 43
+    assert [s for s in stacks(world, agent) if s["name"] == "stone-furnace"] == [
+        {"name": "stone-furnace", "count": 1, "health": 0.5}
+    ]
+
+    world.agent.call("take", {"x": 3.5, "y": 0.5, "item": "stone-furnace"})
+    world.agent.call("take", {"x": 3.5, "y": 0.5})
+
+    assert stacks(world, chest) == []
+    furnaces = [s for s in stacks(world, agent) if s["name"] == "stone-furnace"]
+    assert sum(s["count"] for s in furnaces) == 2
+    assert {s["health"] for s in furnaces} == {0.5}
+    assert rounds(stacks(world, agent)) == 43
+
+
 def test_mining_a_building_returns_it_with_what_it_holds(world: World) -> None:
     give(world, "stone-furnace", 2)
     give(world, "iron-ore", 5)

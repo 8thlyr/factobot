@@ -847,6 +847,31 @@ local function place(params)
   return entity_view(entity)
 end
 
+-- Where `insert` takes the agent's items from.
+local HELD = {
+  defines.inventory.character_main,
+  defines.inventory.character_guns,
+  defines.inventory.character_ammo,
+  defines.inventory.character_armor,
+  defines.inventory.character_trash,
+}
+
+-- Move up to `count` items out of `stack` into `target` as a hand would:
+-- they keep their quality, health, ammo, durability and equipment, which
+-- inserting by name would reset. Returns how many moved.
+local function move_items(stack, target, count)
+  local hand = game.create_inventory(1)
+  local held = hand[1]
+  held.transfer_stack(stack, count)
+  local moved = target.insert(held)
+  if moved < held.count then
+    held.count = held.count - moved
+    stack.transfer_stack(held)
+  end
+  hand.destroy()
+  return moved
+end
+
 local function insert(params)
   local character = body()
   local entity = reachable_entity(character, params)
@@ -865,8 +890,20 @@ local function insert(params)
   if not entity.can_insert({ name = item, count = 1 }) then
     reject(string.format("%s doesn't take %s, or has no room for it", entity.name, item))
   end
-  local inserted = entity.insert({ name = item, count = count })
-  character.remove_item({ name = item, count = inserted })
+  local inserted = 0
+  local full = false
+  for _, index in ipairs(HELD) do
+    local inventory = character.get_inventory(index)
+    for slot = 1, inventory and #inventory or 0 do
+      local stack = inventory[slot]
+      if not full and inserted < count and stack.valid_for_read and stack.name == item then
+        local wanted = math.min(stack.count, count - inserted)
+        local moved = move_items(stack, entity, wanted)
+        inserted = inserted + moved
+        full = moved < wanted
+      end
+    end
+  end
   return { inserted = inserted, entity = entity_view(entity) }
 end
 
@@ -885,13 +922,14 @@ local function take(params)
     local inventory = entity.get_inventory(index --[[@as defines.inventory]])
     local name = inventory and entity.get_inventory_name(index --[[@as defines.inventory]])
     if inventory and (item or OUTPUTS[name]) then
-      for _, entry in pairs(item_list(inventory.get_contents())) do
-        if wanted > 0 and (not item or entry.name == item) then
-          local count = math.min(entry.count, wanted)
-          local moved = character.insert({ name = entry.name, count = count })
+      for slot = 1, #inventory do
+        local stack = inventory[slot]
+        if wanted > 0 and stack.valid_for_read and (not item or stack.name == item) then
+          local stack_name = stack.name
+          local count = math.min(stack.count, wanted)
+          local moved = move_items(stack, character, count)
           if moved > 0 then
-            inventory.remove({ name = entry.name, count = moved })
-            taken[entry.name] = (taken[entry.name] or 0) + moved
+            taken[stack_name] = (taken[stack_name] or 0) + moved
             wanted = wanted - moved
           end
           full = full or moved < count
