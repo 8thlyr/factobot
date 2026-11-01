@@ -596,8 +596,10 @@ local DIRECTIONS = {
   south = defines.direction.south,
   west = defines.direction.west,
 }
+-- Names for every direction an entity can face, diagonals included; `place`
+-- takes only the four in DIRECTIONS.
 local DIRECTION_NAMES = {}
-for name, value in pairs(DIRECTIONS) do
+for name, value in pairs(defines.direction) do
   DIRECTION_NAMES[value] = name
 end
 local STATUS_NAMES = {}
