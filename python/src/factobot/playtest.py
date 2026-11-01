@@ -43,7 +43,7 @@ WRAPPER = """\
 #!/bin/sh
 for arg in "$@"; do
   case "$arg" in
-    dev|daemon|--dev-socket|--dev-socket=*)
+    dev|daemon|watch|--dev-socket|--dev-socket=*)
       echo '{{"ok":false,"error":{{"code":"forbidden","message":"not available to agents"}}}}'
       exit 1
       ;;
