@@ -12,6 +12,7 @@ ports and sockets. Use `world.agent` for what an agent may call and
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import shutil
@@ -20,13 +21,15 @@ import socket
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from factobot.client import Client
+
+PR_SET_PDEATHSIG = 1  # linux/prctl.h
 
 
 def _free_port(kind: int) -> int:
@@ -128,6 +131,24 @@ class World:
         return self.run_dir / "agent" / "fac.sock"
 
 
+def _die_with_parent(parent: int) -> Callable[[], None]:
+    """Make the daemon get SIGTERM, and stop its server and clients, when the
+    process that started it dies. A test run killed outright (a timeout, a
+    killed kernel) never reaches its cleanup, and its worlds used to keep
+    running for hours."""
+
+    # Looked up here, not in the forked child: dlopen/dlsym take the loader's
+    # lock, which another thread may have held at fork time.
+    prctl = ctypes.CDLL(None, use_errno=True).prctl
+
+    def setup() -> None:
+        prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+        if os.getppid() != parent:  # the parent died before prctl took effect
+            os._exit(1)
+
+    return setup
+
+
 @contextmanager
 def start_world(
     *,
@@ -198,6 +219,7 @@ def start_world(
             # Own process group, so a hung daemon can be killed with its
             # Factorio child instead of orphaning the server.
             start_new_session=True,
+            preexec_fn=_die_with_parent(os.getpid()),
         )
     clients: list[Client] = []
     try:

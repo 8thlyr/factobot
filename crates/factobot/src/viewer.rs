@@ -78,6 +78,22 @@ impl Viewer {
             Kind::Viewer => None,
         };
         let client = command.spawn().context("starting graphical Factorio")?;
+        if kind == Kind::Camera {
+            // The camera renders every frame on the CPU (Mesa llvmpipe), over
+            // 200% of a core with nobody watching, and has no frame-rate cap.
+            // At low priority it yields to the server, which shares its cgroup,
+            // and to other processes in that cgroup. Nice does not reach across
+            // cpu-controller cgroups (other systemd slices, users or services),
+            // so it competes with those at normal weight. Screenshots just take
+            // longer under load.
+            if let Some(pid) = client.id() {
+                let _ = Command::new("renice")
+                    .args(["-n", "15", "-p", &pid.to_string()])
+                    .stdout(Stdio::null())
+                    .status()
+                    .await;
+            }
+        }
         Ok(Self {
             kind,
             write_dir,

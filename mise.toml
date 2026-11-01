@@ -73,6 +73,10 @@ run = "cargo build && target/debug/fac watch ${HOST:-anvil}"
 description = "Run Claude Code against a fresh world with only fac: mise run playtest -- playtests/smoke.md"
 run = "cargo build --locked && FACTOBOT_FAC=$PWD/target/debug/fac uv run --project python python -m factobot.playtest"
 
+[tasks.worlds]
+description = "List running factobot worlds with their CPU use and load; --kill-orphans stops abandoned ones"
+run = "scripts/worlds"
+
 [tasks.check]
 description = "Everything CI runs"
 depends = ["lint", "test", "test-live"]
