@@ -1,0 +1,225 @@
+//! Supervises one Factorio headless server: prepares its run directory,
+//! starts it with the factobot mod and RCON on localhost, and stops it.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use rand::distr::{Alphanumeric, SampleString};
+use serde_json::json;
+use tokio::process::{Child, Command};
+
+use crate::rcon::{Rcon, RconError};
+
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
+const RCON_TIMEOUT: Duration = Duration::from_secs(10);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Built-in content packs that ship with 2.x and stay off: the benchmark
+/// targets the base game only (decision 8 in docs/decisions.md).
+const DISABLED_BUILTIN_MODS: [&str; 3] = ["space-age", "quality", "elevated-rails"];
+
+#[derive(Debug, Clone)]
+pub struct ServerConfig {
+    /// Extracted headless build: contains `bin/x64/factorio` and `data/`.
+    pub factorio_dir: PathBuf,
+    /// Scratch directory owned by this server: config, mods, save, logs.
+    pub run_dir: PathBuf,
+    /// Source of the factobot Lua mod (`mod/factobot` in the repo).
+    pub mod_dir: PathBuf,
+    pub game_port: u16,
+    pub rcon_port: u16,
+}
+
+pub struct Server {
+    child: Child,
+    log_path: PathBuf,
+}
+
+impl Server {
+    pub async fn start(config: &ServerConfig) -> Result<(Self, Rcon)> {
+        let binary = config.factorio_dir.join("bin/x64/factorio");
+        if !binary.is_file() {
+            bail!(
+                "no Factorio binary at {}; run `mise run fetch-factorio` or pass --factorio-dir",
+                binary.display()
+            );
+        }
+        let mod_dir = config
+            .mod_dir
+            .canonicalize()
+            .with_context(|| format!("mod directory {}", config.mod_dir.display()))?;
+        let run = prepare_run_dir(config, &mod_dir)?;
+
+        if !run.save.exists() {
+            create_save(&binary, &run).await?;
+        }
+
+        let password = Alphanumeric.sample_string(&mut rand::rng(), 32);
+        let rcon_addr = format!("127.0.0.1:{}", config.rcon_port);
+        let log_path = config.run_dir.join("server.log");
+        let log = fs::File::create(&log_path)
+            .with_context(|| format!("creating {}", log_path.display()))?;
+        let child = Command::new(&binary)
+            .arg("--config")
+            .arg(&run.config_ini)
+            .arg("--mod-directory")
+            .arg(&run.mods)
+            .arg("--start-server")
+            .arg(&run.save)
+            .arg("--server-settings")
+            .arg(&run.server_settings)
+            .arg("--port")
+            .arg(config.game_port.to_string())
+            .arg("--rcon-bind")
+            .arg(&rcon_addr)
+            .arg("--rcon-password")
+            .arg(&password)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(log.try_clone()?))
+            .stderr(Stdio::from(log))
+            .kill_on_drop(true)
+            .spawn()
+            .with_context(|| format!("starting {}", binary.display()))?;
+        let mut server = Self { child, log_path };
+        let rcon = server.wait_for_rcon(&rcon_addr, &password).await?;
+        Ok((server, rcon))
+    }
+
+    async fn wait_for_rcon(&mut self, addr: &str, password: &str) -> Result<Rcon> {
+        let started = Instant::now();
+        loop {
+            if let Some(status) = self.child.try_wait()? {
+                bail!(
+                    "Factorio exited during startup ({status}); see {}",
+                    self.log_path.display()
+                );
+            }
+            match Rcon::connect(addr, password, RCON_TIMEOUT).await {
+                Ok(rcon) => return Ok(rcon),
+                Err(RconError::AuthRejected) => bail!("RCON rejected the generated password"),
+                Err(_) if started.elapsed() < STARTUP_TIMEOUT => {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                Err(err) => bail!(
+                    "RCON not reachable at {addr} after {STARTUP_TIMEOUT:?}: {err}; see {}",
+                    self.log_path.display()
+                ),
+            }
+        }
+    }
+    /// Resolves when the server process exits on its own.
+    pub async fn exited(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        self.child.wait().await
+    }
+
+    /// Ask the server to quit (it saves first), then kill it if it hangs.
+    pub async fn stop(mut self, rcon: Option<&mut Rcon>) -> Result<()> {
+        if let Some(rcon) = rcon {
+            // The connection drops as the server exits, so an error here is expected.
+            let _ = rcon.exec("/quit").await;
+        }
+        match tokio::time::timeout(SHUTDOWN_TIMEOUT, self.child.wait()).await {
+            Ok(status) => {
+                status?;
+            }
+            Err(_) => {
+                tracing::warn!("Factorio did not quit within {SHUTDOWN_TIMEOUT:?}; killing it");
+                self.child.kill().await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+struct RunPaths {
+    config_ini: PathBuf,
+    mods: PathBuf,
+    save: PathBuf,
+    server_settings: PathBuf,
+}
+
+fn prepare_run_dir(config: &ServerConfig, mod_dir: &Path) -> Result<RunPaths> {
+    let run_dir = &config.run_dir;
+    let mods = run_dir.join("mods");
+    let write_data = run_dir.join("write-data");
+    fs::create_dir_all(&mods)?;
+    fs::create_dir_all(&write_data)?;
+
+    let config_ini = run_dir.join("config.ini");
+    fs::write(
+        &config_ini,
+        format!(
+            "[path]\nread-data={}\nwrite-data={}\n",
+            config.factorio_dir.join("data").display(),
+            write_data.display()
+        ),
+    )?;
+
+    let mut mod_list = vec![
+        json!({"name": "base", "enabled": true}),
+        json!({"name": "factobot", "enabled": true}),
+    ];
+    mod_list.extend(
+        DISABLED_BUILTIN_MODS
+            .iter()
+            .map(|name| json!({"name": name, "enabled": false})),
+    );
+    fs::write(
+        mods.join("mod-list.json"),
+        serde_json::to_vec_pretty(&json!({ "mods": mod_list }))?,
+    )?;
+
+    let link = mods.join("factobot");
+    if link.symlink_metadata().is_ok() {
+        fs::remove_file(&link).with_context(|| format!("replacing {}", link.display()))?;
+    }
+    std::os::unix::fs::symlink(mod_dir, &link)
+        .with_context(|| format!("linking {} -> {}", link.display(), mod_dir.display()))?;
+
+    let server_settings = run_dir.join("server-settings.json");
+    fs::write(
+        &server_settings,
+        serde_json::to_vec_pretty(&json!({
+            "name": "factobot",
+            "description": "factobot benchmark environment",
+            "visibility": {"public": false, "lan": false},
+            "require_user_verification": false,
+            // Real-time play (decision 2): the world keeps running with no
+            // players connected.
+            "auto_pause": false,
+            "autosave_interval": 0,
+        }))?,
+    )?;
+
+    Ok(RunPaths {
+        config_ini,
+        mods,
+        save: run_dir.join("save.zip"),
+        server_settings,
+    })
+}
+
+async fn create_save(binary: &Path, run: &RunPaths) -> Result<()> {
+    let output = Command::new(binary)
+        .arg("--config")
+        .arg(&run.config_ini)
+        .arg("--mod-directory")
+        .arg(&run.mods)
+        .arg("--create")
+        .arg(&run.save)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .context("running factorio --create")?;
+    if !output.status.success() {
+        bail!(
+            "factorio --create failed ({}):\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+    Ok(())
+}

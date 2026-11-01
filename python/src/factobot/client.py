@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+import itertools
+import json
+import os
+import socket
+import tempfile
+from pathlib import Path
+from typing import Any
+
+PROTOCOL_VERSION = 1
+
+
+class FactobotError(Exception):
+    """The daemon answered with `ok: false`."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message
+
+
+def default_socket() -> Path:
+    """Same resolution as `fac --socket`: FACTOBOT_SOCKET, then the runtime dir."""
+    if explicit := os.environ.get("FACTOBOT_SOCKET"):
+        return Path(explicit)
+    if runtime := os.environ.get("XDG_RUNTIME_DIR"):
+        base = Path(runtime)
+    else:
+        base = Path(tempfile.gettempdir()) / f"factobot-{os.environ.get('USER', 'user')}"
+    return base / "factobot" / "fac.sock"
+
+
+class Client:
+    """One connection to a factobot daemon. Calls are sequential."""
+
+    def __init__(self, socket_path: str | os.PathLike[str] | None = None, timeout: float = 30.0):
+        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._sock.settimeout(timeout)
+        self._sock.connect(os.fspath(socket_path or default_socket()))
+        self._reader = self._sock.makefile("r", encoding="utf-8")
+        self._ids = itertools.count(1)
+
+    def call(self, method: str, params: Any = None) -> Any:
+        request_id = next(self._ids)
+        request = {"v": PROTOCOL_VERSION, "id": request_id, "method": method, "params": params}
+        self._sock.sendall(json.dumps(request).encode() + b"\n")
+        line = self._reader.readline()
+        if not line:
+            raise ConnectionError("daemon closed the connection")
+        response = json.loads(line)
+        if response.get("id") != request_id:
+            raise ConnectionError(f"response id {response.get('id')} != request {request_id}")
+        if not response["ok"]:
+            error = response["error"]
+            raise FactobotError(error["code"], error["message"])
+        return response["result"]
+
+    def status(self) -> dict[str, Any]:
+        return self.call("status")
+
+    def close(self) -> None:
+        self._reader.close()
+        self._sock.close()
+
+    def __enter__(self) -> Client:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
