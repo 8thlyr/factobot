@@ -88,8 +88,11 @@ impl Viewer {
         let log = fs::File::create(dir.join("client.log"))?;
         // The camera renders every frame on the CPU (Mesa llvmpipe), over
         // 200% of a core with nobody watching, and has no frame-rate cap.
-        // At low priority it yields to the server and everything else on the
-        // machine; screenshots just take longer under load.
+        // At low priority it yields to the server, which shares its cgroup,
+        // and to other processes in that cgroup. Nice does not reach across
+        // cpu-controller cgroups (other systemd slices, users or services),
+        // so it competes with those at normal weight. Screenshots just take
+        // longer under load.
         let mut command = match kind {
             Kind::Camera => {
                 let mut nice = Command::new("nice");
