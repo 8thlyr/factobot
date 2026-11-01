@@ -144,7 +144,8 @@ enum Command {
         count: Option<u32>,
     },
     /// Take items out of a building in reach. With no item, takes what it
-    /// made: a furnace's or assembler's output, a chest's contents, ash.
+    /// made: a furnace's or assembler's output, a chest's contents, or a
+    /// burnt fuel's leftovers.
     #[command(
         after_help = "Examples:\n  fac take 3,4                    # the plates a furnace made\n  fac take 3,4 coal --count 2     # any item, from any slot"
     )]
