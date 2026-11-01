@@ -326,6 +326,17 @@ def test_build_reach_is_measured_to_the_building(world: World) -> None:
     assert count(world, "assembling-machine-1") == 1
 
 
+def test_any_point_on_a_building_in_reach_reaches_it(world: World) -> None:
+    give(world, "rocket-silo", 1)
+    world.agent.call("place", {"item": "rocket-silo", "x": 13.5, "y": 0.5})
+
+    # The silo's near edge is in reach, so clicking its far side still works.
+    for x in (9.5, 17.5):
+        assert "rocket-silo has nothing in its output" in rejected(
+            world, "take", {"x": x, "y": 0.5}
+        )
+
+
 def test_placement_follows_the_game_rules(world: World) -> None:
     give(world, "burner-mining-drill", 1)
     give(world, "wooden-chest", 2)

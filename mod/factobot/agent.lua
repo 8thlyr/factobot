@@ -24,10 +24,6 @@ local OBSERVE_MAX_ENTITIES = 50
 local MINE_MAX_COUNT = 1000
 local CRAFT_MAX_COUNT = 1000
 local WALK_MAX_WITHIN = 10
--- A point this far beyond reach can't be in reach whatever is there: the
--- largest base-game entity (the 9x9 rocket silo) has its corners under 6.4
--- tiles from its centre.
-local SELECT_MARGIN = 7
 -- Mined with the shorter resource reach, as the engine does (probed).
 local NATURAL = { resource = true, tree = true, ["simple-entity"] = true }
 
@@ -473,12 +469,32 @@ local function entity_at(character, position)
   return entity
 end
 
+-- How far past reach a clicked point can be while the building under it is
+-- still in reach: the point can be anywhere in the selection box, and reach
+-- is measured to the box's near side. So the margin is the longest
+-- selection-box diagonal of anything buildable. It depends only on the
+-- prototypes, so every game computes the same value.
+local select_margin
+local function largest_building_span()
+  if not select_margin then
+    select_margin = 0
+    for _, item in pairs(prototypes.item) do
+      local placed = item.place_result
+      if placed then
+        local box = placed.selection_box
+        select_margin = math.max(select_margin, distance(box.left_top, box.right_bottom))
+      end
+    end
+  end
+  return select_margin
+end
+
 -- Reject a point beyond reach before selecting anything there, so a far-off
 -- point reveals nothing about what is there.
 local function check_point_reach(character, target)
   local reach = character.reach_distance
   local away = distance(character.position, target)
-  if away > reach + SELECT_MARGIN then
+  if away > reach + largest_building_span() then
     reject(string.format("that point is %.2f tiles away; you can reach %.1f tiles", away, reach))
   end
 end
