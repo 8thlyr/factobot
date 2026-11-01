@@ -121,6 +121,11 @@ script.on_configuration_changed(function()
   configure_freeplay()
   if storage.agent == nil then
     reveal_start()
+  elseif storage.agent.crafts.queue == nil then
+    -- 0.2.0 kept only a count of queued crafts. The next tick takes a fresh
+    -- snapshot of the queue, and crafts still in it are counted as they finish.
+    storage.agent.crafts.queue = {}
+    storage.agent.crafts.queued = nil
   end
   agent.ensure_body()
 end)

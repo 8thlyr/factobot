@@ -40,15 +40,15 @@ enum Command {
     #[command(after_help = "Examples:\n  fac status\n  fac status | jq .result.game.tick")]
     Status,
     /// What the agent sees around itself: position, reach, inventory,
-    /// crafting queue, running jobs, nearby entities and resources.
+    /// crafting queue, running jobs, nearby entities, resources and water.
     #[command(after_help = "Examples:\n  fac observe\n  fac observe --radius 24")]
     Observe {
         /// How far to look, in tiles (1 to 32).
         #[arg(long, default_value_t = 10.0, value_parser = parse_finite)]
         radius: f64,
     },
-    /// Resource patches on the explored map, nearest first: ore, stone,
-    /// coal, oil. Walking reveals the area around the agent.
+    /// Resource patches and water on the explored map, nearest first: ore,
+    /// stone, coal, oil, water. Walking reveals the area around the agent.
     #[command(after_help = "Examples:\n  fac map")]
     Map,
     /// Walk to a position along a planned route, at running speed. One walk
@@ -166,12 +166,38 @@ enum Command {
         at: (f64, f64),
     },
     /// Look at one thing up close, within 32 tiles: what a building holds,
-    /// whether it is working, where its output goes; how much ore a tile has.
+    /// whether it is working or what it lacks (fuel, power, ingredients),
+    /// where its output goes, the fluids in it and what its pipes join;
+    /// how much ore a tile has.
     #[command(after_help = "Examples:\n  fac inspect 3,4")]
     Inspect {
         /// Position as X,Y.
         #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
         at: (f64, f64),
+    },
+    /// Choose what an assembling machine in reach makes. Ingredients already
+    /// inside come back to your inventory.
+    #[command(after_help = "Examples:\n  fac recipe 10.5,4.5 iron-gear-wheel")]
+    Recipe {
+        /// Position as X,Y.
+        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
+        at: (f64, f64),
+        /// Recipe name, e.g. iron-gear-wheel.
+        recipe: String,
+    },
+    /// Research: with no technology, show the current research, the queue,
+    /// what can be researched next and its cost. With one, add it to the
+    /// end of the queue. Labs need power and science packs; some early
+    /// technologies instead unlock when you craft or mine something.
+    #[command(
+        after_help = "Examples:\n  fac research\n  fac research automation\n  fac research automation --cancel"
+    )]
+    Research {
+        /// Technology name, e.g. automation.
+        tech: Option<String>,
+        /// Take it out of the research queue instead.
+        #[arg(long, requires = "tech")]
+        cancel: bool,
     },
     /// Run the daemon in the foreground: start a headless server, then serve
     /// agent commands until SIGINT or SIGTERM. Harness use only.
@@ -376,6 +402,14 @@ async fn main() -> ExitCode {
         }
         Command::Inspect { at: (x, y) } => {
             agent_call(&cli.socket, "inspect", json!({ "x": x, "y": y })).await
+        }
+        Command::Recipe { at: (x, y), recipe } => {
+            let params = json!({ "x": x, "y": y, "recipe": recipe });
+            agent_call(&cli.socket, "set_recipe", params).await
+        }
+        Command::Research { tech, cancel } => {
+            let params = json!({ "tech": tech, "cancel": cancel });
+            agent_call(&cli.socket, "research", params).await
         }
         Command::Dev(command) => {
             let socket = dev_socket(&cli.socket, cli.dev_socket);

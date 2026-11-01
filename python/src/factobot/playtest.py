@@ -79,6 +79,7 @@ def run_playtest(
     seed: int,
     camera: bool,
     timeout: float,
+    setup: str | None = None,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     # The agent works in an empty directory outside any project, so neither
@@ -91,7 +92,7 @@ def run_playtest(
 
     transcript = out_dir / "transcript.jsonl"
     started = time.monotonic()
-    with start_world(seed=seed, camera=camera, run_dir=out_dir / "world") as world:
+    with start_world(seed=seed, camera=camera, setup=setup, run_dir=out_dir / "world") as world:
         env = {
             "PATH": f"{workspace / 'bin'}:/usr/local/bin:/usr/bin:/bin",
             "HOME": os.environ["HOME"],
@@ -159,7 +160,12 @@ def main(argv: list[str] | None = None) -> int:
         description="Run Claude Code against a fresh world with only the fac CLI.",
         epilog="Example: python -m factobot.playtest playtests/smoke.md --model sonnet",
     )
-    parser.add_argument("task", type=Path, help="Markdown file with the task for the agent")
+    parser.add_argument(
+        "task",
+        type=Path,
+        help="Markdown file with the task for the agent; a .lua file of the same name "
+        "next to it, if any, sets up the world first",
+    )
     parser.add_argument("--model", default="sonnet", help="Claude Code model alias or name")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--camera", action="store_true", help="also start a camera client")
@@ -176,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     out = (
         args.out or Path("target/playtests") / f"{args.task.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
     )
+    setup_file = args.task.with_suffix(".lua")
     summary = run_playtest(
         args.task.read_text(),
         out.absolute(),
@@ -183,6 +190,7 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
         camera=args.camera,
         timeout=args.timeout,
+        setup=setup_file.read_text() if setup_file.exists() else None,
     )
     print(json.dumps(summary, indent=2))
     return 0 if summary["exit_code"] == 0 else 1

@@ -1,4 +1,4 @@
--- The agent's body and its actions (decisions 30 to 37).
+-- The agent's body and its actions (decisions 30 to 37 and 39 to 41).
 --
 -- The agent is a `character` entity with no player attached. Its actions run
 -- as jobs in game time: `walk` and `mine` use the body, so a new one cancels
@@ -82,7 +82,7 @@ local function state()
       next_job = 1,
       oldest_job = 1,
       craft_jobs = {}, -- running craft job ids, in queue order
-      crafts = { queued = 0, completed = 0 },
+      crafts = { queue = {}, completed = 0 }, -- queue as last seen, head first
       explored = {},
     }
   return storage.agent
@@ -172,6 +172,9 @@ function M.ensure_body()
   end
   s.character = character
   s.chunk = nil
+  -- A new body has an empty craft queue; crafts the old one had queued were
+  -- never made, so they must not be counted as finished.
+  s.crafts.queue = {}
   chart_around(character)
 end
 
@@ -693,6 +696,25 @@ local function entity_view(entity)
       view.drops_at = point(entity.drop_position)
     end
   end
+  if entity.fluids_count > 0 then
+    local fluids = {}
+    for name, amount in pairs(entity.get_fluid_contents()) do
+      fluids[#fluids + 1] = { name = name, amount = round(amount) }
+    end
+    table.sort(fluids, function(a, b)
+      return a.name < b.name
+    end)
+    view.fluids = fluids
+    -- What its pipe connections are joined to, so the agent can check a
+    -- pump, boiler and engine are hooked up.
+    local joined = {}
+    for _, group in pairs(entity.fluidbox_neighbours) do
+      for _, neighbour in pairs(group) do
+        joined[#joined + 1] = { name = neighbour.name, position = point(neighbour.position) }
+      end
+    end
+    view.pipes_to = joined
+  end
   return view
 end
 
@@ -759,8 +781,44 @@ local function distance_to_area(position, box)
   return math.sqrt(dx * dx + dy * dy)
 end
 
+-- Where an offshore pump fits near a point: the nearest tile and direction
+-- within 4 tiles that passes the build check and is in build reach. A player
+-- sees the shore and the pump's ghost turn green; the agent gets this.
+local function nearest_pump_spot(character, prototype, around)
+  local surface = character.surface
+  local best, best_away
+  for dx = -4, 4 do
+    for dy = -4, 4 do
+      local position = { x = math.floor(around.x) + dx + 0.5, y = math.floor(around.y) + dy + 0.5 }
+      local away = distance(around, position)
+      if not best_away or away < best_away then
+        for name, direction in pairs(DIRECTIONS) do
+          local reachable = distance_to_area(
+            character.position,
+            placed_box(prototype, position, direction)
+          ) <= character.build_distance
+          if
+            reachable
+            and surface.can_place_entity({
+              name = prototype.name,
+              position = position,
+              direction = direction,
+              force = character.force,
+              build_check_type = defines.build_check_type.manual,
+            })
+          then
+            best, best_away = { position = position, direction = name }, away
+            break
+          end
+        end
+      end
+    end
+  end
+  return best
+end
+
 -- Why the game won't let a building go somewhere, as near as the mod can tell.
-local function placement_problem(character, prototype, box)
+local function placement_problem(character, prototype, box, position)
   local surface = character.surface
   -- Only entities the building would collide with; corpses and the like don't block.
   local layers = {}
@@ -779,6 +837,18 @@ local function placement_problem(character, prototype, box)
         round(other.position.y)
       )
     end
+  end
+  if prototype.type == "offshore-pump" then
+    local spot = nearest_pump_spot(character, prototype, position)
+    local hint = spot
+        and string.format(
+          "; the nearest place it fits is %s, %s facing %s",
+          spot.position.x,
+          spot.position.y,
+          spot.direction
+        )
+      or "; it fits nowhere within 4 tiles of there that you can reach"
+    return "an offshore pump goes on the shore, with its direction pointing at the water" .. hint
   end
   if surface.count_tiles_filtered({ area = box, collision_mask = "water_tile" }) > 0 then
     return "there is water there"
@@ -848,7 +918,7 @@ local function place(params)
         item_name,
         position.x,
         position.y,
-        placement_problem(character, prototype, box)
+        placement_problem(character, prototype, box, position)
       )
     )
   end
@@ -1023,25 +1093,245 @@ local function inspect(params)
   return view
 end
 
+-- Choose what an assembling machine makes, as a player does in its window.
+-- Ingredients already inside come back to the inventory.
+local function set_recipe(params)
+  local character = body()
+  local entity = reachable_entity(character, params)
+  if entity.type ~= "assembling-machine" then
+    reject(entity.name .. " has no recipe to choose; only assembling machines do")
+  end
+  local name = string_param(params, "recipe")
+  local prototype = prototypes.recipe[name]
+  if not prototype then
+    reject("no recipe called " .. name)
+  end
+  ---@cast prototype LuaRecipePrototype
+  if not character.force.recipes[name].enabled then
+    reject(name .. " is not unlocked yet")
+  end
+  -- The game takes a recipe the machine can't make without an error and
+  -- leaves it with none (probed), so the mod checks the categories.
+  local machine_categories = entity.prototype.crafting_categories or {}
+  local fits = false
+  for _, category in pairs(prototype.categories) do
+    fits = fits or machine_categories[category] ~= nil
+  end
+  if not fits or prototype.hidden then
+    reject(
+      string.format(
+        "%s can't make %s; it needs a machine for %s",
+        entity.name,
+        name,
+        table.concat(prototype.categories, ", ")
+      )
+    )
+  end
+  local returned = {}
+  for _, stack in pairs(entity.set_recipe(name)) do
+    local moved =
+      character.insert({ name = stack.name, count = stack.count, quality = stack.quality })
+    if moved < stack.count then
+      character.surface.spill_item_stack({
+        position = character.position,
+        stack = { name = stack.name, count = stack.count - moved, quality = stack.quality },
+      })
+    end
+    returned[#returned + 1] = { name = stack.name, count = stack.count }
+  end
+  return { returned = item_list(returned), entity = entity_view(entity) }
+end
+
+-- Research ---------------------------------------------------------------------
+
+-- What unlocks a technology that labs don't research, in words.
+local function trigger_text(trigger)
+  if trigger.type == "craft-item" then
+    local item = trigger.item
+    return string.format(
+      "craft %d %s",
+      trigger.count or 1,
+      type(item) == "table" and item.name or item
+    )
+  elseif trigger.type == "mine-entity" then
+    return "mine " .. table.concat(trigger.entities or {}, " or ")
+  end
+  return trigger.type
+end
+
+local function missing_prerequisites(tech)
+  local missing = {}
+  for name, prerequisite in pairs(tech.prerequisites) do
+    if not prerequisite.researched then
+      missing[#missing + 1] = name
+    end
+  end
+  table.sort(missing)
+  return missing
+end
+
+local function tech_view(tech)
+  local prototype = tech.prototype
+  local unlocks = {}
+  for _, effect in pairs(prototype.effects) do
+    if effect.type == "unlock-recipe" then
+      unlocks[#unlocks + 1] = effect.recipe
+    end
+  end
+  local view = { name = tech.name, unlocks = unlocks }
+  if prototype.research_trigger then
+    view.trigger = trigger_text(prototype.research_trigger)
+  else
+    local packs = {}
+    for _, ingredient in pairs(tech.research_unit_ingredients) do
+      packs[#packs + 1] = { name = ingredient.name, count = ingredient.amount }
+    end
+    view.cost = {
+      units = tech.research_unit_count,
+      packs_per_unit = packs,
+      seconds_per_unit = round(tech.research_unit_energy / 60),
+    }
+  end
+  return view
+end
+
+local function research_status(force)
+  local available, researched = {}, {}
+  for _, tech in pairs(force.technologies) do
+    if tech.researched then
+      researched[#researched + 1] = tech.name
+    elseif tech.enabled and #missing_prerequisites(tech) == 0 then
+      available[#available + 1] = tech_view(tech)
+    end
+  end
+  table.sort(researched)
+  table.sort(available, function(a, b)
+    return a.name < b.name
+  end)
+  local queue = {}
+  for _, tech in pairs(force.research_queue or {}) do
+    queue[#queue + 1] = tech.name
+  end
+  local current = force.current_research
+  return {
+    current = current and { name = current.name, progress = round(force.research_progress) } or nil,
+    queue = queue,
+    available = available,
+    researched = researched,
+  }
+end
+
+-- With no technology named, what is being researched and what can be.
+-- Naming one adds it to the end of the research queue, as clicking it does;
+-- `cancel` takes it out of the queue.
+local function research(params)
+  local force = body().force
+  local name = optional_string_param(params, "tech")
+  if not name then
+    return research_status(force)
+  end
+  local tech = force.technologies[name]
+  if not tech then
+    reject("no technology called " .. name)
+  end
+  ---@cast tech LuaTechnology
+  if params.cancel then
+    local queue, found = {}, false
+    for _, queued in pairs(force.research_queue or {}) do
+      if queued.name == name then
+        found = true
+      else
+        queue[#queue + 1] = queued.name
+      end
+    end
+    if not found then
+      reject(name .. " is not in the research queue")
+    end
+    force.research_queue = queue
+    return research_status(force)
+  end
+  if tech.researched then
+    reject(name .. " is already researched")
+  end
+  for _, queued in pairs(force.research_queue or {}) do
+    if queued.name == name then
+      reject(name .. " is already in the research queue")
+    end
+  end
+  local trigger = tech.prototype.research_trigger
+  if trigger then
+    reject(
+      string.format(
+        "%s is not researched in labs; it unlocks when you %s",
+        name,
+        trigger_text(trigger)
+      )
+    )
+  end
+  local missing = missing_prerequisites(tech)
+  if #missing > 0 then
+    reject(string.format("%s needs %s researched first", name, table.concat(missing, ", ")))
+  end
+  if not force.add_research(tech) then
+    reject("the research queue would not take " .. name)
+  end
+  return research_status(force)
+end
+
 -- Crafting -------------------------------------------------------------------
 
-local function queued_crafts(character)
-  local total = 0
+-- The queue as a list of {recipe, count}, head first.
+local function queue_snapshot(character)
+  local list = {}
   for _, entry in pairs(character.crafting_queue or {}) do
+    list[#list + 1] = { recipe = entry.recipe, count = entry.count }
+  end
+  return list
+end
+
+local function total_crafts(queue)
+  local total = 0
+  for _, entry in ipairs(queue) do
     total = total + entry.count
   end
   return total
 end
 
--- The hand-craft queue is first in first out, so a craft job is done once
--- every craft queued up to and including its own has completed.
+-- The engine counts a player's hand-crafts in the force's production
+-- statistics, and craft-item research triggers (craft a lab) fire from
+-- them, but it counts nothing a playerless character crafts (probed). So
+-- the mod adds the products of each finished craft itself; `on_flow` fires
+-- the triggers as a player's craft would (probed).
+local function credit_crafts(character, recipe_name, crafts)
+  local statistics = character.force.get_item_production_statistics(character.surface)
+  for _, product in pairs(prototypes.recipe[recipe_name].products) do
+    if product.type == "item" then
+      local amount = product.amount or product.amount_min
+      statistics.on_flow(product.name, amount * crafts)
+    end
+  end
+end
+
+-- The hand-craft queue is first in first out, so the crafts finished since
+-- the last look are the first ones in the queue as it was then, and a craft
+-- job is done once every craft queued up to and including its own has
+-- completed.
 local function count_completed_crafts(character)
   local crafts = state().crafts
-  local queued = queued_crafts(character)
-  if queued < crafts.queued then
-    crafts.completed = crafts.completed + (crafts.queued - queued)
+  local queue = queue_snapshot(character)
+  local finished = total_crafts(crafts.queue) - total_crafts(queue)
+  if finished > 0 then
+    crafts.completed = crafts.completed + finished
+    for _, entry in ipairs(crafts.queue) do
+      if finished == 0 then
+        break
+      end
+      local done = math.min(entry.count, finished)
+      credit_crafts(character, entry.recipe, done)
+      finished = finished - done
+    end
   end
-  crafts.queued = queued
+  crafts.queue = queue
 end
 
 local function missing_ingredients(character, recipe)
@@ -1103,11 +1393,11 @@ local function craft(params)
     reject(string.format("the game would not start crafting %s", params.recipe))
   end
   local s = state()
-  s.crafts.queued = queued_crafts(character)
+  s.crafts.queue = queue_snapshot(character)
   local job = new_job("craft", {
     recipe = params.recipe,
     count = started,
-    done_at = s.crafts.completed + s.crafts.queued,
+    done_at = s.crafts.completed + total_crafts(s.crafts.queue),
   })
   s.craft_jobs[#s.craft_jobs + 1] = job.id
   return describe(job)
@@ -1203,6 +1493,24 @@ local function observe(params)
     summary.distance = round(summary.distance)
     resource_list[#resource_list + 1] = summary
   end
+  -- Water is where an offshore pump goes, so it is listed with the resources.
+  local water = surface.find_tiles_filtered({
+    position = here,
+    radius = radius,
+    collision_mask = "water_tile",
+  })
+  if #water > 0 then
+    local nearest, nearest_away
+    for _, tile in pairs(water) do
+      local centre = { x = tile.position.x + 0.5, y = tile.position.y + 0.5 }
+      local away = distance(here, centre)
+      if not nearest_away or away < nearest_away then
+        nearest, nearest_away = centre, away
+      end
+    end
+    resource_list[#resource_list + 1] =
+      { name = "water", tiles = #water, nearest = point(nearest), distance = round(nearest_away) }
+  end
   table.sort(resource_list, function(a, b)
     return a.distance < b.distance
   end)
@@ -1230,53 +1538,66 @@ local function observe(params)
   }
 end
 
--- Resource patches in explored chunks, grouped by touching chunks, nearest
--- first. This is what a player sees of resources in the map view.
+-- Resource patches and water in explored chunks, grouped by touching chunks,
+-- nearest first. This is what a player sees of them in the map view.
 local function map()
   local character = body()
   local surface = character.surface
   local here = character.position
   local cells = {} -- name -> "x,y" -> cell
 
+  -- Count one tile (a resource entity, or a water tile's centre) in its chunk.
+  local function add(name, key, chunk, p, amount)
+    -- The area also catches tiles touching its edge; count each tile in its own chunk only.
+    if math.floor(p.x / CHUNK) ~= chunk.x or math.floor(p.y / CHUNK) ~= chunk.y then
+      return
+    end
+    local by_name = cells[name]
+    if not by_name then
+      by_name = {}
+      cells[name] = by_name
+    end
+    local cell = by_name[key]
+    if not cell then
+      cell = {
+        x = chunk.x,
+        y = chunk.y,
+        tiles = 0,
+        amount = amount and 0 or nil,
+        sum_x = 0,
+        sum_y = 0,
+        min_x = math.huge,
+        min_y = math.huge,
+        max_x = -math.huge,
+        max_y = -math.huge,
+      }
+      by_name[key] = cell
+    end
+    cell.tiles = cell.tiles + 1
+    if amount then
+      cell.amount = cell.amount + amount
+    end
+    cell.sum_x, cell.sum_y = cell.sum_x + p.x, cell.sum_y + p.y
+    cell.min_x, cell.min_y = math.min(cell.min_x, p.x), math.min(cell.min_y, p.y)
+    cell.max_x, cell.max_y = math.max(cell.max_x, p.x), math.max(cell.max_y, p.y)
+    local away = distance(here, p)
+    if not cell.distance or away < cell.distance then
+      cell.distance, cell.nearest = away, p
+    end
+  end
+
   for key, chunk in pairs(state().explored) do
     if surface.is_chunk_generated(chunk) then
       local area =
         { { chunk.x * CHUNK, chunk.y * CHUNK }, { (chunk.x + 1) * CHUNK, (chunk.y + 1) * CHUNK } }
       for _, entity in pairs(surface.find_entities_filtered({ area = area, type = "resource" })) do
-        local p = entity.position
-        -- The area also catches tiles touching its edge; count each tile in its own chunk only.
-        if math.floor(p.x / CHUNK) == chunk.x and math.floor(p.y / CHUNK) == chunk.y then
-          local by_name = cells[entity.name]
-          if not by_name then
-            by_name = {}
-            cells[entity.name] = by_name
-          end
-          local cell = by_name[key]
-          if not cell then
-            cell = {
-              x = chunk.x,
-              y = chunk.y,
-              tiles = 0,
-              amount = 0,
-              sum_x = 0,
-              sum_y = 0,
-              min_x = math.huge,
-              min_y = math.huge,
-              max_x = -math.huge,
-              max_y = -math.huge,
-            }
-            by_name[key] = cell
-          end
-          cell.tiles = cell.tiles + 1
-          cell.amount = cell.amount + entity.amount
-          cell.sum_x, cell.sum_y = cell.sum_x + p.x, cell.sum_y + p.y
-          cell.min_x, cell.min_y = math.min(cell.min_x, p.x), math.min(cell.min_y, p.y)
-          cell.max_x, cell.max_y = math.max(cell.max_x, p.x), math.max(cell.max_y, p.y)
-          local away = distance(here, p)
-          if not cell.distance or away < cell.distance then
-            cell.distance, cell.nearest = away, p
-          end
-        end
+        add(entity.name, key, chunk, entity.position, entity.amount)
+      end
+      for _, tile in
+        pairs(surface.find_tiles_filtered({ area = area, collision_mask = "water_tile" }))
+      do
+        local centre = { x = tile.position.x + 0.5, y = tile.position.y + 0.5 }
+        add("water", key, chunk, centre, nil)
       end
     end
   end
@@ -1290,7 +1611,7 @@ local function map()
         local patch = {
           name = name,
           tiles = 0,
-          amount = 0,
+          amount = start.amount and 0 or nil, -- water has no amount
           sum_x = 0,
           sum_y = 0,
           min_x = math.huge,
@@ -1302,7 +1623,9 @@ local function map()
         while #stack > 0 do
           local cell = table.remove(stack)
           patch.tiles = patch.tiles + cell.tiles
-          patch.amount = patch.amount + cell.amount
+          if cell.amount then
+            patch.amount = patch.amount + cell.amount
+          end
           patch.sum_x, patch.sum_y = patch.sum_x + cell.sum_x, patch.sum_y + cell.sum_y
           patch.min_x, patch.min_y =
             math.min(patch.min_x, cell.min_x), math.min(patch.min_y, cell.min_y)
@@ -1410,6 +1733,8 @@ M.methods = {
   take = take,
   rotate = rotate,
   inspect = inspect,
+  set_recipe = set_recipe,
+  research = research,
 }
 
 return M

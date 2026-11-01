@@ -43,8 +43,8 @@ def lab() -> Iterator[World]:
 
 @pytest.fixture
 def world(lab: World) -> World:
-    """The lab with the agent idle at the origin, an empty inventory, and the
-    area cleared again of whatever the last test built."""
+    """The lab with the agent idle at the origin, an empty inventory, nothing
+    researched, and the area cleared again of whatever the last test built."""
     lab.lua(
         LAB
         + """
@@ -56,11 +56,16 @@ storage.agent.body_job = nil
 while c.crafting_queue_size > 0 do
   c.cancel_crafting{index = 1, count = c.crafting_queue[1].count}
 end
-storage.agent.crafts.queued = 0
+storage.agent.crafts.queue = {}
 c.walking_state = {walking = false, direction = defines.direction.north}
 c.mining_state = {mining = false}
 c.teleport{0, 0}
 c.clear_items_inside()
+local f = game.forces.player
+f.research_queue = {}
+for _, tech in pairs(f.technologies) do tech.researched = false end
+f.reset_technology_effects()
+f.get_item_production_statistics(game.surfaces[1]).clear()
 """
     )
     return lab
@@ -264,6 +269,24 @@ def test_crafts_the_rules_forbid_are_rejected(world: World, recipe: str, reason:
     assert rejected.value.code == "rejected"
     assert reason in str(rejected.value)
     assert world.agent.call("jobs")["running"] == []
+
+
+def test_water_shows_on_the_map_and_up_close(world: World) -> None:
+    world.lua(
+        "local t = {} for x = 6, 9 do for y = 0, 3 do "
+        "t[#t + 1] = {name = 'water', position = {x, y}} end end game.surfaces[1].set_tiles(t)"
+    )
+
+    water = [p for p in world.agent.call("map")["patches"] if p["name"] == "water"]
+    near = [r for r in world.agent.call("observe")["resources"] if r["name"] == "water"]
+
+    # Natural lakes lie outside the lab; the nearest water is the pond.
+    assert water[0]["tiles"] == 16
+    assert water[0]["nearest"] == {"x": 6.5, "y": 0.5}
+    assert "amount" not in water[0]
+    assert near == [
+        {"name": "water", "tiles": 16, "nearest": {"x": 6.5, "y": 0.5}, "distance": 6.52}
+    ]
 
 
 def test_the_map_shows_only_explored_chunks(world: World) -> None:
@@ -599,6 +622,121 @@ def test_using_a_machine_does_not_move_the_mining(world: World) -> None:
 
     assert done["mined"] == [{"name": "iron-ore", "count": 2}]
     assert world.lua("game.surfaces[1].count_entities_filtered{name='stone-furnace'}") == 1
+
+
+def research(world: World, *techs: str) -> None:
+    names = ", ".join(f"'{tech}'" for tech in techs)
+    world.lua(
+        f"for _, name in pairs{{{names}}} do "
+        "game.forces.player.technologies[name].researched = true end"
+    )
+
+
+def test_a_hand_crafted_lab_unlocks_red_science(world: World) -> None:
+    # Electronics and steam power are researched; red science unlocks when
+    # a lab is crafted, which for a player includes crafting it by hand.
+    research(world, "electronics", "steam-power")
+    give(world, "iron-plate", 36)
+    give(world, "copper-plate", 15)
+    available = world.agent.call("research")["available"]
+    assert {"name": "automation-science-pack", "trigger": "craft 1 lab"}.items() <= next(
+        tech for tech in available if tech["name"] == "automation-science-pack"
+    ).items()
+
+    lab = world.agent.call("craft", {"recipe": "lab"})
+    done = run_until_done(world, lab["id"], 2000)
+    # The engine checks research triggers periodically, not on the craft's tick.
+    world.run_ticks(60)
+
+    assert done["state"] == "done"
+    assert "automation-science-pack" in world.agent.call("research")["researched"]
+    assert world.lua("game.forces.player.recipes['automation-science-pack'].enabled") is True
+
+
+def test_research_needs_a_powered_lab(world: World) -> None:
+    research(world, "electronics", "steam-power", "automation-science-pack")
+    # A lake east of the agent.
+    world.lua(
+        "local t = {} for x = 5, 20 do for y = -12, 12 do "
+        "t[#t + 1] = {name = 'water', position = {x, y}} end end game.surfaces[1].set_tiles(t)"
+    )
+    for item, n in [
+        ("offshore-pump", 1),
+        ("boiler", 1),
+        ("steam-engine", 1),
+        ("small-electric-pole", 1),
+        ("lab", 1),
+        ("coal", 5),
+        ("automation-science-pack", 2),
+    ]:
+        give(world, item, n)
+    assert "the nearest place it fits is 4.5, -3.5 facing east" in rejected(
+        world, "place", {"item": "offshore-pump", "x": 4.5, "y": -3.5, "direction": "west"}
+    )
+    for item, x, y, direction in [
+        ("offshore-pump", 4.5, -3.5, "east"),
+        ("boiler", 2.5, -4, "north"),
+        ("steam-engine", 2.5, -7.5, "north"),
+        ("small-electric-pole", 0.5, -7.5, "north"),
+        ("lab", -2.5, -7.5, "north"),
+    ]:
+        world.agent.call("place", {"item": item, "x": x, "y": y, "direction": direction})
+    world.agent.call("insert", {"x": -2.5, "y": -7.5, "item": "automation-science-pack"})
+    queued = world.agent.call("research", {"tech": "automation"})
+    assert queued["queue"] == ["automation"]
+
+    world.run_ticks(300)
+    assert world.agent.call("inspect", {"x": -2.5, "y": -7.5})["status"] == "no_power"
+    assert world.agent.call("research")["current"]["progress"] == 0
+
+    world.agent.call("insert", {"x": 2.5, "y": -4, "item": "coal"})
+    boiler = world.agent.call("inspect", {"x": 2.5, "y": -4})
+    assert {pipe["name"] for pipe in boiler["pipes_to"]} == {"offshore-pump", "steam-engine"}
+    world.run_ticks(600)
+
+    assert world.agent.call("inspect", {"x": -2.5, "y": -7.5})["status"] == "working"
+    # Automation is 10 units of 10 seconds; the lab has been working for
+    # most of the last 10 seconds.
+    assert 0.05 < world.agent.call("research")["current"]["progress"] <= 0.1
+
+
+def test_research_follows_the_tech_tree(world: World) -> None:
+    assert "unlocks when you craft 50 iron-plate" in rejected(
+        world, "research", {"tech": "steam-power"}
+    )
+    assert "needs automation-science-pack researched first" in rejected(
+        world, "research", {"tech": "automation"}
+    )
+    research(world, "electronics", "steam-power", "automation-science-pack")
+    world.agent.call("research", {"tech": "automation"})
+    world.agent.call("research", {"tech": "logistics"})
+
+    left = world.agent.call("research", {"tech": "automation", "cancel": True})
+
+    assert left["queue"] == ["logistics"]
+    assert left["current"]["name"] == "logistics"
+
+
+def test_an_assembler_makes_what_it_is_told(world: World) -> None:
+    research(world, "electronics", "steam-power", "automation-science-pack", "automation")
+    give(world, "assembling-machine-1", 1)
+    give(world, "iron-plate", 10)
+    world.agent.call("place", {"item": "assembling-machine-1", "x": 4.5, "y": 0.5})
+
+    assert "needs a machine for smelting" in rejected(
+        world, "set_recipe", {"x": 4.5, "y": 0.5, "recipe": "iron-plate"}
+    )
+    assert "not unlocked" in rejected(
+        world, "set_recipe", {"x": 4.5, "y": 0.5, "recipe": "fast-transport-belt"}
+    )
+    world.agent.call("set_recipe", {"x": 4.5, "y": 0.5, "recipe": "iron-gear-wheel"})
+    world.agent.call("insert", {"x": 4.5, "y": 0.5, "item": "iron-plate"})
+    changed = world.agent.call("set_recipe", {"x": 4.5, "y": 0.5, "recipe": "copper-cable"})
+
+    # The plates it held for gears come back.
+    assert changed["returned"] == [{"name": "iron-plate", "count": 10}]
+    assert changed["entity"]["recipe"] == "copper-cable"
+    assert count(world, "iron-plate") == 10
 
 
 def test_cli_wait_returns_the_finished_job(world: World) -> None:
