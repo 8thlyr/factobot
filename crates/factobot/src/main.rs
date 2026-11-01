@@ -19,7 +19,8 @@ use crate::server::ServerConfig;
 /// The game runs in real time and does not wait for you. Positions are map
 /// tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`
 /// and `craft` start a job and return at once; follow it with `fac job ID`,
-/// or pass `--wait` to block until it ends.
+/// or pass `--wait` to block until it ends. `place`, `insert`, `take` and
+/// `rotate` happen at once.
 #[derive(Parser)]
 #[command(name = "fac", version)]
 struct Cli {
@@ -66,10 +67,11 @@ enum Command {
         #[command(flatten)]
         wait: WaitArg,
     },
-    /// Mine the resource, tree or rock at a position. It must be in reach:
-    /// see `reach` in `fac observe`.
+    /// Mine what is at a position: a resource, tree or rock, one of your
+    /// buildings (it comes back to your inventory with what it holds), or an
+    /// item on the ground. It must be in reach: see `reach` in `fac observe`.
     #[command(
-        after_help = "Examples:\n  fac mine -74.5,-6.5 --count 10 --wait\n  fac mine 11.3,-58.6            # a tree: mines it down\n\nA new walk or mine replaces the running one."
+        after_help = "Examples:\n  fac mine -74.5,-6.5 --count 10 --wait\n  fac mine 11.3,-58.6            # a tree: mines it down\n  fac mine 3,4 --wait             # pick up your stone furnace\n\nA new walk or mine replaces the running one."
     )]
     Mine {
         /// Position as X,Y.
@@ -109,6 +111,67 @@ enum Command {
     /// Stop a running walk or mine job.
     #[command(after_help = "Examples:\n  fac cancel 3")]
     Cancel { id: u64 },
+    /// Place a building from your inventory, within build reach. It snaps to
+    /// the tile grid; the result shows where it went.
+    #[command(
+        after_help = "Examples:\n  fac place stone-furnace 3,4\n  fac place burner-mining-drill -70,-6 --direction south\n  fac place transport-belt 5.5,0.5 --direction east"
+    )]
+    Place {
+        /// Item name, e.g. stone-furnace.
+        item: String,
+        /// Position as X,Y.
+        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
+        at: (f64, f64),
+        /// Which way the building faces. A mining drill or inserter drops
+        /// its output on that side; a belt moves items that way.
+        #[arg(long, default_value = "north", value_parser = ["north", "east", "south", "west"])]
+        direction: String,
+    },
+    /// Put items from your inventory into a building in reach: fuel,
+    /// furnace ore, chest contents. The building takes only what it can use.
+    #[command(
+        after_help = "Examples:\n  fac insert 3,4 coal --count 5\n  fac insert 3,4 iron-ore        # all you carry"
+    )]
+    Insert {
+        /// Position as X,Y.
+        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
+        at: (f64, f64),
+        /// Item name, e.g. coal.
+        item: String,
+        /// How many (default: all you carry).
+        #[arg(long)]
+        count: Option<u32>,
+    },
+    /// Take items out of a building in reach. With no item, takes what it
+    /// made: a furnace's or assembler's output, a chest's contents, ash.
+    #[command(
+        after_help = "Examples:\n  fac take 3,4                    # the plates a furnace made\n  fac take 3,4 coal --count 2     # any item, from any slot"
+    )]
+    Take {
+        /// Position as X,Y.
+        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
+        at: (f64, f64),
+        /// Item name (default: everything in its output).
+        item: Option<String>,
+        /// At most this many.
+        #[arg(long)]
+        count: Option<u32>,
+    },
+    /// Turn a building in reach a quarter turn clockwise.
+    #[command(after_help = "Examples:\n  fac rotate 5.5,0.5")]
+    Rotate {
+        /// Position as X,Y.
+        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
+        at: (f64, f64),
+    },
+    /// Look at one thing up close, within 32 tiles: what a building holds,
+    /// whether it is working, where its output goes; how much ore a tile has.
+    #[command(after_help = "Examples:\n  fac inspect 3,4")]
+    Inspect {
+        /// Position as X,Y.
+        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
+        at: (f64, f64),
+    },
     /// Run the daemon in the foreground: start a headless server, then serve
     /// agent commands until SIGINT or SIGTERM. Harness use only.
     #[command(
@@ -283,6 +346,36 @@ async fn main() -> ExitCode {
         },
         Command::Jobs => agent_call(&cli.socket, "jobs", Value::Null).await,
         Command::Cancel { id } => agent_call(&cli.socket, "cancel", json!({ "id": id })).await,
+        Command::Place {
+            item,
+            at: (x, y),
+            direction,
+        } => {
+            let params = json!({ "item": item, "x": x, "y": y, "direction": direction });
+            agent_call(&cli.socket, "place", params).await
+        }
+        Command::Insert {
+            at: (x, y),
+            item,
+            count,
+        } => {
+            let params = json!({ "x": x, "y": y, "item": item, "count": count });
+            agent_call(&cli.socket, "insert", params).await
+        }
+        Command::Take {
+            at: (x, y),
+            item,
+            count,
+        } => {
+            let params = json!({ "x": x, "y": y, "item": item, "count": count });
+            agent_call(&cli.socket, "take", params).await
+        }
+        Command::Rotate { at: (x, y) } => {
+            agent_call(&cli.socket, "rotate", json!({ "x": x, "y": y })).await
+        }
+        Command::Inspect { at: (x, y) } => {
+            agent_call(&cli.socket, "inspect", json!({ "x": x, "y": y })).await
+        }
         Command::Dev(command) => {
             let socket = dev_socket(&cli.socket, cli.dev_socket);
             let (method, params) = match command {

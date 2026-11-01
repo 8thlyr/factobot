@@ -72,7 +72,7 @@ No params. Returns:
 }
 ```
 
-The other agent methods act through the agent's body, a playerless `character` (decisions 30 to 34). Positions are map tiles `{"x", "y"}`, x east and y south. Every collection in a result is a JSON list, empty or not.
+The other agent methods act through the agent's body, a playerless `character` (decisions 30 to 37). Positions are map tiles `{"x", "y"}`, x east and y south. Every collection in a result is a JSON list, empty or not.
 
 ### Jobs
 
@@ -88,14 +88,19 @@ A job is `{"id", "kind", "state", "started_tick", "ended_tick", "error"}` plus f
 
 | Method | Params | Result |
 |---|---|---|
-| `observe` | `{"radius"}` 1 to 32, default 10 | `{"position", "reach": {"build", "interact", "mine"}, "inventory": [{"name", "count"}], "crafting": [{"recipe", "count", "prerequisite"}], "jobs": [running jobs], "radius", "entities": [{"name", "type", "position", "distance"}], "entities_not_shown", "resources": [{"name", "tiles", "amount", "nearest", "distance"}]}`. Entities are the nearest 50 within the radius other than resources and the agent; resources are summed per kind. |
+| `observe` | `{"radius"}` 1 to 32, default 10 | `{"position", "reach": {"build", "interact", "mine"}, "inventory": [{"name", "count"}], "crafting": [{"recipe", "count", "prerequisite"}], "jobs": [running jobs], "radius", "entities": [{"name", "type", "position", "distance", "item"}], "entities_not_shown", "resources": [{"name", "tiles", "amount", "nearest", "distance"}]}`. Entities are the nearest 50 within the radius other than resources and the agent; `item` names the item of an `item-on-ground`. Resources are summed per kind. |
 | `map` | none | `{"position", "patches": [{"name", "tiles", "amount", "nearest", "distance", "center", "area": {"left_top", "right_bottom"}}]}`: resource patches in explored chunks, nearest first. Tiles in touching chunks count as one patch. Explored chunks are freeplay's starting area (200 tiles around spawn) and the 5x5 chunks around every chunk the agent has entered. |
 | `walk` | `{"x", "y", "within"}`; `within` 0 to 10, default 1; the target at most 500 tiles away | The job. The route comes from the game's pathfinder; the job ends within about `within` tiles of the target, fails with `no path` when nothing walkable reaches it or the pathfinder gives no route in 10 seconds, and fails with `stuck` after 2 seconds without progress. |
-| `mine` | `{"x", "y", "count"}`; `count` 1 to 1000, default 1 | The job. Mines the resource, tree or rock the agent would select at that point; it must be within `reach.mine` of its collision box, else `rejected` (a point too far away is rejected without saying what is there). Fluids such as crude oil can't be mined by hand. Resources stop after `count` units, trees and rocks when they come down; a full inventory fails the job. |
+| `mine` | `{"x", "y", "count"}`; `count` 1 to 1000, default 1 | The job. Mines what the agent would select at that point. Resources, trees and rocks must be within `reach.mine` of their collision box; the agent's own buildings and items on the ground within `reach.interact` of their bounding box, else `rejected` (a point too far away for either is rejected without saying what is there). A mined building comes back to the inventory with everything it held. Fluids such as crude oil can't be mined by hand. Resources stop after `count` units, everything else when it is gone; a full inventory fails the job. |
 | `craft` | `{"recipe", "count"}`; `count` 1 to 1000, default 1 | The job. `rejected` when the recipe is unknown, locked, needs a machine, or there are not enough ingredients for `count` crafts (intermediates included). |
 | `job` | `{"id"}` | The job. |
 | `jobs` | none | `{"running": [jobs]}` |
 | `cancel` | `{"id"}` | The cancelled walk or mine job. Crafts can't be cancelled. |
+| `place` | `{"item", "x", "y", "direction"}`; `direction` `north` (default), `east`, `south` or `west` | The placed building, as `inspect` shows it. Instant. The position snaps to the tile grid as the cursor does. `rejected` when the agent has none of the item, it isn't a building, any part of it would be more than `reach.build` away, or the game's manual build check fails (overlap, including with the agent; water; a mining drill with nothing to mine under it), with the reason. |
+| `insert` | `{"x", "y", "item", "count"}`; `count` default all the agent carries | `{"inserted", "entity"}`. Instant. Into one of the agent's buildings within `reach.interact`; the game puts the item where it belongs (fuel slot, furnace input, chest) and `rejected` when the building can't take it. |
+| `take` | `{"x", "y", "item", "count"}`; both optional | `{"taken": [{"name", "count"}], "inventory_full", "entity"}`. Instant. With no `item`, takes everything in the building's output inventories (`chest`, `crafter_output`, `burnt_result`); with one, that item from any inventory. `count` caps the total. |
+| `rotate` | `{"x", "y"}` | The building, as `inspect` shows it, turned a quarter clockwise. `rejected` when it can't turn. |
+| `inspect` | `{"x", "y"}` within 32 tiles | `{"name", "type", "position", "distance", "direction", "status", "inventories": [{"name", "slots", "items"}], "recipe", "progress", "burning", "mining", "drops_into", "drops_at", "amount", "item"}`; fields that don't apply to the entity are left out. `status` is the game's entity status (`working`, `no_fuel`, `no_ingredients`, `waiting_for_space_in_destination`, ...). A drill or inserter shows `drops_into` the entity its output goes into, or else `drops_at`, where it lands on the ground. `amount` is what a resource tile has left; `item` names the item of an `item-on-ground`. |
 | `wait` | `{"id", "timeout"}`; `timeout` 0 to 600 s, default 60 | The job once it is no longer running, or when `timeout` seconds of real time have passed (then still `running`). Handled by the daemon, which polls the job; the game keeps running. |
 
 ## Dev methods
