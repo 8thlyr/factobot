@@ -288,6 +288,319 @@ def test_the_map_shows_only_explored_chunks(world: World) -> None:
     assert covers_the_far_ore()
 
 
+TICKS_PER_DRILLED_ORE = 240  # burner drill mining speed 0.25, iron ore mining time 1 s
+TICKS_PER_PLATE = 192  # iron plate 3.2 s in a stone furnace (crafting speed 1)
+
+
+def count(world: World, item: str) -> int:
+    return world.lua(f"storage.agent.character.get_item_count('{item}')")
+
+
+def rejected(world: World, method: str, params: dict[str, Any]) -> str:
+    with pytest.raises(FactobotError) as error:
+        world.agent.call(method, params)
+    assert error.value.code == "rejected"
+    return str(error.value)
+
+
+def ore_under(world: World, x: float, y: float) -> None:
+    """Iron ore on the four tiles under a 2x2 building centred at x, y."""
+    for dx in (-0.5, 0.5):
+        for dy in (-0.5, 0.5):
+            put(world, "iron-ore", x + dx, y + dy, ", amount=500")
+
+
+def inventory(view: dict[str, Any], name: str) -> list[dict[str, Any]]:
+    return next(inv["items"] for inv in view["inventories"] if inv["name"] == name)
+
+
+def test_build_reach_is_measured_to_the_building(world: World) -> None:
+    give(world, "assembling-machine-1", 2)
+
+    # A 3x3 machine centred 10.5 tiles away has its near edge 9.3 tiles away.
+    placed = world.agent.call("place", {"item": "assembling-machine-1", "x": 10.2, "y": 0.9})
+    assert placed["position"] == {"x": 10.5, "y": 0.5}  # snapped to the tile grid
+    assert "you can build 10.0" in rejected(
+        world, "place", {"item": "assembling-machine-1", "x": -11.5, "y": 0.5}
+    )
+    assert count(world, "assembling-machine-1") == 1
+
+
+def test_any_point_on_a_building_in_reach_reaches_it(world: World) -> None:
+    give(world, "rocket-silo", 1)
+    world.agent.call("place", {"item": "rocket-silo", "x": 13.5, "y": 0.5})
+
+    # The silo's near edge is in reach, so clicking its far side still works.
+    for x in (9.5, 17.5):
+        assert "rocket-silo has nothing in its output" in rejected(
+            world, "take", {"x": x, "y": 0.5}
+        )
+
+
+def test_placement_follows_the_game_rules(world: World) -> None:
+    give(world, "burner-mining-drill", 1)
+    give(world, "wooden-chest", 2)
+
+    assert "needs something it can mine" in rejected(
+        world, "place", {"item": "burner-mining-drill", "x": 5, "y": 0}
+    )
+    ore_under(world, 5, 0)
+    world.agent.call("place", {"item": "burner-mining-drill", "x": 5, "y": 0})
+    assert "blocked by burner-mining-drill" in rejected(
+        world, "place", {"item": "wooden-chest", "x": 5.5, "y": 0.5}
+    )
+    assert "standing there" in rejected(world, "place", {"item": "wooden-chest", "x": 0, "y": 0})
+    assert count(world, "wooden-chest") == 2
+
+
+def test_a_furnace_smelts_what_the_agent_puts_in(world: World) -> None:
+    give(world, "stone-furnace", 1)
+    give(world, "coal", 2)
+    give(world, "iron-ore", 5)
+    give(world, "iron-plate", 1)
+    world.agent.call("place", {"item": "stone-furnace", "x": 3, "y": 0})
+
+    world.agent.call("insert", {"x": 3, "y": 0, "item": "coal"})
+    world.agent.call("insert", {"x": 3, "y": 0, "item": "iron-ore"})
+    assert "doesn't take iron-plate" in rejected(
+        world, "insert", {"x": 3, "y": 0, "item": "iron-plate"}
+    )
+    assert count(world, "coal") == count(world, "iron-ore") == 0
+    world.run_ticks(2 * TICKS_PER_PLATE + 20)
+
+    took = world.agent.call("take", {"x": 3, "y": 0})
+
+    # Without an item named, take empties the output and leaves the fuel.
+    assert took["taken"] == [{"name": "iron-plate", "count": 2}]
+    assert inventory(took["entity"], "fuel") == [{"name": "coal", "count": 1}]
+    assert count(world, "iron-plate") == 3
+
+
+def test_a_drill_feeds_the_furnace_it_faces(world: World) -> None:
+    give(world, "burner-mining-drill", 1)
+    give(world, "stone-furnace", 1)
+    give(world, "coal", 10)
+    ore_under(world, 5, 0)
+    world.agent.call("place", {"item": "burner-mining-drill", "x": 5, "y": 0, "direction": "east"})
+    world.agent.call("place", {"item": "stone-furnace", "x": 7, "y": 0})
+    world.agent.call("insert", {"x": 5, "y": 0, "item": "coal", "count": 5})
+    world.agent.call("insert", {"x": 7, "y": 0, "item": "coal", "count": 5})
+
+    # Each ore reaches the furnace as it is mined; the second plate is done
+    # one smelt after the second ore.
+    world.run_ticks(2 * TICKS_PER_DRILLED_ORE + TICKS_PER_PLATE + 30)
+
+    drill = world.agent.call("inspect", {"x": 5, "y": 0})
+    assert drill["drops_into"] == {"name": "stone-furnace", "position": {"x": 7, "y": 0}}
+    assert drill["status"] == "working"
+    furnace = world.agent.call("inspect", {"x": 7, "y": 0})
+    assert inventory(furnace, "crafter_output") == [{"name": "iron-plate", "count": 2}]
+    # Turned to face south, it drops onto the ground instead.
+    turned = world.agent.call("rotate", {"x": 5, "y": 0})
+    assert turned["direction"] == "south"
+    assert "drops_into" not in turned
+
+
+def test_an_inserter_picks_up_from_the_side_it_faces(world: World) -> None:
+    give(world, "burner-inserter", 1)
+    give(world, "wooden-chest", 2)
+    give(world, "coal", 1)
+    give(world, "iron-plate", 2)
+    world.agent.call("place", {"item": "wooden-chest", "x": 3.5, "y": -0.5})
+    placed = world.agent.call("place", {"item": "burner-inserter", "x": 3.5, "y": 0.5})
+    world.agent.call("place", {"item": "wooden-chest", "x": 3.5, "y": 1.5})
+    world.agent.call("insert", {"x": 3.5, "y": 0.5, "item": "coal"})
+    world.agent.call("insert", {"x": 3.5, "y": -0.5, "item": "iron-plate"})
+
+    world.run_ticks(300)
+
+    # Facing north, it takes from the chest north of it and drops south.
+    assert placed["direction"] == "north"
+    assert inventory(world.agent.call("inspect", {"x": 3.5, "y": -0.5}), "chest") == []
+    south = world.agent.call("inspect", {"x": 3.5, "y": 1.5})
+    assert inventory(south, "chest") == [{"name": "iron-plate", "count": 2}]
+
+
+def stacks(world: World, inventory: str) -> list[dict[str, Any]]:
+    """Every stack in an inventory, with the health and ammo it carries."""
+    found = world.lua(
+        f"""(function()
+  local inv = {inventory}
+  local out = {{}}
+  for i = 1, #inv do
+    local s = inv[i]
+    if s.valid_for_read then
+      out[#out + 1] = {{name = s.name, count = s.count, health = s.health,
+        ammo = s.type == "ammo" and s.ammo or nil}}
+    end
+  end
+  return out
+end)()"""
+    )
+    return found or []  # an empty Lua table comes back as {}
+
+
+def rounds(held: list[dict[str, Any]]) -> int:
+    """Bullets in the magazines: the top one of a stack may be part used."""
+    mags = [s for s in held if s["name"] == "firearm-magazine"]
+    return sum((s["count"] - 1) * 10 + s["ammo"] for s in mags)
+
+
+def test_moved_items_keep_their_health_and_ammo(world: World) -> None:
+    give(world, "wooden-chest", 1)
+    world.lua('storage.agent.character.insert{name="stone-furnace", count=2, health=0.5}')
+    world.lua('storage.agent.character.insert{name="firearm-magazine", count=5, ammo=3}')
+    world.agent.call("place", {"item": "wooden-chest", "x": 3.5, "y": 0.5})
+    chest = (
+        "game.surfaces[1].find_entity('wooden-chest', {3.5, 0.5})"
+        ".get_inventory(defines.inventory.chest)"
+    )
+    agent = "storage.agent.character.get_main_inventory()"
+
+    world.agent.call("insert", {"x": 3.5, "y": 0.5, "item": "stone-furnace", "count": 1})
+    world.agent.call("insert", {"x": 3.5, "y": 0.5, "item": "firearm-magazine", "count": 2})
+
+    in_chest = stacks(world, chest)
+    assert [s for s in in_chest if s["name"] == "stone-furnace"] == [
+        {"name": "stone-furnace", "count": 1, "health": 0.5}
+    ]
+    assert sum(s["count"] for s in in_chest if s["name"] == "firearm-magazine") == 2
+    assert rounds(in_chest) + rounds(stacks(world, agent)) == 43
+    assert [s for s in stacks(world, agent) if s["name"] == "stone-furnace"] == [
+        {"name": "stone-furnace", "count": 1, "health": 0.5}
+    ]
+
+    world.agent.call("take", {"x": 3.5, "y": 0.5, "item": "stone-furnace"})
+    world.agent.call("take", {"x": 3.5, "y": 0.5})
+
+    assert stacks(world, chest) == []
+    furnaces = [s for s in stacks(world, agent) if s["name"] == "stone-furnace"]
+    assert sum(s["count"] for s in furnaces) == 2
+    assert {s["health"] for s in furnaces} == {0.5}
+    assert rounds(stacks(world, agent)) == 43
+
+
+def test_equipped_gun_and_armor_stay_on_the_agent(world: World) -> None:
+    give(world, "wooden-chest", 1)
+    world.lua(
+        """local c = storage.agent.character
+c.get_inventory(defines.inventory.character_guns).insert{name = "pistol"}
+c.get_inventory(defines.inventory.character_ammo).insert{name = "firearm-magazine", count = 2}
+c.get_inventory(defines.inventory.character_armor).insert{name = "modular-armor"}
+c.grid.put{name = "solar-panel-equipment"}"""
+    )
+    world.agent.call("place", {"item": "wooden-chest", "x": 3.5, "y": 0.5})
+    chest = (
+        "game.surfaces[1].find_entity('wooden-chest', {3.5, 0.5})"
+        ".get_inventory(defines.inventory.chest)"
+    )
+    slot = "storage.agent.character.get_inventory(defines.inventory.character_{})"
+
+    for item in ("pistol", "modular-armor"):
+        assert f"your {item} is equipped" in rejected(
+            world, "insert", {"x": 3.5, "y": 0.5, "item": item}
+        )
+    # A spare pistol in the main inventory goes in; the equipped one doesn't.
+    world.lua('storage.agent.character.get_main_inventory().insert{name = "pistol"}')
+    assert world.agent.call("insert", {"x": 3.5, "y": 0.5, "item": "pistol"})["inserted"] == 1
+    assert "equipped" in rejected(world, "insert", {"x": 3.5, "y": 0.5, "item": "pistol"})
+    # Ammo is carried, not equipped.
+    world.agent.call("insert", {"x": 3.5, "y": 0.5, "item": "firearm-magazine"})
+
+    assert stacks(world, slot.format("guns")) == [{"name": "pistol", "count": 1, "health": 1}]
+    assert stacks(world, slot.format("ammo")) == []
+    assert stacks(world, slot.format("armor")) == [
+        {"name": "modular-armor", "count": 1, "health": 1}
+    ]
+    assert world.lua("#storage.agent.character.grid.equipment") == 1
+    assert stacks(world, chest) == [
+        {"name": "pistol", "count": 1, "health": 1},
+        {"name": "firearm-magazine", "count": 2, "health": 1, "ammo": 10},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("method", "extra"),
+    [("insert", {"item": "coal"}), ("take", {}), ("rotate", {}), ("mine", {})],
+)
+def test_using_a_building_needs_it_in_reach_and_yours(
+    world: World, method: str, extra: dict[str, Any]
+) -> None:
+    give(world, "coal", 5)
+    # Clicked 11.5 tiles away, its box edge 11.35 away: past the 10-tile reach.
+    put(world, "burner-inserter", 11.5, 0.5)
+    world.lua(
+        'game.surfaces[1].create_entity{name="burner-inserter", position={3.5, 0.5}, force="enemy"}'
+    )
+
+    def at(x: float, y: float) -> dict[str, Any]:
+        return {"x": x, "y": y, **extra}
+
+    assert "you can reach 10.0" in rejected(world, method, at(11.5, 0.5))
+    assert "that point is 40.00 tiles away" in rejected(world, method, at(40, 0))
+    if method == "mine":
+        assert "can't be mined by hand" in rejected(world, method, at(3.5, 0.5))
+        assert "nothing to mine" in rejected(world, method, at(5.5, 5.5))
+    else:
+        assert "burner-inserter is not yours" in rejected(world, method, at(3.5, 0.5))
+        assert "no building at" in rejected(world, method, at(5.5, 5.5))
+    assert count(world, "coal") == 5
+    assert world.agent.call("jobs")["running"] == []
+    assert world.lua("game.surfaces[1].count_entities_filtered{name='burner-inserter'}") == 2
+
+
+def test_inspect_sees_32_tiles(world: World) -> None:
+    put(world, "wooden-chest", 31.5, 0.5)
+    put(world, "wooden-chest", 32.5, 0.5)
+
+    assert world.agent.call("inspect", {"x": 31.5, "y": 0.5})["name"] == "wooden-chest"
+    assert "you can see 32 tiles" in rejected(world, "inspect", {"x": 32.5, "y": 0.5})
+
+
+def test_mining_a_building_returns_it_with_what_it_holds(world: World) -> None:
+    give(world, "stone-furnace", 2)
+    give(world, "iron-ore", 5)
+    # Buildings are in reach at 10 tiles to their edge, past the 2.7 for ore.
+    world.agent.call("place", {"item": "stone-furnace", "x": 8, "y": 0})
+    world.agent.call("insert", {"x": 8, "y": 0, "item": "iron-ore"})
+
+    mine = world.agent.call("mine", {"x": 8, "y": 0})
+    done = run_until_done(world, mine["id"], 300)
+
+    assert done["state"] == "done"
+    assert count(world, "stone-furnace") == 2
+    assert count(world, "iron-ore") == 5
+
+
+def test_items_on_the_ground_are_picked_up_by_mining(world: World) -> None:
+    world.lua(
+        "game.surfaces[1].spill_item_stack{position={6.5, 0.5}, "
+        "stack={name='iron-gear-wheel', count=1}}"
+    )
+    assert world.agent.call("inspect", {"x": 6.5, "y": 0.5})["item"] == "iron-gear-wheel"
+
+    mine = world.agent.call("mine", {"x": 6.5, "y": 0.5})
+    done = run_until_done(world, mine["id"], 120)
+
+    assert done["mined"] == [{"name": "iron-gear-wheel", "count": 1}]
+    assert world.lua("game.surfaces[1].count_entities_filtered{type='item-entity'}") == 0
+
+
+def test_using_a_machine_does_not_move_the_mining(world: World) -> None:
+    give(world, "stone-furnace", 1)
+    give(world, "coal", 5)
+    world.agent.call("place", {"item": "stone-furnace", "x": 6, "y": 0})
+    put(world, "iron-ore", 2.5, 0.5, ", amount=100")
+    mine = world.agent.call("mine", {"x": 2.5, "y": 0.5, "count": 2})
+
+    world.agent.call("insert", {"x": 6, "y": 0, "item": "coal"})
+    world.agent.call("inspect", {"x": 6, "y": 0})
+    done = run_until_done(world, mine["id"], 3 * TICKS_PER_ORE)
+
+    assert done["mined"] == [{"name": "iron-ore", "count": 2}]
+    assert world.lua("game.surfaces[1].count_entities_filtered{name='stone-furnace'}") == 1
+
+
 def test_cli_wait_returns_the_finished_job(world: World) -> None:
     give(world, "iron-plate", 2)
     env = {**os.environ, "FACTOBOT_SOCKET": os.fspath(world.agent_socket)}
