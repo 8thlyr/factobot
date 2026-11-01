@@ -17,9 +17,10 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 const RCON_TIMEOUT: Duration = Duration::from_secs(10);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Built-in content packs that ship with 2.x and stay off: the benchmark
-/// targets the base game only (decision 8 in docs/decisions.md).
-const DISABLED_BUILTIN_MODS: [&str; 3] = ["space-age", "quality", "elevated-rails"];
+/// Built-in content packs that ship with the 2.x headless build (which
+/// bundles the expansion) and stay off: the benchmark targets the base game
+/// only (decision 8), and a base-game client cannot join a server running them.
+const DISABLED_BUILTIN_MODS: [&str; 4] = ["space-age", "quality", "elevated-rails", "recycler"];
 
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -31,6 +32,11 @@ pub struct ServerConfig {
     pub mod_dir: PathBuf,
     pub game_port: u16,
     pub rcon_port: u16,
+    /// Map seed for a new world. Ignored when the run directory already has
+    /// a save or `initial_save` is set.
+    pub seed: Option<u32>,
+    /// Start from a copy of this save instead of generating a world.
+    pub initial_save: Option<PathBuf>,
 }
 
 pub struct Server {
@@ -54,14 +60,24 @@ impl Server {
         let run = prepare_run_dir(config, &mod_dir)?;
 
         if !run.save.exists() {
-            create_save(&binary, &run).await?;
+            match &config.initial_save {
+                Some(initial) => {
+                    fs::copy(initial, &run.save)
+                        .with_context(|| format!("copying save {}", initial.display()))?;
+                }
+                None => create_save(&binary, &run, config.seed).await?,
+            }
         }
 
         let password = Alphanumeric.sample_string(&mut rand::rng(), 32);
         let rcon_addr = format!("127.0.0.1:{}", config.rcon_port);
         let log_path = config.run_dir.join("server.log");
-        let log = fs::File::create(&log_path)
-            .with_context(|| format!("creating {}", log_path.display()))?;
+        // Append: a restart (`fac dev reload`) keeps the earlier log.
+        let log = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+            .with_context(|| format!("opening {}", log_path.display()))?;
         let child = Command::new(&binary)
             .arg("--config")
             .arg(&run.config_ini)
@@ -111,13 +127,14 @@ impl Server {
             }
         }
     }
-    /// Resolves when the server process exits on its own.
-    pub async fn exited(&mut self) -> std::io::Result<std::process::ExitStatus> {
-        self.child.wait().await
+
+    /// The exit status if the server process has already exited.
+    pub fn exit_status(&mut self) -> Option<std::process::ExitStatus> {
+        self.child.try_wait().ok().flatten()
     }
 
     /// Ask the server to quit (it saves first), then kill it if it hangs.
-    pub async fn stop(mut self, rcon: Option<&mut Rcon>) -> Result<()> {
+    pub async fn stop(&mut self, rcon: Option<&mut Rcon>) -> Result<()> {
         if let Some(rcon) = rcon {
             // The connection drops as the server exits, so an error here is expected.
             let _ = rcon.exec("/quit").await;
@@ -140,6 +157,7 @@ struct RunPaths {
     mods: PathBuf,
     save: PathBuf,
     server_settings: PathBuf,
+    map_gen_settings: PathBuf,
 }
 
 fn prepare_run_dir(config: &ServerConfig, mod_dir: &Path) -> Result<RunPaths> {
@@ -195,22 +213,41 @@ fn prepare_run_dir(config: &ServerConfig, mod_dir: &Path) -> Result<RunPaths> {
         }))?,
     )?;
 
+    // Decision 9: peaceful, and no enemy bases at all. Unlisted fields keep
+    // Factorio's defaults.
+    let map_gen_settings = run_dir.join("map-gen-settings.json");
+    fs::write(
+        &map_gen_settings,
+        serde_json::to_vec_pretty(&json!({
+            "peaceful_mode": true,
+            "autoplace_controls": {"enemy-base": {"frequency": 0, "size": 0}},
+        }))?,
+    )?;
+
     Ok(RunPaths {
         config_ini,
         mods,
         save: run_dir.join("save.zip"),
         server_settings,
+        map_gen_settings,
     })
 }
 
-async fn create_save(binary: &Path, run: &RunPaths) -> Result<()> {
-    let output = Command::new(binary)
+async fn create_save(binary: &Path, run: &RunPaths, seed: Option<u32>) -> Result<()> {
+    let mut command = Command::new(binary);
+    command
         .arg("--config")
         .arg(&run.config_ini)
         .arg("--mod-directory")
         .arg(&run.mods)
         .arg("--create")
         .arg(&run.save)
+        .arg("--map-gen-settings")
+        .arg(&run.map_gen_settings);
+    if let Some(seed) = seed {
+        command.arg("--map-gen-seed").arg(seed.to_string());
+    }
+    let output = command
         .stdin(Stdio::null())
         .output()
         .await

@@ -1,0 +1,183 @@
+"""Start and drive throwaway game worlds for tests and development.
+
+A `World` is one `fac daemon` with its own headless server, run directory,
+ports and sockets. Use `world.agent` for what an agent may call and
+`world.dev` (or the helpers below) for harness-only tools.
+
+    with start_world(seed=7, speed=10) as world:
+        world.lua('game.surfaces[1].create_entity{name="wooden-chest", position={0, 0}}')
+        world.run_ticks(600)
+        print(world.world_hash())
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from factobot.client import Client
+
+
+def _free_port(kind: int) -> int:
+    with socket.socket(socket.AF_INET, kind) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def find_fac() -> Path:
+    """`FACTOBOT_FAC`, else `fac` on PATH."""
+    if explicit := os.environ.get("FACTOBOT_FAC"):
+        return Path(explicit)
+    if found := shutil.which("fac"):
+        return Path(found)
+    raise FileNotFoundError("no fac binary: set FACTOBOT_FAC or put fac on PATH")
+
+
+@dataclass
+class World:
+    run_dir: Path
+    agent: Client
+    dev: Client
+    process: subprocess.Popen[bytes]
+
+    def lua(self, code: str) -> Any:
+        """Run Lua in the game; expressions return their value."""
+        return self.dev.call("lua", {"code": code})
+
+    def tick(self) -> int:
+        return int(self.lua("game.tick"))
+
+    def world_hash(self) -> dict[str, Any]:
+        return self.dev.call("world_hash")
+
+    def snapshot(self, path: str | os.PathLike[str]) -> Path:
+        """Save the world to `path`; the server restarts to do it."""
+        return Path(self.dev.call("snapshot", {"path": os.fspath(Path(path).absolute())})["path"])
+
+    def reload(self) -> None:
+        """Restart the server from its current state, picking up mod changes."""
+        self.dev.call("reload")
+
+    def pause(self) -> None:
+        self.lua("game.tick_paused = true")
+
+    def run_ticks(self, ticks: int, timeout: float = 120.0) -> int:
+        """Pause, advance exactly `ticks` ticks, and stay paused. Returns the tick."""
+        self.pause()
+        if ticks > 0:
+            self.lua(f"game.ticks_to_run = {ticks}")
+            deadline = time.monotonic() + timeout
+            while self.lua("game.ticks_to_run") != 0:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"{ticks} ticks did not finish in {timeout} s")
+                time.sleep(0.02)
+        return self.tick()
+
+    def run_to_tick(self, tick: int) -> int:
+        """Pause and advance to exactly `tick` (which must not have passed yet)."""
+        self.pause()
+        now = self.tick()
+        if now > tick:
+            raise ValueError(f"tick {tick} has already passed (now {now})")
+        return self.run_ticks(tick - now)
+
+    def calls(self) -> list[dict[str, Any]]:
+        """Entries of the daemon's call log so far."""
+        path = self.run_dir / "calls.jsonl"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+@contextmanager
+def start_world(
+    *,
+    seed: int | None = None,
+    save: str | os.PathLike[str] | None = None,
+    speed: float | None = None,
+    setup: str | None = None,
+    run_dir: str | os.PathLike[str] | None = None,
+    fac: str | os.PathLike[str] | None = None,
+    startup_timeout: float = 120.0,
+) -> Iterator[World]:
+    """Boot a world, yield it, and stop it (saving) on exit.
+
+    `seed` generates a new map; `save` starts from a copy of a save instead.
+    `speed` sets `game.speed`; `setup` is Lua run once the world is up.
+    A temporary run directory is deleted afterwards unless the daemon failed.
+    """
+    fac_path = Path(fac) if fac else find_fac()
+    owned_dir = run_dir is None
+    root = Path(run_dir) if run_dir else Path(tempfile.mkdtemp(prefix="factobot-world-"))
+    root.mkdir(parents=True, exist_ok=True)
+    sockets = root / "sockets"
+    agent_sock, dev_sock = sockets / "fac.sock", sockets / "dev.sock"
+
+    args = [
+        os.fspath(fac_path),
+        "daemon",
+        "--run-dir",
+        os.fspath(root),
+        "--rcon-port",
+        str(_free_port(socket.SOCK_STREAM)),
+        "--game-port",
+        str(_free_port(socket.SOCK_DGRAM)),
+    ]
+    if seed is not None:
+        args += ["--seed", str(seed)]
+    if save is not None:
+        args += ["--save", os.fspath(Path(save).absolute())]
+
+    log_path = root / "daemon.log"
+    with log_path.open("wb") as log:
+        process = subprocess.Popen(
+            args,
+            env={
+                **os.environ,
+                "FACTOBOT_SOCKET": os.fspath(agent_sock),
+                "FACTOBOT_DEV_SOCKET": os.fspath(dev_sock),
+            },
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            # Own process group, so a hung daemon can be killed with its
+            # Factorio child instead of orphaning the server.
+            start_new_session=True,
+        )
+    clients: list[Client] = []
+    try:
+        deadline = time.monotonic() + startup_timeout
+        while b"daemon ready" not in log_path.read_bytes():
+            if process.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError("fac daemon did not start:\n" + log_path.read_text())
+            time.sleep(0.1)
+        agent, dev = Client(agent_sock), Client(dev_sock)
+        clients += [agent, dev]
+        world = World(run_dir=root, agent=agent, dev=dev, process=process)
+        if speed is not None:
+            world.lua(f"game.speed = {speed}")
+        if setup:
+            world.lua(setup)
+        yield world
+    finally:
+        for client in clients:
+            client.close()
+        if process.poll() is None:
+            process.send_signal(signal.SIGTERM)
+            try:
+                process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        if owned_dir and process.returncode == 0:
+            shutil.rmtree(root, ignore_errors=True)

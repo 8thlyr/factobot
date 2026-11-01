@@ -4,16 +4,25 @@ Every factobot client (the `fac` CLI, the Python package, the MCP server) talks 
 
 ## Transport
 
-Newline-delimited JSON over a Unix stream socket. A connection carries any number of requests; the daemon answers each one, in order, with one line.
+Newline-delimited JSON over Unix stream sockets. A connection carries any number of requests; the daemon answers each one, in order, with one line.
 
-Socket path, first match wins:
+The daemon listens on two sockets that speak the same protocol:
+
+| Socket | Who gets it | Methods |
+|---|---|---|
+| Agent socket | Agents (through `fac`) and the harness | [Agent methods](#agent-methods) |
+| Dev socket | The harness and developers only; never mounted into an agent sandbox | Agent methods plus [dev methods](#dev-methods) |
+
+Agent socket path, first match wins:
 
 1. `--socket` flag (CLI) or the `socket_path` argument (Python).
 2. `FACTOBOT_SOCKET`.
 3. `$XDG_RUNTIME_DIR/factobot/fac.sock`.
 4. `$TMPDIR/factobot-$USER/factobot/fac.sock`.
 
-The daemon creates the socket's directory with mode 0700.
+Dev socket path: `--dev-socket`, then `FACTOBOT_DEV_SOCKET`, then `dev.sock` in the agent socket's directory. Because the default puts both sockets in one directory, an agent sandbox must mount the agent socket file alone (or the harness must pass a separate `--dev-socket`); the separation rests on that.
+
+The daemon creates a missing socket directory with mode 0700. It appends every call on either socket to `<run dir>/calls.jsonl`: `unix_ms`, `duration_ms`, `surface` (`agent` or `dev`), the game `tick` the mod answered at, `method`, `params` and the full `response`.
 
 ## Request
 
@@ -42,7 +51,7 @@ The daemon creates the socket's directory with mode 0700.
 | `game_error` | The game or the factobot mod rejected the call. |
 | `unavailable` | The daemon could not reach the game. The `fac` CLI also uses this code when it cannot reach the daemon. |
 
-## Methods
+## Agent methods
 
 ### `status`
 
@@ -62,6 +71,15 @@ No params. Returns:
 }
 ```
 
+## Dev methods
+
+| Method | Params | Result |
+|---|---|---|
+| `lua` | `{"code": "<lua>"}` | The value of the code. Expressions return their value (`game.tick`); statements need `return`. Game objects come back as text such as `"[LuaSurface: nauvis]"`. Runtime and syntax errors are `game_error`. |
+| `world_hash` | none | `{"tick", "entities", "hash"}`: an order-independent fingerprint of every entity on the main surface. Same seed plus same inputs at the same ticks gives the same hash. |
+| `snapshot` | `{"path": "<absolute .zip>"}` | `{"path"}`. The server quits (saving), the save is copied to `path`, and the server starts again from it. |
+| `reload` | none | `{}`. Restarts the server from its current state so mod code changes load. Factorio's `game.reload_mods()` does nothing in multiplayer, and the headless server is multiplayer. |
+
 ## Daemon to mod
 
-Internal to the daemon, documented here because the mod must match. The daemon sends `/factobot <method> <params as JSON>` over RCON. The mod prints one JSON line, `{"ok": true, "result": ...}` or `{"ok": false, "error": "<message>"}`, and refuses calls from players.
+Internal to the daemon, documented here because the mod must match. The daemon sends `/factobot <method> <params as JSON>` (agent and harness methods) or `/factobot-dev <lua>` (the `lua` dev method) over RCON. The mod prints one JSON line, `{"ok": true, "result": ..., "tick": N}` or `{"ok": false, "error": "<message>", "tick": N}`, and refuses calls from players.

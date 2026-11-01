@@ -9,7 +9,7 @@
 
 ## Setup
 
-[mise](https://mise.jdx.dev) pins every tool (Rust, uv, StyLua, lua-language-server) and the Factorio version with its checksums. From a fresh checkout:
+[mise](https://mise.jdx.dev) pins every tool (Rust, uv, StyLua, lua-language-server, Node and FMTK) and the Factorio version with its checksums. From a fresh checkout:
 
 ```bash
 mise trust && mise install          # toolchain
@@ -18,7 +18,7 @@ mise run fetch-factorio             # free headless server into ~/.cache/factobo
 mise run check                      # everything CI runs
 ```
 
-`mise tasks` lists the rest: `fmt`, `lint`, `test`, `test-live`.
+`mise tasks` lists the rest: `fmt`, `lint`, `test`, `test-live`, `luals-types`. `lint` generates lua-language-server types for the pinned Factorio API with FMTK (into `target/factorio-luals`), so a misspelled field or method on a game object fails lint before it reaches the game.
 
 The vision track also needs Xvfb and Mesa (`sudo pacman -S --needed xorg-server-xvfb mesa` on Arch) and the graphical client, `scripts/fetch-factorio --client` under mise.
 
@@ -36,11 +36,39 @@ The vision track also needs Xvfb and Mesa (`sudo pacman -S --needed xorg-server-
 
 ```bash
 cargo build
-target/debug/fac daemon                       # foreground; Ctrl-C saves and stops the server
+target/debug/fac daemon --seed 42             # foreground; Ctrl-C saves and stops the server
 target/debug/fac status                       # in another shell
 ```
 
-The daemon keeps its scratch state in `~/.local/state/factobot/run` (`server.log` is the game's log). Several daemons can run side by side with distinct `--run-dir`, `--socket`, `--rcon-port` and `--game-port`.
+The daemon keeps its scratch state in `~/.local/state/factobot/run`: `server.log` is the game's log and `calls.jsonl` records every call with its game tick. Several daemons can run side by side with distinct `--run-dir`, `--socket`, `--rcon-port` and `--game-port`.
+
+### Dev tools
+
+`fac dev` talks to the daemon's dev socket, which agents never get:
+
+```bash
+fac dev lua game.tick                         # read anything; expressions return their value
+fac dev lua 'game.speed = 10'                 # change anything
+fac dev lua - < setup.lua                     # multi-line scripts from stdin
+fac dev hash                                  # deterministic fingerprint of the world
+fac dev snapshot /tmp/before.zip              # save the world (the server restarts)
+fac dev reload                                # restart from the current state to load mod edits
+```
+
+## Test worlds
+
+`factobot.harness.start_world` boots a throwaway world with its own ports, sockets and run directory, and stops it afterwards. Live tests and development scripts use it to set up an exact situation and check the result:
+
+```python
+from factobot.harness import start_world
+
+with start_world(seed=7, speed=20) as world:      # or save="fixtures/x.zip"
+    world.lua('game.surfaces[1].create_entity{name="wooden-chest", position={0, 0}, force="player"}')
+    world.run_to_tick(900)                         # pause and advance exactly to a tick
+    print(world.agent.status(), world.world_hash())
+```
+
+`run_ticks` and `run_to_tick` pause the game and step it with `game.ticks_to_run`, so assertions land on exact ticks however fast the machine is. `speed` runs timed actions faster than real time. A failed daemon leaves its run directory in `/tmp/factobot-world-*` with `server.log`, `daemon.log` and `calls.jsonl`.
 
 ## Layout
 
@@ -48,6 +76,6 @@ The daemon keeps its scratch state in `~/.local/state/factobot/run` (`server.log
 |---|---|
 | `crates/factobot` | Rust: daemon, `fac` CLI, RCON client, server supervisor |
 | `mod/factobot` | Lua mod loaded into the game; the daemon symlinks it into each run's mod directory |
-| `python` | Python client (and later the Inspect AI tasks and scorers) |
+| `python` | Python client and `factobot.harness` test worlds (later the Inspect AI tasks and scorers) |
 | `scripts` | Shell helpers run through mise tasks |
 | `docs` | Research, decisions, protocol |

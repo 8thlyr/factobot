@@ -1,8 +1,10 @@
 -- factobot game bridge.
 --
 -- The daemon calls `/factobot <method> <json params>` over RCON. Each call
--- prints exactly one JSON line: {"ok":true,"result":...} or
--- {"ok":false,"error":"..."}. Only RCON may call it; players get an error.
+-- prints exactly one JSON line: {"ok":true,"result":...,"tick":N} or
+-- {"ok":false,"error":"...","tick":N}. `/factobot-dev <lua>` runs arbitrary
+-- Lua for the harness's debug channel. Only RCON may call either; players
+-- get an error.
 
 local methods = {}
 
@@ -17,13 +19,67 @@ function methods.status()
   }
 end
 
+-- 32-bit FNV-1a, folded into an order-independent sum so the hash does not
+-- depend on the order find_entities returns.
+local FNV_PRIME = 16777619
+local function fnv1a(text)
+  local hash = 2166136261
+  for i = 1, #text do
+    hash = bit32.bxor(hash, text:byte(i))
+    -- Multiply modulo 2^32 in two halves so doubles stay exact.
+    hash = (
+      bit32.band(hash, 0xffff) * FNV_PRIME
+      + bit32.band(bit32.rshift(hash, 16) * FNV_PRIME, 0xffff) * 0x10000
+    ) % 0x100000000
+  end
+  return hash
+end
+
+local function entity_fingerprint(entity)
+  local parts = {
+    entity.name,
+    string.format("%.4f,%.4f", entity.position.x, entity.position.y),
+    tostring(entity.direction),
+    entity.force.name,
+  }
+  if entity.type == "resource" then
+    parts[#parts + 1] = tostring(entity.amount)
+  end
+  return table.concat(parts, "|")
+end
+
+-- Deterministic fingerprint of every entity on the main surface, returned
+-- with the tick it was taken at. Same seed and same inputs at the same ticks
+-- must give the same hash.
+function methods.world_hash()
+  local surface = game.surfaces[1]
+  local sum = 0
+  local count = 0
+  for _, entity in pairs(surface.find_entities()) do
+    sum = (sum + fnv1a(entity_fingerprint(entity))) % 0x100000000
+    count = count + 1
+  end
+  return { tick = game.tick, entities = count, hash = string.format("%08x", sum) }
+end
+
 local function reply(payload)
+  payload.tick = game.tick
   rcon.print(helpers.table_to_json(payload))
 end
 
-commands.add_command("factobot", "factobot daemon interface (RCON only)", function(command)
+local function from_rcon_only(command)
   if command.player_index ~= nil then
-    game.get_player(command.player_index).print("factobot: this command is for the daemon only")
+    local player = game.get_player(command.player_index)
+    if player then
+      player.print("factobot: this command is for the daemon only")
+    end
+    return false
+  end
+  return true
+end
+
+commands.add_command("factobot", "factobot daemon interface (RCON only)", function(command)
+  if not from_rcon_only(command) then
     return
   end
 
@@ -46,6 +102,40 @@ commands.add_command("factobot", "factobot daemon interface (RCON only)", functi
   local ok, result = pcall(method, params)
   if ok then
     reply({ ok = true, result = result })
+  else
+    reply({ ok = false, error = tostring(result) })
+  end
+end)
+
+-- JSON cannot carry game objects (LuaEntity, LuaSurface, ...) or functions:
+-- table_to_json drops them silently. Describe them as text instead.
+local function encodable(value)
+  if type(value) == "userdata" or type(value) == "function" then
+    return tostring(value)
+  end
+  return value
+end
+
+commands.add_command("factobot-dev", "factobot harness debug channel (RCON only)", function(command)
+  if not from_rcon_only(command) then
+    return
+  end
+
+  local code = command.parameter or ""
+  -- Try it as an expression first so `game.tick` returns a value.
+  local chunk = load("return " .. code, "=factobot-dev", "t")
+  if not chunk then
+    local err
+    chunk, err = load(code, "=factobot-dev", "t")
+    if not chunk then
+      reply({ ok = false, error = "syntax error: " .. tostring(err) })
+      return
+    end
+  end
+
+  local ok, result = pcall(chunk)
+  if ok then
+    reply({ ok = true, result = encodable(result) })
   else
     reply({ ok = false, error = tostring(result) })
   end
