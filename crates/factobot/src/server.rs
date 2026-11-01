@@ -1,7 +1,10 @@
 //! Supervises one Factorio headless server: prepares its run directory,
 //! starts it with the factobot mod and RCON on localhost, and stops it.
+//! The game port listens on localhost too unless `listen` names another
+//! address for remote spectators (`fac watch`).
 
 use std::fs;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -31,12 +34,22 @@ pub struct ServerConfig {
     /// Source of the factobot Lua mod (`mod/factobot` in the repo).
     pub mod_dir: PathBuf,
     pub game_port: u16,
+    /// Address the game port listens on. Factorio binds one address only,
+    /// so the daemon's own camera and viewer connect here too.
+    pub listen: IpAddr,
     pub rcon_port: u16,
     /// Map seed for a new world. Ignored when the run directory already has
     /// a save or `initial_save` is set.
     pub seed: Option<u32>,
     /// Start from a copy of this save instead of generating a world.
     pub initial_save: Option<PathBuf>,
+}
+
+impl ServerConfig {
+    /// Where game clients connect.
+    pub fn game_addr(&self) -> SocketAddr {
+        SocketAddr::new(self.listen, self.game_port)
+    }
 }
 
 pub struct Server {
@@ -87,9 +100,10 @@ impl Server {
             .arg(&run.save)
             .arg("--server-settings")
             .arg(&run.server_settings)
-            // Localhost only: nobody else may join and touch the benchmark world.
+            // Localhost unless `listen` says otherwise: anyone who can reach
+            // the port can join, and the mod makes every player a spectator.
             .arg("--bind")
-            .arg(format!("127.0.0.1:{}", config.game_port))
+            .arg(config.game_addr().to_string())
             .arg("--rcon-bind")
             .arg(&rcon_addr)
             .arg("--rcon-password")
@@ -177,26 +191,7 @@ fn prepare_run_dir(config: &ServerConfig, mod_dir: &Path) -> Result<RunPaths> {
         ),
     )?;
 
-    let mut mod_list = vec![
-        json!({"name": "base", "enabled": true}),
-        json!({"name": "factobot", "enabled": true}),
-    ];
-    mod_list.extend(
-        DISABLED_BUILTIN_MODS
-            .iter()
-            .map(|name| json!({"name": name, "enabled": false})),
-    );
-    fs::write(
-        mods.join("mod-list.json"),
-        serde_json::to_vec_pretty(&json!({ "mods": mod_list }))?,
-    )?;
-
-    let link = mods.join("factobot");
-    if link.symlink_metadata().is_ok() {
-        fs::remove_file(&link).with_context(|| format!("replacing {}", link.display()))?;
-    }
-    std::os::unix::fs::symlink(mod_dir, &link)
-        .with_context(|| format!("linking {} -> {}", link.display(), mod_dir.display()))?;
+    write_mods(&mods, mod_dir)?;
 
     let server_settings = run_dir.join("server-settings.json");
     fs::write(
@@ -231,6 +226,33 @@ fn prepare_run_dir(config: &ServerConfig, mod_dir: &Path) -> Result<RunPaths> {
         server_settings,
         map_gen_settings,
     })
+}
+
+/// Fill a mod directory with the server's mod set: base and factobot on,
+/// the built-in content packs off, factobot linked from `mod_dir`. A client
+/// can only join with the same set, so `fac watch` uses this too.
+pub fn write_mods(mods: &Path, mod_dir: &Path) -> Result<()> {
+    fs::create_dir_all(mods)?;
+    let mut mod_list = vec![
+        json!({"name": "base", "enabled": true}),
+        json!({"name": "factobot", "enabled": true}),
+    ];
+    mod_list.extend(
+        DISABLED_BUILTIN_MODS
+            .iter()
+            .map(|name| json!({"name": name, "enabled": false})),
+    );
+    fs::write(
+        mods.join("mod-list.json"),
+        serde_json::to_vec_pretty(&json!({ "mods": mod_list }))?,
+    )?;
+
+    let link = mods.join("factobot");
+    if link.symlink_metadata().is_ok() {
+        fs::remove_file(&link).with_context(|| format!("replacing {}", link.display()))?;
+    }
+    std::os::unix::fs::symlink(mod_dir, &link)
+        .with_context(|| format!("linking {} -> {}", link.display(), mod_dir.display()))
 }
 
 async fn create_save(binary: &Path, run: &RunPaths, seed: Option<u32>) -> Result<()> {

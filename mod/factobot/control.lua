@@ -68,11 +68,13 @@ function methods.world_hash()
   return { tick = game.tick, entities = count, hash = string.format("%08x", sum) }
 end
 
--- Players named `factobot-*` are the harness's camera and viewer clients.
--- They watch without a body: no character, no inventory use, so connecting
--- them never changes the world.
+-- Every player is a spectator: the harness's camera and viewer clients, and
+-- anyone who joins through `fac watch`. The agent is a character with no
+-- player, so no player needs a body. Without one a player can't build, mine
+-- or touch an inventory, so connecting never changes the world, whatever
+-- name a client joins under.
 local function make_spectator(player)
-  if not (player and player.name:find("^factobot%-")) then
+  if not player then
     return
   end
   local body = player.character or player.cutscene_character

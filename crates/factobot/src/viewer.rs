@@ -1,15 +1,18 @@
-//! Graphical Factorio clients that join the daemon's server as spectators.
+//! Graphical Factorio clients that join a game server as spectators.
 //!
 //! - The **camera** renders under its own Xvfb display (Mesa llvmpipe, no
 //!   GPU) and takes screenshots for `fac dev screenshot`.
 //! - The **viewer** opens a normal window on the caller's display so a person
 //!   can watch the game live.
+//! - **`fac watch`** opens the same window on another machine, joining a
+//!   daemon started with `--listen` (`watch`).
 //!
-//! Both need the graphical build (`scripts/fetch-factorio --client`). The mod
-//! turns any player named `factobot-*` into a spectator without a character,
-//! so watching never changes the world.
+//! All need the graphical build (`scripts/fetch-factorio --client`). The mod
+//! turns every player into a spectator without a character, so watching
+//! never changes the world.
 
 use std::fs;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -17,6 +20,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
+
+use crate::server;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -49,66 +54,30 @@ impl Viewer {
         client_dir: &Path,
         mods_dir: &Path,
         run_dir: &Path,
-        game_port: u16,
+        server: SocketAddr,
     ) -> Result<Self> {
-        let binary = client_dir.join("bin/x64/factorio");
-        if !binary.is_file() {
-            bail!(
-                "no graphical Factorio at {}; run `mise run fetch-factorio -- --client` (needs FACTORIO_TOKEN)",
-                binary.display()
-            );
-        }
         let dir = run_dir.join(kind.player_name());
-        let write_dir = dir.join("write-data");
-        fs::create_dir_all(&write_dir)?;
-        let config_ini = dir.join("config.ini");
-        fs::write(
-            &config_ini,
-            format!(
-                "[path]\nread-data={}\nwrite-data={}\n",
-                client_dir.join("data").display(),
-                write_dir.display()
-            ),
+        let (mut command, write_dir) = client_command(
+            client_dir,
+            &dir,
+            mods_dir,
+            kind.player_name(),
+            &server.to_string(),
         )?;
-        // The server runs without user verification, so a bare username is
-        // enough to join. No account token goes near the client.
-        fs::write(
-            write_dir.join("player-data.json"),
-            format!("{{\"service-username\": \"{}\"}}\n", kind.player_name()),
-        )?;
-
-        let (xvfb, display) = match kind {
+        command.arg("--disable-audio");
+        let xvfb = match kind {
             Kind::Camera => {
                 let (xvfb, display) = start_xvfb(&dir).await?;
-                (Some(xvfb), Some(display))
+                command
+                    .arg("--window-size")
+                    .arg("1280x720")
+                    .env("DISPLAY", display)
+                    .env_remove("WAYLAND_DISPLAY");
+                Some(xvfb)
             }
-            Kind::Viewer => (None, None),
+            Kind::Viewer => None,
         };
-
-        let log = fs::File::create(dir.join("client.log"))?;
-        let mut command = Command::new(&binary);
-        command
-            .arg("--config")
-            .arg(&config_ini)
-            .arg("--mod-directory")
-            .arg(mods_dir)
-            .arg("--mp-connect")
-            .arg(format!("127.0.0.1:{game_port}"))
-            .arg("--disable-audio")
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(log.try_clone()?))
-            .stderr(Stdio::from(log))
-            .kill_on_drop(true);
-        if let Some(display) = display {
-            command
-                .arg("--window-size")
-                .arg("1280x720")
-                .env("DISPLAY", display)
-                .env_remove("WAYLAND_DISPLAY");
-        }
-        let client = command
-            .spawn()
-            .with_context(|| format!("starting {}", binary.display()))?;
+        let client = command.spawn().context("starting graphical Factorio")?;
         Ok(Self {
             kind,
             write_dir,
@@ -127,6 +96,89 @@ impl Viewer {
             let _ = xvfb.kill().await;
         }
     }
+}
+
+/// Join the server at `server` (`HOST:PORT`) in a window on this display as
+/// the spectator `name`, and return once the window closes. The client
+/// loads the factobot mod from `mod_dir`, which must match the server's copy
+/// file for file, or Factorio refuses the join.
+pub async fn watch(
+    client_dir: &Path,
+    mod_dir: &Path,
+    state_dir: &Path,
+    server: &str,
+    name: &str,
+) -> Result<()> {
+    let mod_dir = mod_dir
+        .canonicalize()
+        .with_context(|| format!("mod directory {}", mod_dir.display()))?;
+    let dir = state_dir.join(name);
+    let mods = dir.join("mods");
+    server::write_mods(&mods, &mod_dir)?;
+    let (mut command, _) = client_command(client_dir, &dir, &mods, name, server)?;
+    let status = command
+        .spawn()
+        .context("starting graphical Factorio")?
+        .wait()
+        .await?;
+    if !status.success() {
+        bail!(
+            "Factorio exited with {status}; see {}",
+            dir.join("client.log").display()
+        );
+    }
+    Ok(())
+}
+
+/// A graphical client that joins `server` as `name`, with its config,
+/// write-data and log under `dir`. Returns the command and the write-data
+/// directory.
+fn client_command(
+    client_dir: &Path,
+    dir: &Path,
+    mods_dir: &Path,
+    name: &str,
+    server: &str,
+) -> Result<(Command, PathBuf)> {
+    let binary = client_dir.join("bin/x64/factorio");
+    if !binary.is_file() {
+        bail!(
+            "no graphical Factorio at {}; run `mise run fetch-factorio -- --client` (needs FACTORIO_TOKEN)",
+            binary.display()
+        );
+    }
+    let write_dir = dir.join("write-data");
+    fs::create_dir_all(&write_dir)?;
+    let config_ini = dir.join("config.ini");
+    fs::write(
+        &config_ini,
+        format!(
+            "[path]\nread-data={}\nwrite-data={}\n",
+            client_dir.join("data").display(),
+            write_dir.display()
+        ),
+    )?;
+    // The server runs without user verification, so a bare username is
+    // enough to join. No account token goes near the client.
+    fs::write(
+        write_dir.join("player-data.json"),
+        format!("{}\n", serde_json::json!({ "service-username": name })),
+    )?;
+
+    let log = fs::File::create(dir.join("client.log"))?;
+    let mut command = Command::new(&binary);
+    command
+        .arg("--config")
+        .arg(&config_ini)
+        .arg("--mod-directory")
+        .arg(mods_dir)
+        .arg("--mp-connect")
+        .arg(server)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log.try_clone()?))
+        .stderr(Stdio::from(log))
+        .kill_on_drop(true);
+    Ok((command, write_dir))
 }
 
 /// Start Xvfb on a free display number and return it with `:N`.

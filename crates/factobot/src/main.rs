@@ -5,6 +5,7 @@ mod rcon;
 mod server;
 mod viewer;
 
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -203,7 +204,7 @@ enum Command {
     /// agent commands until SIGINT or SIGTERM. Harness use only.
     #[command(
         hide = true,
-        after_help = "Examples:\n  fac daemon\n  fac daemon --seed 42 --camera\n  fac daemon --seed 42 --viewer          # watch in a window on $DISPLAY\n  fac daemon --save tests/worlds/start.zip\n  fac daemon --run-dir /tmp/fb-1 --rcon-port 27016 --game-port 34198 --socket /tmp/fb-1/fac.sock"
+        after_help = "Examples:\n  fac daemon\n  fac daemon --seed 42 --camera\n  fac daemon --seed 42 --viewer          # watch in a window on $DISPLAY\n  fac daemon --listen 100.89.40.47        # let `fac watch` join from that network\n  fac daemon --save tests/worlds/start.zip\n  fac daemon --run-dir /tmp/fb-1 --rcon-port 27016 --game-port 34198 --socket /tmp/fb-1/fac.sock"
     )]
     Daemon {
         /// Extracted Factorio headless build.
@@ -217,6 +218,10 @@ enum Command {
         mod_dir: PathBuf,
         #[arg(long, default_value_t = 34197)]
         game_port: u16,
+        /// Address the game port listens on. Anyone who can reach it can
+        /// join as a spectator with `fac watch`; RCON stays on localhost.
+        #[arg(long, default_value = "127.0.0.1")]
+        listen: IpAddr,
         #[arg(long, default_value_t = 27015)]
         rcon_port: u16,
         /// Map seed for a new world (only used when the run directory has no save).
@@ -232,6 +237,28 @@ enum Command {
         #[arg(long)]
         viewer: bool,
         /// Extracted graphical Factorio build, for --camera and --viewer.
+        #[arg(long, env = "FACTOBOT_CLIENT_DIR", default_value_os_t = default_client_dir())]
+        client_dir: PathBuf,
+    },
+    /// Watch a daemon's game from another machine: open a spectator window
+    /// on this display joined to the server at HOST. The daemon must listen
+    /// on an address this machine reaches (`fac daemon --listen`), and this
+    /// checkout's mod must match the daemon's file for file. Returns when
+    /// the window closes. Harness use only.
+    #[command(
+        hide = true,
+        after_help = "Examples:\n  fac watch anvil\n  fac watch 100.89.40.47:34198\n  fac watch anvil --name factobot-watch-laptop"
+    )]
+    Watch {
+        /// Server as HOST or HOST:PORT (port 34197 by default).
+        server: String,
+        /// Player name; must be unique on the server.
+        #[arg(long, default_value_t = format!("factobot-watch-{}", hostname()))]
+        name: String,
+        /// The factobot Lua mod source.
+        #[arg(long, env = "FACTOBOT_MOD_DIR", default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/../../mod/factobot"))]
+        mod_dir: PathBuf,
+        /// Extracted graphical Factorio build.
         #[arg(long, env = "FACTOBOT_CLIENT_DIR", default_value_os_t = default_client_dir())]
         client_dir: PathBuf,
     },
@@ -298,6 +325,7 @@ async fn main() -> ExitCode {
             run_dir,
             mod_dir,
             game_port,
+            listen,
             rcon_port,
             seed,
             save,
@@ -310,6 +338,7 @@ async fn main() -> ExitCode {
                 run_dir,
                 mod_dir,
                 game_port,
+                listen,
                 rcon_port,
                 seed,
                 initial_save: save,
@@ -332,6 +361,26 @@ async fn main() -> ExitCode {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("fac daemon: {err:#}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Command::Watch {
+            server,
+            name,
+            mod_dir,
+            client_dir,
+        } => {
+            let server = if server.contains(':') {
+                server
+            } else {
+                format!("{server}:34197")
+            };
+            let state_dir = data_home("XDG_STATE_HOME", ".local/state").join("factobot/watch");
+            match viewer::watch(&client_dir, &mod_dir, &state_dir, &server, &name).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("fac watch: {err:#}");
                     ExitCode::FAILURE
                 }
             }
@@ -542,6 +591,12 @@ fn default_socket() -> PathBuf {
 
 fn whoami() -> String {
     std::env::var("USER").unwrap_or_else(|_| "user".into())
+}
+
+fn hostname() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|name| name.trim().to_owned())
+        .unwrap_or_else(|_| "host".into())
 }
 
 /// `FACTORIO_VERSION` comes from mise.toml, read at runtime or else baked in
