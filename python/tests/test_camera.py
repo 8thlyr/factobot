@@ -32,7 +32,8 @@ def test_camera_renders_the_map_without_joining_it(tmp_path: Path) -> None:
             "body = p.character ~= nil}"
         )
         assert camera == {"spectator": True, "body": False}
-        assert world.lua('game.surfaces[1].count_entities_filtered{type="character"}') == 0
+        # The only character on the map is the agent's own body.
+        assert world.lua('game.surfaces[1].count_entities_filtered{type="character"}') == 1
 
         shot = world.screenshot(tmp_path / "base.png", at=(2.5, 2.5), zoom=2, size=(640, 480))
         assert png_size(shot) == (640, 480)

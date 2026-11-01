@@ -354,6 +354,12 @@ async fn handle(state: &State, surface: Surface, request: &Request) -> Outcome {
             ),
             Err(err) => (Err(err), None),
         },
+        (_, "wait") => split(wait_for_job(state, &request.params).await),
+        (_, method) if AGENT_METHODS.contains(&method) => split(
+            call_mod(state, method, &request.params)
+                .await
+                .map(|(result, tick)| (empty_tables_as_lists(result), tick)),
+        ),
         (Surface::Dev, "world_hash") => split(call_mod(state, "world_hash", &Value::Null).await),
         (Surface::Dev, "screenshot") => (screenshot(state, &request.params).await, None),
         (Surface::Dev, "lua") => match request.params.get("code").and_then(Value::as_str) {
@@ -546,11 +552,65 @@ async fn call_command(state: &State, command: &str) -> Result<(Value, u64), Erro
         Ok((reply["result"].clone(), tick))
     } else {
         Err(ErrorBody {
-            code: ErrorCode::GameError,
+            code: match reply["code"].as_str() {
+                Some("rejected") => ErrorCode::Rejected,
+                Some("bad_request") => ErrorCode::BadRequest,
+                Some("unavailable") => ErrorCode::Unavailable,
+                _ => ErrorCode::GameError,
+            },
             message: reply["error"]
                 .as_str()
                 .unwrap_or("mod reported an error without a message")
                 .to_owned(),
         })
+    }
+}
+
+/// Agent methods the mod implements; the daemon passes them through.
+const AGENT_METHODS: &[&str] = &[
+    "observe", "map", "walk", "mine", "craft", "job", "jobs", "cancel",
+];
+
+const WAIT_DEFAULT_S: f64 = 60.0;
+const WAIT_MAX_S: f64 = 600.0;
+const WAIT_POLL: Duration = Duration::from_millis(100);
+
+/// Block in real time until a job leaves `running` or `timeout` seconds
+/// pass, then return the job. The game keeps running meanwhile.
+async fn wait_for_job(state: &State, params: &Value) -> Result<(Value, u64), ErrorBody> {
+    let Some(id) = params.get("id").and_then(Value::as_u64) else {
+        return Err(bad_params("wait needs params {\"id\": <job id>}"));
+    };
+    let timeout = params
+        .get("timeout")
+        .and_then(Value::as_f64)
+        .unwrap_or(WAIT_DEFAULT_S);
+    if !(0.0..=WAIT_MAX_S).contains(&timeout) {
+        return Err(bad_params(&format!(
+            "timeout must be 0 to {WAIT_MAX_S} seconds"
+        )));
+    }
+    let deadline = Instant::now() + Duration::from_secs_f64(timeout);
+    loop {
+        let (job, tick) = call_mod(state, "job", &json!({ "id": id })).await?;
+        if job["state"] != "running" || Instant::now() >= deadline {
+            return Ok((empty_tables_as_lists(job), tick));
+        }
+        tokio::time::sleep(WAIT_POLL).await;
+    }
+}
+
+/// Lua has one table type, so the mod's JSON writes an empty list as `{}`.
+/// Agent results use lists for every collection, so `{}` always means `[]`.
+fn empty_tables_as_lists(value: Value) -> Value {
+    match value {
+        Value::Object(map) if map.is_empty() => Value::Array(Vec::new()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(key, value)| (key, empty_tables_as_lists(value)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.into_iter().map(empty_tables_as_lists).collect()),
+        other => other,
     }
 }

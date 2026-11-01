@@ -2,11 +2,17 @@
 --
 -- The daemon calls `/factobot <method> <json params>` over RCON. Each call
 -- prints exactly one JSON line: {"ok":true,"result":...,"tick":N} or
--- {"ok":false,"error":"...","tick":N}. `/factobot-dev <lua>` runs arbitrary
--- Lua for the harness's debug channel. Only RCON may call either; players
--- get an error.
+-- {"ok":false,"error":"...","code":"...","tick":N}, where `code` is set for
+-- errors the caller caused (`rejected`, `bad_request`). `/factobot-dev <lua>`
+-- runs arbitrary Lua for the harness's debug channel. Only RCON may call
+-- either; players get an error. Agent methods live in agent.lua.
+
+local agent = require("agent")
 
 local methods = {}
+for name, method in pairs(agent.methods) do
+  methods[name] = method
+end
 
 function methods.status()
   return {
@@ -97,17 +103,29 @@ local function configure_freeplay()
   remote.call("freeplay", "set_disable_crashsite", true)
 end
 
-script.on_init(function()
-  configure_freeplay()
+local function reveal_start()
   local force = game.forces["player"]
   local surface = game.surfaces[1]
-  local origin = force.get_spawn_position(surface)
-  force.chart(surface, {
-    { origin.x - CHART_RADIUS, origin.y - CHART_RADIUS },
-    { origin.x + CHART_RADIUS, origin.y + CHART_RADIUS },
-  })
+  agent.reveal_start(surface, force, force.get_spawn_position(surface), CHART_RADIUS)
+end
+
+script.on_init(function()
+  configure_freeplay()
+  reveal_start()
+  agent.ensure_body()
 end)
-script.on_configuration_changed(configure_freeplay)
+-- Runs when a save made with another mod version loads (bump info.json's
+-- version with any change to `storage`). A save from before the agent had a
+-- body gets one, with the starting area explored.
+script.on_configuration_changed(function()
+  configure_freeplay()
+  if storage.agent == nil then
+    reveal_start()
+  end
+  agent.ensure_body()
+end)
+script.on_event(defines.events.on_tick, agent.on_tick)
+script.on_event(defines.events.on_script_path_request_finished, agent.on_path)
 
 -- Whether a player of this name is connected (the daemon waits on this
 -- after launching a camera or viewer client).
@@ -144,18 +162,21 @@ commands.add_command("factobot", "factobot daemon interface (RCON only)", functi
     return
   end
 
-  local params = nil
+  local params = {}
   if raw_params ~= "" and raw_params ~= "null" then
-    params = helpers.json_to_table(raw_params)
-    if params == nil then
-      reply({ ok = false, error = "params are not valid JSON" })
+    local decoded = helpers.json_to_table(raw_params)
+    if type(decoded) ~= "table" then
+      reply({ ok = false, code = "bad_request", error = "params must be a JSON object" })
       return
     end
+    params = decoded
   end
 
   local ok, result = pcall(method, params)
   if ok then
     reply({ ok = true, result = result })
+  elseif type(result) == "table" then
+    reply({ ok = false, code = result.code, error = result.message })
   else
     reply({ ok = false, error = tostring(result) })
   end
