@@ -7,15 +7,24 @@ A Factorio benchmark for AI agents, built for public release: agents play throug
 `docs/development.md` covers setup, hosts and layout. Run commands through mise so the pinned toolchain and Factorio version apply:
 
 - `mise run check` before every push: format, lint, unit tests, then the live end-to-end tests. CI runs the same tasks.
-- `mise run test-live` boots a real headless server. It is the proof for any change to the daemon, the mod or the protocol; a change there is not done until it passes.
+- `mise run test-live` boots real headless servers. It is the proof for any change to the daemon, the mod or the protocol; a change there is not done until it passes.
+
+## Verifying game behavior
+
+Observe the game; never infer its state from your own code. `docs/development.md` shows the tools:
+
+- **Test worlds** (`factobot.harness.start_world`): set up the exact situation with Lua, step to exact ticks with `run_to_tick`, then assert on what the game reports. Every new agent command gets a live test built this way, covering the limits it must enforce as well as the happy path.
+- **`fac dev lua`** answers "what is actually in the world now" during development; `fac dev reload` loads mod edits without losing the world.
+- **`calls.jsonl`** in the run directory shows every call and the tick it landed on when a run misbehaves.
+- **`fac dev hash`** must agree across two runs with the same seed and inputs; a command that breaks that is nondeterministic.
 
 ## Invariants
 
 - **Fair play.** Agent-facing commands enforce what a player faces: reach, walking time, mining and crafting time, inventory cost, fog of war. A shortcut that lets an agent act at a distance or instantly is a benchmark bug, however convenient.
-- **Real time.** The world never pauses for the agent. The harness pauses only for model API outages (decision 19).
+- **Real time.** The world never pauses for the agent. The harness pauses only for model API outages (decision 19); test worlds pause to make assertions exact.
 - **One protocol.** `docs/protocol.md`, `crates/factobot/src/protocol.rs` and `python/src/factobot/client.py` change together. Breaking changes bump `PROTOCOL_VERSION`.
-- **Mod calls.** The daemon reaches the game only through the mod's `/factobot` command, which returns one JSON line. Keep `/c` and `/sc` for manual debugging.
-- **Agent sandbox.** Agents get the `fac` binary and nothing else: no RCON password, no harness source, no `fac daemon`.
+- **Mod calls.** The daemon reaches the game only through the mod's `/factobot` and `/factobot-dev` commands, which return one JSON line. Keep `/c` and `/sc` for manual debugging.
+- **Agent sandbox.** Agents get the `fac` binary and the agent socket, nothing else: no dev socket, no RCON password, no harness source, no `fac daemon`.
 - **Game files.** Download the game at runtime with `scripts/fetch-factorio`. Commit no game binaries, data or sprites, and bake none into images (Factorio terms of service).
 
 ## Conventions

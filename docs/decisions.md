@@ -19,6 +19,8 @@ Decided 2026-11-01. Background is in `research.md`.
 | 13 | Agent-facing interface | Binary `fac`, crate `factobot` | Every command prints one JSON object. The daemon calls the mod through the `/factobot` console command, never `/c` or `/sc` (those disable achievements and need a repeated first call). |
 | 14 | Repo, CI and license | `8thlyr/factobot`, private until launch; CI on the repo's self-hosted runner on anvil; MIT OR Apache-2.0 | The runner (`factobot-home-1`, label `factobot`) runs as the `actions-factobot` user, following the bladeaiui and nexus runners. |
 | 15 | Launch scope | Leaderboard of current frontier models, flagship rocket-run video, technical report, live viewer website | Eval API budget $500-2,000. |
+| 25 | Harness debug channel | A second daemon socket (`dev.sock`) with `lua`, `world_hash`, `snapshot` and `reload`; agents only get the agent socket | Developers and tests need to read and set any game state; agents must not. Agent sandboxes mount the agent socket file alone, since the default puts `dev.sock` beside it. `reload` restarts the server from its save because `game.reload_mods()` does nothing in multiplayer, and the headless server is multiplayer. The daemon exits non-zero if the server dies outside a restart. |
+| 26 | Mod type checking | lua-language-server checks the mod against types generated from Factorio's own API docs by FMTK 2.1.9 | API misuse fails lint before it reaches the game. FMTK is the standard Factorio mod toolkit (justarandomgeek); it has few npm downloads because most people install it as a VS Code extension. |
 
 ## Goal
 
@@ -36,14 +38,18 @@ A public release meant to be credible to frontier-AI eval people. Priorities:
 |---|---|---|---|
 | 16 | Structure | Four tracks | **Staged ladder** (scored): one task per science tier, each starting from a fixed save that has a working factory for the tier below. **Full run to rocket** (flagship): starts from nothing, records milestone timestamps, and is the source of the headline videos. **Lab tasks**: short throughput goals on fixed maps. **Skill probes** (internal): narrow checks for building tools and diagnosing failures. |
 | 17 | Clock | Score in game ticks | Each run also reports wall-clock time, tokens and dollar cost. |
-| 18 | Milestone | Sustained throughput from machines, plus a production score | A tier counts as reached at ≥ N packs/min of that tier's science, produced by machines and held for 10 game-minutes; hand-crafted packs don't count. A value-weighted production score is plotted continuously and breaks ties. N for each tier is still to be set. |
+| 18 | Milestone | Clock on first automated research, gated by sustained throughput | A tier's time is the tick at which labs first research with that tier's pack made by an assembler (hand-crafted packs never count). The tier only counts if machines then sustain ≥ N packs/min of it for 10 game-minutes within the stage cap. A value-weighted production score is recorded continuously. N per tier is still to be set. |
 | 19 | Outages | Pause the game during API errors and retries | Slow calls that succeed still count against the agent. Pausing is driven by the model-call proxy (`inspect_swe` routes CLI agent model calls through Inspect; this is from its docs and still needs testing). Total paused time is capped and logged, and a run that exceeds the cap is void. |
-| 20 | Budget | Game-time cap and $ cap; 5 seeds per stage | A run stops at whichever cap it hits first. Results are reported as medians with confidence intervals. |
+| 20 | Budget | Game-time cap of 2x the human gap per ladder stage, plus a $ cap; 5 seeds per stage | A run stops at whichever cap it hits first. Results are reported as medians with confidence intervals. The slowest finishing score is therefore 0.5. |
+| 21 | Human reference (score 1.00) | Average player: red 5 h, green 12 h, blue 25 h, purple + yellow 42 h, rocket 50 h, cumulative from a fresh start | Source and method in `docs/human-baselines.md`: HowLongToBeat median "main story" of 50 h (n=286) split by the per-tier time profile of 7 timed runs. No peaceful-mode adjustment. Provisional until decision 24 replaces it. |
+| 22 | Ladder stages | Fresh start → red, red → green, green → blue, blue → purple + yellow, purple + yellow → rocket | Reference gaps 5, 7, 13, 17 and 8 h. Purple and yellow are one stage because neither needs the other in the tech tree and experts build them together. Military science is unscored: the rocket path never needs it. |
+| 23 | Score | Per stage: reference time / agent time. Headline: geometric mean over stages | Above 1.00 is faster than an average player. An unreached stage scores half of what finishing exactly at the cap would (0.5 x 0.5 = 0.25 with 2x caps). The full run reports the same ratio per tier and for the rocket. |
+| 24 | Own human baseline | Before launch, average players play our seeds and settings with the factobot mod recording milestone ticks | Validates or replaces the provisional anchors in decision 21 for the paper. |
 
 ## Still open
 
-- Per-tier throughput thresholds N and the game-time cap for each stage.
+- Per-tier sustained throughput N for decision 18.
 - How to build and version the starting saves for the staged ladder, and how to make sure they are fair.
 - The cap on paused time and the dollar cap.
 - How many seeds the full rocket run gets, given its cost.
-- The graphical client download needs the account's service token (`FACTORIO_TOKEN`); the mod portal API key in `.env.local` does not authorize downloads.
+- How to recruit and brief players for the human baseline (decision 24).

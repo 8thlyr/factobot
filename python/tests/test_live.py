@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 import time
@@ -11,45 +12,24 @@ from pathlib import Path
 
 import pytest
 
-from factobot import Client, FactobotError
+from factobot import FactobotError
+from factobot.harness import World, start_world
 
 pytestmark = pytest.mark.live
 
-REPO = Path(__file__).resolve().parents[2]
-FAC = REPO / "target" / "debug" / "fac"
+CHEST = 'game.surfaces[1].create_entity{name="wooden-chest", position={3.5, 3.5}, force="player"}'
 
 
 @pytest.fixture(scope="module")
-def daemon(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
-    if not FAC.exists():
-        pytest.fail(f"{FAC} missing; run `cargo build` (mise run test-live does)")
-    run_dir = tmp_path_factory.mktemp("run")
-    sock = run_dir / "fac.sock"
-    log = (run_dir / "daemon.log").open("w")
-    proc = subprocess.Popen(
-        [FAC, "daemon", "--run-dir", run_dir, "--rcon-port", "27199", "--game-port", "34299"],
-        env={**os.environ, "FACTOBOT_SOCKET": str(sock)},
-        stdout=log,
-        stderr=subprocess.STDOUT,
-    )
-    try:
-        deadline = time.monotonic() + 120
-        while "ready" not in (run_dir / "daemon.log").read_text():
-            if proc.poll() is not None or time.monotonic() > deadline:
-                pytest.fail("daemon did not start:\n" + (run_dir / "daemon.log").read_text())
-            time.sleep(0.5)
-        yield sock
-    finally:
-        proc.send_signal(signal.SIGTERM)
-        assert proc.wait(timeout=30) == 0, (run_dir / "daemon.log").read_text()
-        log.close()
+def world() -> Iterator[World]:
+    with start_world(seed=1) as world:
+        yield world
 
 
-def test_world_runs_in_real_time_without_players(daemon: Path) -> None:
-    with Client(daemon) as client:
-        first = client.status()
-        time.sleep(1.0)
-        second = client.status()
+def test_world_runs_in_real_time_without_players(world: World) -> None:
+    first = world.agent.status()
+    time.sleep(1.0)
+    second = world.agent.status()
 
     game = second["game"]
     assert game["game_version"] == os.environ.get("FACTORIO_VERSION", game["game_version"])
@@ -59,7 +39,77 @@ def test_world_runs_in_real_time_without_players(daemon: Path) -> None:
     assert second["game"]["tick"] - first["game"]["tick"] >= 30
 
 
-def test_unknown_method_is_a_typed_error(daemon: Path) -> None:
-    with Client(daemon) as client, pytest.raises(FactobotError) as raised:
-        client.call("no_such_method")
+def test_unknown_method_is_a_typed_error(world: World) -> None:
+    with pytest.raises(FactobotError) as raised:
+        world.agent.call("no_such_method")
     assert raised.value.code == "unknown_method"
+
+
+def test_agent_socket_has_no_harness_tools(world: World) -> None:
+    for method, params in [("lua", {"code": "game.speed = 1000"}), ("world_hash", None)]:
+        with pytest.raises(FactobotError) as raised:
+            world.agent.call(method, params)
+        assert raised.value.code == "unknown_method"
+    assert world.lua("game.speed") == 1
+
+
+def test_calls_are_logged_with_game_ticks(world: World) -> None:
+    world.agent.status()
+    entry = world.calls()[-1]
+    assert entry["surface"] == "agent"
+    assert entry["method"] == "status"
+    assert entry["tick"] == entry["response"]["result"]["game"]["tick"]
+
+
+def test_world_is_base_game_peaceful_without_enemy_bases(world: World) -> None:
+    assert world.lua("game.surfaces[1].peaceful_mode") is True
+    enemies = world.lua('game.surfaces[1].count_entities_filtered{force="enemy"}')
+    assert enemies == 0
+    # Base game only: the headless build bundles expansion content packs.
+    assert set(world.lua("script.active_mods")) == {"base", "factobot"}
+
+
+def test_daemon_fails_when_the_server_dies() -> None:
+    with start_world(seed=4) as world:
+        server = subprocess.run(
+            ["pgrep", "-f", "--", f"--config {world.run_dir}/config.ini"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        os.kill(int(server.stdout.split()[0]), signal.SIGKILL)
+        assert world.process.wait(timeout=10) != 0
+    # A failed daemon keeps its run directory as evidence.
+    assert (world.run_dir / "server.log").exists()
+    shutil.rmtree(world.run_dir)
+
+
+def scripted_run(seed: int) -> dict[str, object]:
+    """The same inputs at the same ticks, from a fresh world."""
+    with start_world(seed=seed, speed=20) as world:
+        world.run_to_tick(300)
+        world.lua(CHEST)
+        world.run_to_tick(900)
+        return world.world_hash()
+
+
+def test_same_seed_and_inputs_give_the_same_world() -> None:
+    first, second = scripted_run(7), scripted_run(7)
+    assert first == second
+    assert first["tick"] == 900
+    assert scripted_run(8)["hash"] != first["hash"]
+
+
+def test_snapshot_restores_the_world(tmp_path: Path) -> None:
+    snapshot = tmp_path / "chest.zip"
+    with start_world(seed=3, speed=20) as world:
+        world.lua(CHEST)
+        tick = world.run_ticks(60)
+        before = world.world_hash()
+        world.snapshot(snapshot)
+        assert world.world_hash() == before
+
+    with start_world(save=snapshot) as restored:
+        restored.pause()
+        assert restored.tick() == tick
+        assert restored.world_hash() == before

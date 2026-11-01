@@ -1,5 +1,9 @@
 {
   "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
   "runtime.version": "Lua 5.2",
-  "diagnostics.globals": ["game", "script", "commands", "rcon", "helpers", "remote", "defines", "storage", "settings", "prototypes", "rendering", "log", "serpent", "table_size"]
+  "runtime.builtin": { "io": "disable", "os": "disable", "coroutine": "disable" },
+  "runtime.plugin": "../target/factorio-luals/factorio/plugin.lua",
+  "workspace.library": ["../target/factorio-luals/factorio/library"],
+  "workspace.checkThirdParty": false,
+  "diagnostics.disable": ["lowercase-global"]
 }

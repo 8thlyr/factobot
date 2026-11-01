@@ -20,6 +20,9 @@ struct Cli {
     /// Daemon socket.
     #[arg(long, env = "FACTOBOT_SOCKET", default_value_os_t = default_socket(), global = true)]
     socket: PathBuf,
+    /// Harness debug socket [default: dev.sock next to --socket].
+    #[arg(long, env = "FACTOBOT_DEV_SOCKET", global = true, hide = true)]
+    dev_socket: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -33,7 +36,7 @@ enum Command {
     /// agent commands until SIGINT or SIGTERM. Harness use only.
     #[command(
         hide = true,
-        after_help = "Examples:\n  fac daemon\n  fac daemon --run-dir /tmp/fb-1 --rcon-port 27016 --game-port 34198 --socket /tmp/fb-1/fac.sock"
+        after_help = "Examples:\n  fac daemon\n  fac daemon --seed 42\n  fac daemon --save tests/worlds/start.zip\n  fac daemon --run-dir /tmp/fb-1 --rcon-port 27016 --game-port 34198 --socket /tmp/fb-1/fac.sock"
     )]
     Daemon {
         /// Extracted Factorio headless build.
@@ -49,7 +52,35 @@ enum Command {
         game_port: u16,
         #[arg(long, default_value_t = 27015)]
         rcon_port: u16,
+        /// Map seed for a new world (only used when the run directory has no save).
+        #[arg(long, conflicts_with = "save")]
+        seed: Option<u32>,
+        /// Start from a copy of this save (only used when the run directory has no save).
+        #[arg(long)]
+        save: Option<PathBuf>,
     },
+    /// Harness debug tools on the dev socket. Agents do not get this socket.
+    #[command(hide = true, subcommand)]
+    Dev(DevCommand),
+}
+
+#[derive(Subcommand)]
+enum DevCommand {
+    /// Run Lua in the game and print the result. Expressions return their
+    /// value; statements return null. Reads stdin when CODE is `-`.
+    #[command(
+        after_help = "Examples:\n  fac dev lua game.tick\n  fac dev lua 'game.speed = 10'\n  fac dev lua - < setup.lua"
+    )]
+    Lua { code: String },
+    /// Restart the server from its current state so mod changes take effect.
+    #[command(after_help = "Examples:\n  fac dev reload")]
+    Reload,
+    /// Save the world to a zip (the server restarts to do it).
+    #[command(after_help = "Examples:\n  fac dev snapshot /tmp/before-build.zip")]
+    Snapshot { path: PathBuf },
+    /// Deterministic fingerprint of every entity on the map, with the tick.
+    #[command(after_help = "Examples:\n  fac dev hash")]
+    Hash,
 }
 
 #[tokio::main]
@@ -66,6 +97,8 @@ async fn main() -> ExitCode {
             mod_dir,
             game_port,
             rcon_port,
+            seed,
+            save,
         } => {
             let config = ServerConfig {
                 factorio_dir,
@@ -73,8 +106,14 @@ async fn main() -> ExitCode {
                 mod_dir,
                 game_port,
                 rcon_port,
+                seed,
+                initial_save: save,
             };
-            match daemon::run(config, cli.socket).await {
+            let sockets = daemon::Sockets {
+                dev: dev_socket(&cli.socket, cli.dev_socket),
+                agent: cli.socket,
+            };
+            match daemon::run(config, sockets).await {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("fac daemon: {err:#}");
@@ -83,7 +122,37 @@ async fn main() -> ExitCode {
             }
         }
         Command::Status => agent_call(&cli.socket, "status", Value::Null).await,
+        Command::Dev(command) => {
+            let socket = dev_socket(&cli.socket, cli.dev_socket);
+            let (method, params) = match command {
+                DevCommand::Lua { code } => {
+                    let code = if code == "-" {
+                        match std::io::read_to_string(std::io::stdin()) {
+                            Ok(code) => code,
+                            Err(err) => {
+                                eprintln!("fac dev lua: reading stdin: {err}");
+                                return ExitCode::FAILURE;
+                            }
+                        }
+                    } else {
+                        code
+                    };
+                    ("lua", serde_json::json!({ "code": code }))
+                }
+                DevCommand::Reload => ("reload", Value::Null),
+                DevCommand::Snapshot { path } => {
+                    let path = std::path::absolute(&path).unwrap_or(path);
+                    ("snapshot", serde_json::json!({ "path": path }))
+                }
+                DevCommand::Hash => ("world_hash", Value::Null),
+            };
+            agent_call(&socket, method, params).await
+        }
     }
+}
+
+fn dev_socket(agent: &std::path::Path, explicit: Option<PathBuf>) -> PathBuf {
+    explicit.unwrap_or_else(|| agent.with_file_name("dev.sock"))
 }
 
 async fn agent_call(socket: &std::path::Path, method: &str, params: Value) -> ExitCode {
