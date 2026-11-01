@@ -1,6 +1,7 @@
 # How the review loop on anvil (pr-review-loop in 8thlyr/jc-skills) treats pull requests here. The loop reads
 # this file from a pull request's base branch, never from its head, so a pull request cannot change its own
-# review. Its review-gate status is advisory: no ruleset requires it.
+# review. The "main: CI and review loop green" ruleset requires its review-gate status and the CI check, and
+# pull requests merge on GitHub auto-merge once both pass.
 
 # A pull request is reviewed when it carries this label, or when JC asks for a review by name.
 trigger_labels = ["needs-review"]
@@ -15,5 +16,5 @@ commands = ["mise trust", "mise install"]
 verify = "Run `mise run check` (format, lint, unit and live tests) and follow AGENTS.md's Verifying game behavior section: observe the game, never infer its state from your own code."
 
 [backlog]
-# Pull requests merge only by JC's hand, backlog ones included.
-merge = false
+# Backlog pull requests merge once the loop passes their head and every check is green, like the rest.
+merge = true
