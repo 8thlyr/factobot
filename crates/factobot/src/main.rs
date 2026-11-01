@@ -122,8 +122,9 @@ enum Command {
         /// Position as X,Y.
         #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
         at: (f64, f64),
-        /// Which way the building faces. A mining drill or inserter drops
-        /// its output on that side; a belt moves items that way.
+        /// Which way the building faces. A mining drill drops its output on
+        /// that side; an inserter picks up from that side and drops on the
+        /// opposite one; a belt moves items that way.
         #[arg(long, default_value = "north", value_parser = ["north", "east", "south", "west"])]
         direction: String,
     },

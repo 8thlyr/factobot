@@ -390,6 +390,26 @@ def test_a_drill_feeds_the_furnace_it_faces(world: World) -> None:
     assert "drops_into" not in turned
 
 
+def test_an_inserter_picks_up_from_the_side_it_faces(world: World) -> None:
+    give(world, "burner-inserter", 1)
+    give(world, "wooden-chest", 2)
+    give(world, "coal", 1)
+    give(world, "iron-plate", 2)
+    world.agent.call("place", {"item": "wooden-chest", "x": 3.5, "y": -0.5})
+    placed = world.agent.call("place", {"item": "burner-inserter", "x": 3.5, "y": 0.5})
+    world.agent.call("place", {"item": "wooden-chest", "x": 3.5, "y": 1.5})
+    world.agent.call("insert", {"x": 3.5, "y": 0.5, "item": "coal"})
+    world.agent.call("insert", {"x": 3.5, "y": -0.5, "item": "iron-plate"})
+
+    world.run_ticks(300)
+
+    # Facing north, it takes from the chest north of it and drops south.
+    assert placed["direction"] == "north"
+    assert inventory(world.agent.call("inspect", {"x": 3.5, "y": -0.5}), "chest") == []
+    south = world.agent.call("inspect", {"x": 3.5, "y": 1.5})
+    assert inventory(south, "chest") == [{"name": "iron-plate", "count": 2}]
+
+
 def test_mining_a_building_returns_it_with_what_it_holds(world: World) -> None:
     give(world, "stone-furnace", 2)
     give(world, "iron-ore", 5)
