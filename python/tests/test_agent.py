@@ -613,17 +613,24 @@ c.grid.put{name = "solar-panel-equipment"}"""
 
 
 @pytest.mark.parametrize(
-    ("method", "extra"),
-    [("insert", {"item": "coal"}), ("take", {}), ("rotate", {}), ("mine", {})],
+    ("method", "extra", "building"),
+    [
+        ("insert", {"item": "coal"}, "burner-inserter"),
+        ("take", {}, "burner-inserter"),
+        ("rotate", {}, "burner-inserter"),
+        ("mine", {}, "burner-inserter"),
+        ("set_recipe", {"recipe": "iron-gear-wheel"}, "assembling-machine-1"),
+    ],
 )
 def test_using_a_building_needs_it_in_reach_and_yours(
-    world: World, method: str, extra: dict[str, Any]
+    world: World, method: str, extra: dict[str, Any], building: str
 ) -> None:
     give(world, "coal", 5)
-    # Clicked 11.5 tiles away, its box edge 11.35 away: past the 10-tile reach.
-    put(world, "burner-inserter", 11.5, 0.5)
+    # Clicked 11.5 tiles away, its box edge over 10.3 tiles away: past the
+    # 10-tile reach.
+    put(world, building, 11.5, 0.5)
     world.lua(
-        'game.surfaces[1].create_entity{name="burner-inserter", position={3.5, 0.5}, force="enemy"}'
+        f'game.surfaces[1].create_entity{{name="{building}", position={{3.5, 0.5}}, force="enemy"}}'
     )
 
     def at(x: float, y: float) -> dict[str, Any]:
@@ -635,11 +642,21 @@ def test_using_a_building_needs_it_in_reach_and_yours(
         assert "can't be mined by hand" in rejected(world, method, at(3.5, 0.5))
         assert "nothing to mine" in rejected(world, method, at(5.5, 5.5))
     else:
-        assert "burner-inserter is not yours" in rejected(world, method, at(3.5, 0.5))
+        assert f"{building} is not yours" in rejected(world, method, at(3.5, 0.5))
         assert "no building at" in rejected(world, method, at(5.5, 5.5))
     assert count(world, "coal") == 5
     assert world.agent.call("jobs")["running"] == []
-    assert world.lua("game.surfaces[1].count_entities_filtered{name='burner-inserter'}") == 2
+    assert world.lua(f"game.surfaces[1].count_entities_filtered{{name='{building}'}}") == 2
+    if method == "set_recipe":
+        # Neither machine was given the recipe.
+        assert (
+            world.lua(
+                "(function() for _, e in pairs(game.surfaces[1].find_entities_filtered"
+                "{name = 'assembling-machine-1'}) do if e.get_recipe() then return true end end "
+                "return false end)()"
+            )
+            is False
+        )
 
 
 def test_inspect_sees_32_tiles(world: World) -> None:
