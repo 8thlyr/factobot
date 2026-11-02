@@ -36,7 +36,7 @@ Observe the game; never infer its state from your own code. `docs/development.md
 - Tests catch behavior a caller would notice. The live suite drives the real game; mocks of the game prove nothing.
 - Secrets live in `.env.local` (gitignored). Name the key, never print its value.
 - Docs and PR text: plain sentences, no em dashes.
-- PRs target `main` and merge with merge commits. File them with `--label needs-review` and turn on auto-merge (`gh pr merge N --merge --auto`): a ruleset requires the CI check and the review loop's `review-gate`, and GitHub merges once both are green. The loop removes `needs-review` when its run ends and reviews only labelled PRs, so after you push to a PR yourself (a fix, or `main` merged in to clear a conflict), add the label again (`gh pr edit N --add-label needs-review`), or the new head never gets a `review-gate` and the PR never merges.
+- PRs target `main` and merge with merge commits. File them with `--label needs-review` and turn on auto-merge (`gh pr merge N --merge --auto`): a ruleset requires the CI check and the review loop's `review-gate`, and GitHub merges once both are green. The loop reviews every new head of a PR with auto-merge on, including your own later pushes, and merges `main` in when the PR conflicts, so there is nothing to relabel. To wait for the merge, run `~/.agents/skills/babysit-pr/scripts/pr-wait N --repo 8thlyr/factobot --until merged`.
 
 ## Reference code
 
