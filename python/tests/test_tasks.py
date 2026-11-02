@@ -130,7 +130,7 @@ def flaky() -> type[ModelAPI]:
 
 def test_the_stage_ends_and_scores_when_a_lab_uses_a_machine_made_pack(tmp_path: Path) -> None:
     refused = [fac("fac dev lua game.tick"), fac("fac --socket /tmp/other.sock status")]
-    sample = run(tmp_path, itertools.chain(refused, FETCH_A_PACK, idle("Waiting.")))
+    sample = run(tmp_path, itertools.chain(refused, FETCH_A_PACK, idle("Waiting.")), cap_ticks=6000)
 
     tool_replies = [m.text for m in sample.messages if m.role == "tool"]
     assert tool_replies[0] == "`fac dev` is not available to agents"
@@ -169,16 +169,16 @@ def test_with_a_throughput_gate_the_milestone_alone_does_not_count(tmp_path: Pat
         tmp_path,
         itertools.chain(FETCH_A_PACK, idle("Waiting.")),
         throughput=100,
-        cap_ticks=2400,
+        cap_ticks=6000,
     )
 
     score = sample.scores["stage_score"]  # type: ignore[index]
     meta = score.metadata or {}
     assert meta["stage_ticks"] is not None
-    assert meta["end_tick"] - meta["start_tick"] >= 2400
+    assert meta["end_tick"] - meta["start_tick"] >= 6000
     assert meta["reached"] is False
     assert meta["gate"] == {"throughput": 100, "sustained_at_tick": None}
-    assert score.value == pytest.approx(0.5 * RED_SCIENCE.reference_ticks / 2400)
+    assert score.value == pytest.approx(0.5 * RED_SCIENCE.reference_ticks / 6000)
 
 
 def test_the_game_pauses_while_a_failed_model_call_is_retried(tmp_path: Path) -> None:
