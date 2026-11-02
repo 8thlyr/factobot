@@ -277,13 +277,16 @@ def test_a_craft_finished_just_before_a_0_2_0_save_still_counts(
         # gear finishes the count taken at the last look is one ahead of the
         # queue. Save then, as 0.2.0 would have: a count, no queue.
         actual = "storage.agent.character.crafting_queue[1].count"
-        while world.lua(actual) == 3:
+        # The first gear finishes within its craft time; give it twice that.
+        for _ in range(2 * TICKS_PER_GEAR):
+            if world.lua(actual) != 3:
+                break
             world.run_ticks(1)
         assert world.lua(actual) == 2
         assert world.lua("storage.agent.crafts.queue[1].count") == 3
         assert world.lua("storage.agent.crafts.completed") == 0
         world.lua("local crafts = storage.agent.crafts crafts.queued = 3 crafts.queue = nil")
-    monkeypatch.delenv("FACTOBOT_MOD_DIR")
+    monkeypatch.setenv("FACTOBOT_MOD_DIR", os.fspath(MOD_DIR))
 
     with start_world(run_dir=run_dir) as world:
         world.pause()
@@ -613,17 +616,24 @@ c.grid.put{name = "solar-panel-equipment"}"""
 
 
 @pytest.mark.parametrize(
-    ("method", "extra"),
-    [("insert", {"item": "coal"}), ("take", {}), ("rotate", {}), ("mine", {})],
+    ("method", "extra", "building"),
+    [
+        ("insert", {"item": "coal"}, "burner-inserter"),
+        ("take", {}, "burner-inserter"),
+        ("rotate", {}, "burner-inserter"),
+        ("mine", {}, "burner-inserter"),
+        ("set_recipe", {"recipe": "iron-gear-wheel"}, "assembling-machine-1"),
+    ],
 )
 def test_using_a_building_needs_it_in_reach_and_yours(
-    world: World, method: str, extra: dict[str, Any]
+    world: World, method: str, extra: dict[str, Any], building: str
 ) -> None:
     give(world, "coal", 5)
-    # Clicked 11.5 tiles away, its box edge 11.35 away: past the 10-tile reach.
-    put(world, "burner-inserter", 11.5, 0.5)
+    # Clicked 11.5 tiles away, its box edge over 10.3 tiles away: past the
+    # 10-tile reach.
+    put(world, building, 11.5, 0.5)
     world.lua(
-        'game.surfaces[1].create_entity{name="burner-inserter", position={3.5, 0.5}, force="enemy"}'
+        f'game.surfaces[1].create_entity{{name="{building}", position={{3.5, 0.5}}, force="enemy"}}'
     )
 
     def at(x: float, y: float) -> dict[str, Any]:
@@ -635,11 +645,21 @@ def test_using_a_building_needs_it_in_reach_and_yours(
         assert "can't be mined by hand" in rejected(world, method, at(3.5, 0.5))
         assert "nothing to mine" in rejected(world, method, at(5.5, 5.5))
     else:
-        assert "burner-inserter is not yours" in rejected(world, method, at(3.5, 0.5))
+        assert f"{building} is not yours" in rejected(world, method, at(3.5, 0.5))
         assert "no building at" in rejected(world, method, at(5.5, 5.5))
     assert count(world, "coal") == 5
     assert world.agent.call("jobs")["running"] == []
-    assert world.lua("game.surfaces[1].count_entities_filtered{name='burner-inserter'}") == 2
+    assert world.lua(f"game.surfaces[1].count_entities_filtered{{name='{building}'}}") == 2
+    if method == "set_recipe":
+        # Neither machine was given the recipe.
+        assert (
+            world.lua(
+                "(function() for _, e in pairs(game.surfaces[1].find_entities_filtered"
+                "{name = 'assembling-machine-1'}) do if e.get_recipe() then return true end end "
+                "return false end)()"
+            )
+            is False
+        )
 
 
 def test_inspect_sees_32_tiles(world: World) -> None:
@@ -720,12 +740,36 @@ def test_a_hand_crafted_lab_unlocks_red_science(world: World) -> None:
         tech for tech in available if tech["name"] == "automation-science-pack"
     ).items()
 
+    made = ("lab", "electronic-circuit", "copper-cable", "iron-gear-wheel", "transport-belt")
+
+    def produced() -> dict[str, int]:
+        statistics = "game.forces.player.get_item_production_statistics(game.surfaces[1])"
+        return {item: world.lua(f"{statistics}.get_input_count('{item}')") for item in made}
+
+    started = world.tick()
     lab = world.agent.call("craft", {"recipe": "lab"})
-    done = run_until_done(world, lab["id"], 2000)
+    # The lab and its intermediates are 40 crafts taking 21.5 s (1290 ticks)
+    # in all, one tick between crafts, and the job sees the last craft
+    # finish on the next tick.
+    lab_done = started + 1290 + 40 + 1
+    # The statistics show what was credited on a tick once the tick has run.
+    world.run_ticks(1)
+    assert produced() == dict.fromkeys(made, 0)
+    world.run_to_tick(lab_done - 1)
+    assert job(world, lab["id"])["state"] == "running"
+    assert produced()["lab"] == 0
+    world.run_to_tick(lab_done)
+    assert job(world, lab["id"])["state"] == "done"
+    assert produced() == {
+        "lab": 1,
+        "electronic-circuit": 10,
+        "copper-cable": 30,
+        "iron-gear-wheel": 12,
+        "transport-belt": 4,
+    }
     # The engine checks research triggers periodically, not on the craft's tick.
     world.run_ticks(60)
 
-    assert done["state"] == "done"
     assert "automation-science-pack" in world.agent.call("research")["researched"]
     assert world.lua("game.forces.player.recipes['automation-science-pack'].enabled") is True
 
@@ -823,9 +867,20 @@ def test_an_assembler_makes_what_it_is_told(world: World) -> None:
     )
     world.agent.call("set_recipe", {"x": 4.5, "y": 0.5, "recipe": "iron-gear-wheel"})
     world.agent.call("insert", {"x": 4.5, "y": 0.5, "item": "iron-plate"})
+    # Pipes use iron plates too, so the plates stay in the machine.
+    kept = world.agent.call("set_recipe", {"x": 4.5, "y": 0.5, "recipe": "pipe"})
+
+    assert kept["returned"] == []
+    machine = "game.surfaces[1].find_entity('assembling-machine-1', {4.5, 0.5})"
+    assert world.lua(f"{machine}.get_recipe().name") == "pipe"
+    assert stacks(world, f"{machine}.get_inventory(defines.inventory.crafter_input)") == [
+        {"name": "iron-plate", "count": 10, "health": 1}
+    ]
+    assert count(world, "iron-plate") == 0
+
     changed = world.agent.call("set_recipe", {"x": 4.5, "y": 0.5, "recipe": "copper-cable"})
 
-    # The plates it held for gears come back.
+    # Copper cable doesn't use them: the plates come back.
     assert changed["returned"] == [{"name": "iron-plate", "count": 10}]
     assert changed["entity"]["recipe"] == "copper-cable"
     assert count(world, "iron-plate") == 10
