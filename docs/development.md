@@ -71,6 +71,10 @@ Clients load in about 5 s from a shared sprite atlas cache, kept in `atlas-cache
 
 `mise run playtest -- playtests/smoke.md --model sonnet` boots a fresh world and runs Claude Code headless against it. A `.lua` file of the same name next to the task (`playtests/power-and-research.lua`) runs in the world first, to give the agent items or research so the playtest covers only the new commands. The agent works in an empty temporary directory, and its only allowed tool is running `fac ...`. Its `fac` refuses `dev`, `daemon`, `watch` and `--dev-socket`, and its sandbox gets the agent socket only, with no host settings, CLAUDE.md, skills or MCP servers. The run directory (`target/playtests/<task>-<time>/`) holds `transcript.jsonl`, the world's `calls.jsonl`, and `summary.json` with turns, cost, `fac` calls and errors, and the final answer. Use it on each new command to see whether an agent can find and use it from `--help` alone. This is a development check, not the benchmark sandbox.
 
+### Benchmark runs
+
+`uv run --project python --extra anthropic inspect eval factobot/red_science --model anthropic/<model>` runs ladder stage 1 on seeds 1 to 5 (decision 44); `-T seeds=[1]` picks fewer, and `-T throughput=N` applies decision 18's gate. Inspect reaches each model provider through that provider's SDK: `--extra anthropic` and `--extra openai` install the locked ones for `anthropic/...` and `openai/...` models, and `--with <package>` adds another provider's (Inspect's error names the package). A stage runs in real time for up to its game-time cap (10 h for red science), so cap a trial run with Inspect's `--time-limit`. The `fac` binary comes from `FACTOBOT_FAC` or `PATH`. `inspect view` shows each run's transcript and score; the score's metadata has the start, milestone and end ticks. The live tests in `python/tests/test_tasks.py` run the task with Inspect's scripted `mockllm` model against real worlds.
+
 ## Test worlds
 
 `factobot.harness.start_world` boots a throwaway world with its own ports, sockets and run directory, and stops it afterwards. Live tests and development scripts use it to set up an exact situation and check the result:
@@ -96,6 +100,6 @@ anvil and the CI runner share their cores with other projects. `mise run worlds`
 |---|---|
 | `crates/factobot` | Rust: daemon, `fac` CLI, RCON client, server supervisor, camera and viewer clients |
 | `mod/factobot` | Lua mod loaded into the game; the daemon symlinks it into each run's mod directory |
-| `python` | Python client and `factobot.harness` test worlds (later the Inspect AI tasks and scorers) |
+| `python` | Python client, `factobot.harness` test worlds and the Inspect AI tasks and scorer (`factobot.tasks`) |
 | `scripts` | Shell helpers run through mise tasks |
 | `docs` | Research, decisions, protocol |

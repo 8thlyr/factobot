@@ -47,7 +47,11 @@ run = [
 
 [tasks.test]
 description = "Unit tests (no game needed)"
-run = "cargo test --workspace --locked"
+run = [
+  "cargo test --workspace --locked",
+  "cargo build --locked",
+  "uv run --project python pytest python -m 'not live'",
+]
 
 [tasks.test-live]
 description = "End-to-end tests: Python client -> fac daemon -> headless server -> mod (camera tests need the graphical client)"

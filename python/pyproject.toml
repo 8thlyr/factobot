@@ -5,10 +5,18 @@ description = "Python client and Inspect AI tasks for the factobot Factorio agen
 readme = "README.md"
 license = "MIT OR Apache-2.0"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["inspect-ai>=0.3.287"]
+
+[project.entry-points.inspect_ai]
+factobot = "factobot._registry"
 
 [project.urls]
 Repository = "https://github.com/8thlyr/factobot"
+
+# Inspect calls each model provider through that provider's SDK.
+[project.optional-dependencies]
+anthropic = ["anthropic>=2.3.0"]
+openai = ["openai>=3.42.1"]
 
 [dependency-groups]
 dev = ["pytest>=9", "ruff>=0.15", "basedpyright>=1.30"]
