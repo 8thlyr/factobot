@@ -120,13 +120,13 @@ def test_with_a_throughput_gate_the_milestone_alone_does_not_count(tmp_path: Pat
         tmp_path,
         itertools.chain(FETCH_A_PACK, idle("Waiting.")),
         throughput=100,
-        cap_ticks=2400,
+        cap_ticks=6000,
     )
 
     score = sample.scores["stage_score"]  # type: ignore[index]
     meta = score.metadata or {}
     assert meta["stage_ticks"] is not None
-    assert meta["end_tick"] - meta["start_tick"] >= 2400
+    assert meta["end_tick"] - meta["start_tick"] >= 6000
     assert meta["reached"] is False
     assert meta["gate"] == {"throughput": 100, "sustained_at_tick": None}
-    assert score.value == pytest.approx(0.5 * RED_SCIENCE.reference_ticks / 2400)
+    assert score.value == pytest.approx(0.5 * RED_SCIENCE.reference_ticks / 6000)
