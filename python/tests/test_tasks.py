@@ -105,6 +105,7 @@ def run(tmp_path: Path, outputs: Iterable[ModelOutput] | Model, **options: Any) 
     samples = logs[0].samples
     assert samples is not None
     assert samples[0].limit is None, samples[0].limit
+    assert samples[0].error is None, samples[0].error
     return samples[0]
 
 

@@ -176,7 +176,8 @@ class Outage:
     turn's end). The call that ends an outage runs paused; every other call,
     however slow, runs in game time: that is the model's speed. Provider SDKs
     retry some failures inside one call where no hook sees them, so benchmark
-    runs turn those off (`-M max_retries=0`)."""
+    runs turn those off (`-M max_retries=0` for Anthropic and OpenAI,
+    `-M disable_retry=true` for xAI; Google's client has no such switch)."""
 
     def __init__(self, world: World) -> None:
         self._world = world
