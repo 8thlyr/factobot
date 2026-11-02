@@ -277,7 +277,10 @@ def test_a_craft_finished_just_before_a_0_2_0_save_still_counts(
         # gear finishes the count taken at the last look is one ahead of the
         # queue. Save then, as 0.2.0 would have: a count, no queue.
         actual = "storage.agent.character.crafting_queue[1].count"
-        while world.lua(actual) == 3:
+        # The first gear finishes within its craft time; give it twice that.
+        for _ in range(2 * TICKS_PER_GEAR):
+            if world.lua(actual) != 3:
+                break
             world.run_ticks(1)
         assert world.lua(actual) == 2
         assert world.lua("storage.agent.crafts.queue[1].count") == 3
