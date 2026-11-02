@@ -108,9 +108,11 @@ def goal(stage: Stage, throughput: float | None = None) -> str:
 class _WorldThread:
     """A world opened, and later closed, by a thread of its own.
 
-    The harness stops a world when the thread that started it ends, and
-    Inspect runs samples on short-lived worker threads, so each world gets a
-    thread that lives exactly as long as it."""
+    The harness stops a world when the thread that called `start_world` ends
+    (PR_SET_PDEATHSIG follows that thread). Inspect runs samples as async
+    tasks on the event loop and hands blocking calls to anyio's short-lived
+    `to_thread` workers, so each world gets a dedicated thread that lives
+    exactly as long as it."""
 
     def __init__(self, **options: Any) -> None:
         self._options = options
