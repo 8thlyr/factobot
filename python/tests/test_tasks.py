@@ -66,7 +66,8 @@ FETCH_A_PACK = [
 
 
 # A cap check comes after each model turn, so a run ends a few game ticks past
-# its cap. At speed 20 the world makes 1200 ticks a real second.
+# its cap. At speed 20 the world makes at most 1200 ticks a real second; a
+# slower server overruns less.
 OVERRUN_TICKS = 1200
 
 
