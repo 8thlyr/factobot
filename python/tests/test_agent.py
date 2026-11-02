@@ -867,9 +867,20 @@ def test_an_assembler_makes_what_it_is_told(world: World) -> None:
     )
     world.agent.call("set_recipe", {"x": 4.5, "y": 0.5, "recipe": "iron-gear-wheel"})
     world.agent.call("insert", {"x": 4.5, "y": 0.5, "item": "iron-plate"})
+    # Pipes use iron plates too, so the plates stay in the machine.
+    kept = world.agent.call("set_recipe", {"x": 4.5, "y": 0.5, "recipe": "pipe"})
+
+    assert kept["returned"] == []
+    machine = "game.surfaces[1].find_entity('assembling-machine-1', {4.5, 0.5})"
+    assert world.lua(f"{machine}.get_recipe().name") == "pipe"
+    assert stacks(world, f"{machine}.get_inventory(defines.inventory.crafter_input)") == [
+        {"name": "iron-plate", "count": 10, "health": 1}
+    ]
+    assert count(world, "iron-plate") == 0
+
     changed = world.agent.call("set_recipe", {"x": 4.5, "y": 0.5, "recipe": "copper-cable"})
 
-    # The plates it held for gears come back.
+    # Copper cable doesn't use them: the plates come back.
     assert changed["returned"] == [{"name": "iron-plate", "count": 10}]
     assert changed["entity"]["recipe"] == "copper-cable"
     assert count(world, "iron-plate") == 10
