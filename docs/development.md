@@ -68,7 +68,7 @@ Clients load in about 5 s from a shared sprite atlas cache in `atlas-cache/` bes
 
 ### Playtests
 
-`mise run playtest -- playtests/smoke.md --model sonnet` boots a fresh world and runs Claude Code headless against it. The agent works in an empty temporary directory, and its only allowed tool is running `fac ...`. Its `fac` refuses `dev`, `daemon`, `watch` and `--dev-socket`, and its sandbox gets the agent socket only, with no host settings, CLAUDE.md, skills or MCP servers. The run directory (`target/playtests/<task>-<time>/`) holds `transcript.jsonl`, the world's `calls.jsonl`, and `summary.json` with turns, cost, `fac` calls and errors, and the final answer. Use it on each new command to see whether an agent can find and use it from `--help` alone. This is a development check, not the benchmark sandbox.
+`mise run playtest -- playtests/smoke.md --model sonnet` boots a fresh world and runs Claude Code headless against it. A `.lua` file of the same name next to the task (`playtests/power-and-research.lua`) runs in the world first, to give the agent items or research so the playtest covers only the new commands. The agent works in an empty temporary directory, and its only allowed tool is running `fac ...`. Its `fac` refuses `dev`, `daemon`, `watch` and `--dev-socket`, and its sandbox gets the agent socket only, with no host settings, CLAUDE.md, skills or MCP servers. The run directory (`target/playtests/<task>-<time>/`) holds `transcript.jsonl`, the world's `calls.jsonl`, and `summary.json` with turns, cost, `fac` calls and errors, and the final answer. Use it on each new command to see whether an agent can find and use it from `--help` alone. This is a development check, not the benchmark sandbox.
 
 ## Test worlds
 

@@ -123,6 +123,8 @@ script.on_configuration_changed(function()
   configure_freeplay()
   if storage.agent == nil then
     reveal_start()
+  elseif storage.agent.crafts.queue == nil then
+    agent.migrate_crafts()
   end
   agent.ensure_body()
 end)

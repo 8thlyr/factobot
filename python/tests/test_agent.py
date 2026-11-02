@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,6 +20,7 @@ pytestmark = pytest.mark.live
 RUNNING_SPEED = 0.15  # tiles per tick
 TICKS_PER_ORE = 120  # iron ore mining time 1 s at the character's mining speed 0.5
 TICKS_PER_GEAR = 30  # iron-gear-wheel takes 0.5 s
+MOD_DIR = Path(__file__).resolve().parents[2] / "mod" / "factobot"
 
 # A flat, empty lab around the origin, so every test builds exactly what it needs.
 LAB = """
@@ -43,8 +46,8 @@ def lab() -> Iterator[World]:
 
 @pytest.fixture
 def world(lab: World) -> World:
-    """The lab with the agent idle at the origin, an empty inventory, and the
-    area cleared again of whatever the last test built."""
+    """The lab with the agent idle at the origin, an empty inventory, nothing
+    researched, and the area cleared again of whatever the last test built."""
     lab.lua(
         LAB
         + """
@@ -56,11 +59,16 @@ storage.agent.body_job = nil
 while c.crafting_queue_size > 0 do
   c.cancel_crafting{index = 1, count = c.crafting_queue[1].count}
 end
-storage.agent.crafts.queued = 0
+storage.agent.crafts.queue = {}
 c.walking_state = {walking = false, direction = defines.direction.north}
 c.mining_state = {mining = false}
 c.teleport{0, 0}
 c.clear_items_inside()
+local f = game.forces.player
+f.research_queue = {}
+for _, tech in pairs(f.technologies) do tech.researched = false end
+f.reset_technology_effects()
+f.get_item_production_statistics(game.surfaces[1]).clear()
 """
     )
     return lab
@@ -249,6 +257,73 @@ def test_crafts_finish_in_queue_order_at_their_craft_time(world: World) -> None:
     assert world.lua("storage.agent.character.get_item_count('transport-belt')") == 2
 
 
+def test_a_craft_finished_just_before_a_0_2_0_save_still_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The current mod labelled 0.2.0, with storage put in 0.2.0's shape, so
+    # loading the save with the real mod runs the migration.
+    old_mod = tmp_path / "factobot"
+    shutil.copytree(MOD_DIR, old_mod)
+    info = json.loads((old_mod / "info.json").read_text())
+    (old_mod / "info.json").write_text(json.dumps({**info, "version": "0.2.0"}))
+    run_dir = tmp_path / "run"
+
+    monkeypatch.setenv("FACTOBOT_MOD_DIR", os.fspath(old_mod))
+    with start_world(seed=1, run_dir=run_dir) as world:
+        world.pause()
+        give(world, "iron-plate", 6)
+        craft = world.agent.call("craft", {"recipe": "iron-gear-wheel", "count": 3})
+        # on_tick counts before the tick's crafting, so on the tick the first
+        # gear finishes the count taken at the last look is one ahead of the
+        # queue. Save then, as 0.2.0 would have: a count, no queue.
+        actual = "storage.agent.character.crafting_queue[1].count"
+        while world.lua(actual) == 3:
+            world.run_ticks(1)
+        assert world.lua(actual) == 2
+        assert world.lua("storage.agent.crafts.queue[1].count") == 3
+        assert world.lua("storage.agent.crafts.completed") == 0
+        world.lua("local crafts = storage.agent.crafts crafts.queued = 3 crafts.queue = nil")
+    monkeypatch.delenv("FACTOBOT_MOD_DIR")
+
+    with start_world(run_dir=run_dir) as world:
+        world.pause()
+        assert world.lua("storage.agent.crafts.completed") == 1
+        world.run_ticks(3 * (TICKS_PER_GEAR + 1))
+        assert job(world, craft["id"])["state"] == "done"
+        assert world.lua("storage.agent.character.get_item_count('iron-gear-wheel')") == 3
+
+
+def test_crafts_lost_with_the_body_end_and_later_crafts_still_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old_mod = tmp_path / "factobot"
+    shutil.copytree(MOD_DIR, old_mod)
+    info = json.loads((old_mod / "info.json").read_text())
+    (old_mod / "info.json").write_text(json.dumps({**info, "version": "0.2.0"}))
+    run_dir = tmp_path / "run"
+
+    monkeypatch.setenv("FACTOBOT_MOD_DIR", os.fspath(old_mod))
+    with start_world(seed=1, run_dir=run_dir) as world:
+        world.pause()
+        give(world, "iron-plate", 6)
+        lost = world.agent.call("craft", {"recipe": "iron-gear-wheel", "count": 3})
+        world.lua(
+            "local crafts = storage.agent.crafts crafts.queued = 3 crafts.queue = nil "
+            "storage.agent.character.destroy()"
+        )
+    monkeypatch.setenv("FACTOBOT_MOD_DIR", os.fspath(MOD_DIR))
+
+    with start_world(run_dir=run_dir) as world:
+        world.pause()
+        # None of the lost body's crafts were made.
+        assert world.lua("storage.agent.crafts.completed") == 0
+        assert job(world, lost["id"])["state"] == "failed"
+        give(world, "iron-plate", 2)
+        gear = world.agent.call("craft", {"recipe": "iron-gear-wheel"})
+        world.run_ticks(TICKS_PER_GEAR + 2)
+        assert job(world, gear["id"])["state"] == "done"
+
+
 @pytest.mark.parametrize(
     ("recipe", "reason"),
     [
@@ -264,6 +339,24 @@ def test_crafts_the_rules_forbid_are_rejected(world: World, recipe: str, reason:
     assert rejected.value.code == "rejected"
     assert reason in str(rejected.value)
     assert world.agent.call("jobs")["running"] == []
+
+
+def test_water_shows_on_the_map_and_up_close(world: World) -> None:
+    world.lua(
+        "local t = {} for x = 6, 9 do for y = 0, 3 do "
+        "t[#t + 1] = {name = 'water', position = {x, y}} end end game.surfaces[1].set_tiles(t)"
+    )
+
+    water = [p for p in world.agent.call("map")["patches"] if p["name"] == "water"]
+    near = [r for r in world.agent.call("observe")["resources"] if r["name"] == "water"]
+
+    # Natural lakes lie outside the lab; the nearest water is the pond.
+    assert water[0]["tiles"] == 16
+    assert water[0]["nearest"] == {"x": 6.5, "y": 0.5}
+    assert "amount" not in water[0]
+    assert near == [
+        {"name": "water", "tiles": 16, "nearest": {"x": 6.5, "y": 0.5}, "distance": 6.52}
+    ]
 
 
 def test_the_map_shows_only_explored_chunks(world: World) -> None:
@@ -606,6 +699,136 @@ def test_using_a_machine_does_not_move_the_mining(world: World) -> None:
 
     assert done["mined"] == [{"name": "iron-ore", "count": 2}]
     assert world.lua("game.surfaces[1].count_entities_filtered{name='stone-furnace'}") == 1
+
+
+def research(world: World, *techs: str) -> None:
+    names = ", ".join(f"'{tech}'" for tech in techs)
+    world.lua(
+        f"for _, name in pairs{{{names}}} do "
+        "game.forces.player.technologies[name].researched = true end"
+    )
+
+
+def test_a_hand_crafted_lab_unlocks_red_science(world: World) -> None:
+    # Electronics and steam power are researched; red science unlocks when
+    # a lab is crafted, which for a player includes crafting it by hand.
+    research(world, "electronics", "steam-power")
+    give(world, "iron-plate", 36)
+    give(world, "copper-plate", 15)
+    available = world.agent.call("research")["available"]
+    assert {"name": "automation-science-pack", "trigger": "craft 1 lab"}.items() <= next(
+        tech for tech in available if tech["name"] == "automation-science-pack"
+    ).items()
+
+    lab = world.agent.call("craft", {"recipe": "lab"})
+    done = run_until_done(world, lab["id"], 2000)
+    # The engine checks research triggers periodically, not on the craft's tick.
+    world.run_ticks(60)
+
+    assert done["state"] == "done"
+    assert "automation-science-pack" in world.agent.call("research")["researched"]
+    assert world.lua("game.forces.player.recipes['automation-science-pack'].enabled") is True
+
+
+def test_research_needs_a_powered_lab(world: World) -> None:
+    research(world, "electronics", "steam-power", "automation-science-pack")
+    # A lake east of the agent.
+    world.lua(
+        "local t = {} for x = 5, 20 do for y = -12, 12 do "
+        "t[#t + 1] = {name = 'water', position = {x, y}} end end game.surfaces[1].set_tiles(t)"
+    )
+    for item, n in [
+        ("offshore-pump", 1),
+        ("boiler", 1),
+        ("steam-engine", 1),
+        ("small-electric-pole", 1),
+        ("lab", 1),
+        ("coal", 5),
+        ("automation-science-pack", 2),
+    ]:
+        give(world, item, n)
+    assert "the nearest place it fits is 4.5, -3.5 facing east" in rejected(
+        world, "place", {"item": "offshore-pump", "x": 4.5, "y": -3.5, "direction": "west"}
+    )
+    for item, x, y, direction in [
+        ("offshore-pump", 4.5, -3.5, "east"),
+        ("boiler", 2.5, -4, "north"),
+        ("steam-engine", 2.5, -7.5, "north"),
+        ("small-electric-pole", 0.5, -7.5, "north"),
+        ("lab", -2.5, -7.5, "north"),
+    ]:
+        world.agent.call("place", {"item": item, "x": x, "y": y, "direction": direction})
+    world.agent.call("insert", {"x": -2.5, "y": -7.5, "item": "automation-science-pack"})
+    queued = world.agent.call("research", {"tech": "automation"})
+    assert queued["queue"] == ["automation"]
+
+    world.run_ticks(300)
+    assert world.agent.call("inspect", {"x": -2.5, "y": -7.5})["status"] == "no_power"
+    assert world.agent.call("research")["current"]["progress"] == 0
+
+    world.agent.call("insert", {"x": 2.5, "y": -4, "item": "coal"})
+    boiler = world.agent.call("inspect", {"x": 2.5, "y": -4})
+    assert {pipe["name"] for pipe in boiler["pipes_to"]} == {"offshore-pump", "steam-engine"}
+    world.run_ticks(600)
+
+    assert world.agent.call("inspect", {"x": -2.5, "y": -7.5})["status"] == "working"
+    # Automation is 10 units of 10 seconds; the lab has been working for
+    # most of the last 10 seconds.
+    assert 0.05 < world.agent.call("research")["current"]["progress"] <= 0.1
+
+
+def test_research_follows_the_tech_tree(world: World) -> None:
+    assert "unlocks when you craft 50 iron-plate" in rejected(
+        world, "research", {"tech": "steam-power"}
+    )
+    assert "needs automation-science-pack researched or queued first" in rejected(
+        world, "research", {"tech": "automation"}
+    )
+    research(world, "electronics", "steam-power", "automation-science-pack")
+    world.agent.call("research", {"tech": "automation"})
+    world.agent.call("research", {"tech": "logistic-science-pack"})
+    # Its prerequisite is queued, not researched: it queues behind it.
+    assert "circuit-network" in {tech["name"] for tech in world.agent.call("research")["available"]}
+    world.agent.call("research", {"tech": "circuit-network"})
+
+    left = world.agent.call("research", {"tech": "logistic-science-pack", "cancel": True})
+
+    # Taking out a prerequisite takes out what was queued behind it.
+    assert left["queue"] == ["automation"]
+    assert left["current"]["name"] == "automation"
+
+
+def test_an_assembler_makes_what_it_is_told(world: World) -> None:
+    research(world, "electronics", "steam-power", "automation-science-pack", "automation")
+    give(world, "assembling-machine-1", 1)
+    give(world, "iron-plate", 10)
+    give(world, "wooden-chest", 1)
+    world.agent.call("place", {"item": "assembling-machine-1", "x": 4.5, "y": 0.5})
+    world.agent.call("place", {"item": "wooden-chest", "x": -2.5, "y": 0.5})
+    # The loader recipe is hidden but in the assembler's crafting category;
+    # unlocking it shows the mod refuses it for being hidden alone.
+    world.lua('game.forces.player.recipes["loader"].enabled = true')
+
+    assert "has no recipe to choose" in rejected(
+        world, "set_recipe", {"x": -2.5, "y": 0.5, "recipe": "iron-gear-wheel"}
+    )
+    assert "can't make loader" in rejected(
+        world, "set_recipe", {"x": 4.5, "y": 0.5, "recipe": "loader"}
+    )
+    assert "needs a machine for smelting" in rejected(
+        world, "set_recipe", {"x": 4.5, "y": 0.5, "recipe": "iron-plate"}
+    )
+    assert "not unlocked" in rejected(
+        world, "set_recipe", {"x": 4.5, "y": 0.5, "recipe": "fast-transport-belt"}
+    )
+    world.agent.call("set_recipe", {"x": 4.5, "y": 0.5, "recipe": "iron-gear-wheel"})
+    world.agent.call("insert", {"x": 4.5, "y": 0.5, "item": "iron-plate"})
+    changed = world.agent.call("set_recipe", {"x": 4.5, "y": 0.5, "recipe": "copper-cable"})
+
+    # The plates it held for gears come back.
+    assert changed["returned"] == [{"name": "iron-plate", "count": 10}]
+    assert changed["entity"]["recipe"] == "copper-cable"
+    assert count(world, "iron-plate") == 10
 
 
 def test_cli_wait_returns_the_finished_job(world: World) -> None:
