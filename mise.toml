@@ -49,6 +49,7 @@ run = [
 description = "Unit tests (no game needed)"
 run = [
   "cargo test --workspace --locked",
+  "cargo build --locked",
   "uv run --project python pytest python -m 'not live'",
 ]
 
