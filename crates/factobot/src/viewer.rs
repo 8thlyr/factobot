@@ -388,7 +388,9 @@ fn client_command(
         let link = write_dir.join(file);
         let _ = fs::remove_file(&link);
         if atlas == Atlas::Shared {
-            std::os::unix::fs::symlink(shared.join(file), &link)?;
+            // A relative target would resolve against write-data, not the
+            // working directory a relative `--client-dir` is relative to.
+            std::os::unix::fs::symlink(std::path::absolute(shared.join(file))?, &link)?;
         }
     }
     // The server runs without user verification, so a bare username is
