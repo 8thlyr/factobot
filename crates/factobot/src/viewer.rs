@@ -291,9 +291,9 @@ async fn read_shared_atlas(log: &Path, client: &mut Child) -> bool {
 }
 
 /// Copy the atlas cache a client built into the shared directory `shared`,
-/// replacing the cache there: the client built its own because this
-/// renderer rejected that one. Two clients that built one at once both
-/// publish; either result serves.
+/// its own kind's, replacing any cache there: the client built its own
+/// because it found none it could use. Two clients that built one at once
+/// both publish; either result serves.
 fn publish_atlas(write_dir: &Path, shared: &Path) -> Result<()> {
     let staging = beside(shared, "new");
     let result = (|| -> Result<()> {
