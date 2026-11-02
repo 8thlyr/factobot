@@ -286,7 +286,7 @@ def test_a_craft_finished_just_before_a_0_2_0_save_still_counts(
         assert world.lua("storage.agent.crafts.queue[1].count") == 3
         assert world.lua("storage.agent.crafts.completed") == 0
         world.lua("local crafts = storage.agent.crafts crafts.queued = 3 crafts.queue = nil")
-    monkeypatch.delenv("FACTOBOT_MOD_DIR")
+    monkeypatch.setenv("FACTOBOT_MOD_DIR", os.fspath(MOD_DIR))
 
     with start_world(run_dir=run_dir) as world:
         world.pause()
