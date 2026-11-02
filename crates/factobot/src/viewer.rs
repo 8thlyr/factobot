@@ -81,11 +81,13 @@ impl Viewer {
         if kind == Kind::Camera {
             // The camera renders every frame on the CPU (Mesa llvmpipe), over
             // 200% of a core with nobody watching, and has no frame-rate cap.
-            // At low priority it yields to the server, which shares its cgroup,
-            // and to other processes in that cgroup. Nice does not reach across
-            // cpu-controller cgroups (other systemd slices, users or services),
-            // so it competes with those at normal weight. Screenshots just take
-            // longer under load.
+            // At low priority it yields to the server and to anything else in
+            // its scheduling group: its cpu cgroup, or with the cpu controller
+            // off, its session's autogroup (the harness starts each world in a
+            // session of its own, so then only that world). Nice does not reach
+            // across groups (other systemd slices, users, services or
+            // sessions), so it competes with those at normal weight.
+            // Screenshots just take longer under load.
             if let Some(pid) = client.id() {
                 let _ = Command::new("renice")
                     .args(["-n", "15", "-p", &pid.to_string()])
