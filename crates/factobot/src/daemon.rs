@@ -625,7 +625,8 @@ async fn wait_for_job(state: &State, params: &Value) -> Result<(Value, u64), Err
 }
 
 /// Lua has one table type, so the mod's JSON writes an empty list as `{}`.
-/// Agent results use lists for every collection, so `{}` always means `[]`.
+/// Agent results and the dev `milestones` result use lists for every
+/// collection, so `{}` always means `[]`.
 fn empty_tables_as_lists(value: Value) -> Value {
     match value {
         Value::Object(map) if map.is_empty() => Value::Array(Vec::new()),
