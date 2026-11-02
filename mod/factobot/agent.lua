@@ -8,6 +8,8 @@
 -- times and what machines accept; this file starts actions, steers along
 -- paths, checks build reach and keeps score.
 
+local milestones = require("milestones")
+
 local M = {}
 
 local CHUNK = 32
@@ -1325,13 +1327,15 @@ end
 -- statistics, and craft-item research triggers (craft a lab) fire from
 -- them, but it counts nothing a playerless character crafts (probed). So
 -- the mod adds the products of each finished craft itself; `on_flow` fires
--- the triggers as a player's craft would (probed).
+-- the triggers as a player's craft would (probed). Milestones count the
+-- science packs among them as hand-made.
 local function credit_crafts(character, recipe_name, crafts)
   local statistics = character.force.get_item_production_statistics(character.surface)
   for _, product in pairs(prototypes.recipe[recipe_name].products) do
     if product.type == "item" then
       local amount = product.amount or product.amount_min
       statistics.on_flow(product.name, amount * crafts)
+      milestones.hand_crafted(product.name, amount * crafts)
     end
   end
 end

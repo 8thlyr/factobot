@@ -69,6 +69,7 @@ f.research_queue = {}
 for _, tech in pairs(f.technologies) do tech.researched = false end
 f.reset_technology_effects()
 f.get_item_production_statistics(game.surfaces[1]).clear()
+storage.milestones = nil
 """
     )
     return lab
@@ -884,6 +885,72 @@ def test_an_assembler_makes_what_it_is_told(world: World) -> None:
     assert changed["returned"] == [{"name": "iron-plate", "count": 10}]
     assert changed["entity"]["recipe"] == "copper-cable"
     assert count(world, "iron-plate") == 10
+
+
+def test_research_with_a_machine_made_pack_stops_the_clock(world: World) -> None:
+    research(world, "electronics", "steam-power", "automation-science-pack")
+    put(world, "electric-energy-interface", 0, -7)
+    put(world, "small-electric-pole", 0.5, -4.5)
+    for item, n in [
+        ("lab", 1),
+        ("assembling-machine-1", 1),
+        ("copper-plate", 5),
+        ("iron-gear-wheel", 5),
+    ]:
+        give(world, item, n)
+    world.agent.call("place", {"item": "lab", "x": -2.5, "y": -4.5})
+    world.agent.call("place", {"item": "assembling-machine-1", "x": 3.5, "y": -4.5})
+    world.agent.call("research", {"tech": "automation"})
+    red = "automation-science-pack"
+
+    def pack() -> dict[str, Any]:
+        return next(p for p in world.milestones()["packs"] if p["name"] == red)
+
+    by_hand = world.agent.call("craft", {"recipe": red, "count": 2})
+    run_until_done(world, by_hand["id"], 700)
+    world.agent.call("set_recipe", {"x": 3.5, "y": -4.5, "recipe": red})
+    world.agent.call("insert", {"x": 3.5, "y": -4.5, "item": "copper-plate"})
+    world.agent.call("insert", {"x": 3.5, "y": -4.5, "item": "iron-gear-wheel"})
+    world.agent.call("insert", {"x": -2.5, "y": -4.5, "item": red})
+    # Each pack is one 10 s unit of automation; the lab takes the second
+    # after 600 ticks, and the assembler has two ready after 1200.
+    world.run_ticks(1300)
+
+    # Labs used every hand-crafted pack: the clock still runs.
+    before = pack()
+    assert (before["made_by_hand"], before["made_by_machine"], before["used_by_labs"]) == (2, 2, 2)
+    assert "first_automated_research" not in before
+
+    world.agent.call("take", {"x": 3.5, "y": -4.5, "item": red, "count": 1})
+    world.agent.call("insert", {"x": -2.5, "y": -4.5, "item": red})
+    lab_input = (
+        "game.surfaces[1].find_entity('lab', {-2.5, -4.5})"
+        ".get_inventory(defines.inventory.lab_input).get_item_count()"
+    )
+    for _ in range(10):
+        world.run_ticks(1)
+        if world.lua(lab_input) == 0:
+            break
+    # Between ticks game.tick already names the next one, so the lab took
+    # the pack on the tick before.
+    taken_on = world.tick() - 1
+    assert world.lua(lab_input) == 0
+    # The statistics show the use, and the mod sees it, on the next tick.
+    assert "first_automated_research" not in pack()
+    world.run_ticks(1)
+    assert pack()["used_by_labs"] == 3
+    assert pack()["first_automated_research"] == taken_on
+
+    # The per-minute series counts machine-made packs only.
+    world.run_ticks(700)
+    assert pack()["made_by_machine"] == 3
+    world.run_to_tick((world.tick() // 3600 + 1) * 3600 + 1)
+    assert pack()["machine_made_by_minute"][-1] == 3
+    assert pack()["made_by_hand"] == 2
+
+    with pytest.raises(FactobotError) as refused:
+        world.agent.call("milestones")
+    assert refused.value.code == "unknown_method"
 
 
 def test_cli_wait_returns_the_finished_job(world: World) -> None:

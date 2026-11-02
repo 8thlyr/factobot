@@ -65,6 +65,10 @@ class World:
     def world_hash(self) -> dict[str, Any]:
         return self.dev.call("world_hash")
 
+    def milestones(self) -> dict[str, Any]:
+        """Science milestones the harness scores from (protocol `milestones`)."""
+        return self.dev.call("milestones")
+
     def snapshot(self, path: str | os.PathLike[str]) -> Path:
         """Save the world to `path`; the server restarts to do it."""
         return Path(self.dev.call("snapshot", {"path": os.fspath(Path(path).absolute())})["path"])

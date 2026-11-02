@@ -51,6 +51,7 @@ fac dev lua game.tick                         # read anything; expressions retur
 fac dev lua 'game.speed = 10'                 # change anything
 fac dev lua - < setup.lua                     # multi-line scripts from stdin
 fac dev hash                                  # deterministic fingerprint of the world
+fac dev milestones                            # science packs by hand and machine, and when automated research began
 fac dev snapshot /tmp/before.zip              # save the world (the server restarts)
 fac dev reload                                # restart from the current state to load mod edits
 fac dev screenshot --at 10,-4 --zoom 0.5 -o /tmp/base.png   # needs a daemon started with --camera

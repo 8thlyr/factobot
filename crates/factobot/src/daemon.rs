@@ -3,7 +3,8 @@
 //!
 //! - the agent socket, with the agent-facing methods only;
 //! - the dev socket, with those plus harness tools (`lua`, `reload`,
-//!   `snapshot`, `world_hash`, `screenshot`). Agents never get this socket.
+//!   `snapshot`, `world_hash`, `milestones`, `screenshot`). Agents never get
+//!   this socket.
 //!
 //! Optionally it also supervises graphical spectator clients (`viewer.rs`):
 //! a camera for screenshots and a window for watching live. Every call on
@@ -365,6 +366,11 @@ async fn handle(state: &State, surface: Surface, request: &Request) -> Outcome {
                 .map(|(result, tick)| (empty_tables_as_lists(result), tick)),
         ),
         (Surface::Dev, "world_hash") => split(call_mod(state, "world_hash", &Value::Null).await),
+        (Surface::Dev, "milestones") => split(
+            call_mod(state, "milestones", &Value::Null)
+                .await
+                .map(|(result, tick)| (empty_tables_as_lists(result), tick)),
+        ),
         (Surface::Dev, "screenshot") => (screenshot(state, &request.params).await, None),
         (Surface::Dev, "lua") => match request.params.get("code").and_then(Value::as_str) {
             Some(code) => split(call_command(state, &format!("/factobot-dev {code}")).await),
