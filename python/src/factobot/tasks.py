@@ -464,6 +464,9 @@ def stage_task(
         ],
         solver=play(stage, throughput, cap_ticks, setup, speed),
         scorer=stage_score(stage, throughput, cap_ticks, pause_cap),
+        # A void or broken seed is an error in the log, not the end of the
+        # other seeds' runs; the metrics cover the seeds that scored.
+        fail_on_error=False,
     )
 
 
