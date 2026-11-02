@@ -19,7 +19,7 @@ elif [[ $# -gt 0 ]]; then
 fi
 
 read -r load1 load5 _ < /proc/loadavg
-echo "load $load1 (5 min $load5) on $(nproc) threads"
+echo "load $load1 (5 min $load5) on $(nproc --all) threads"
 
 orphans=()
 found=false
