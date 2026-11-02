@@ -262,7 +262,9 @@ def play(
             async def report() -> dict[str, Any]:
                 return await anyio.to_thread.run_sync(stage_report, world, stage, start_tick)
 
-            # The world waits, paused, until the agent gets its first look.
+            # The world runs while it boots. Pause it while the agent is set
+            # up; the clock starts here and the world runs again just before
+            # the agent's first turn.
             await anyio.to_thread.run_sync(world.pause)
             start_tick = await anyio.to_thread.run_sync(world.tick)
 
