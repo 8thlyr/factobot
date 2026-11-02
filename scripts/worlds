@@ -25,7 +25,12 @@ orphans=()
 found=false
 while read -r pid ppid etimes args; do
   read -r binary subcommand _ <<<"$args"
-  [[ $binary == */fac && $subcommand == daemon ]] || continue
+  [[ ${binary##*/} == fac && $subcommand == daemon ]] || continue
+  # The executable's real path: argv[0] may be relative (`mise run dev` runs
+  # target/debug/fac) or a bare `fac` from PATH. Another user's process hides
+  # its exe, so fall back to argv[0].
+  exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || exe=$binary
+  exe=${exe% (deleted)}
   found=true
   # CPU of the daemon and everything under it, as ps reports it (lifetime
   # average per process, so a long-lived busy client shows its real cost).
@@ -40,7 +45,7 @@ while read -r pid ppid etimes args; do
     orphans+=("$pid")
   fi
   run_dir=$(sed -n 's/.*--run-dir \([^ ]*\).*/\1/p' <<<"$args")
-  worktree=${binary%/target/*}
+  worktree=${exe%/target/*}
   printf '%-7s pid %-8s cpu %4s%%  age %6s  %s  %s\n' \
     "$status" "$pid" "$cpu" "$((etimes / 60))m" "${run_dir:-?}" "$worktree"
 done < <(ps -eo pid=,ppid=,etimes=,args=)
