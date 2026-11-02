@@ -26,7 +26,7 @@ import anyio
 from inspect_ai import Task, task
 from inspect_ai.agent import AgentPrompt, AgentState, as_solver, react
 from inspect_ai.dataset import Sample
-from inspect_ai.hooks import Hooks, ModelRetry, hooks
+from inspect_ai.hooks import Hooks, ModelRetry, ModelUsageData, hooks
 from inspect_ai.model import CompactionSummary
 from inspect_ai.scorer import (
     Metric,
@@ -168,10 +168,13 @@ class Outage:
     """Pauses a sample's world while its model call is being retried
     (decision 19), and keeps the total.
 
-    Inspect retries a failed call itself and tells hooks before each retry;
-    the world resumes when the harness next runs, right after the call
-    succeeds (the agent's tool or the turn's end). Slow calls that succeed
-    are never paused: they are the model's speed."""
+    Inspect retries a failed call itself and tells hooks before each retry.
+    The world resumes when the retried call succeeds, which Inspect also
+    tells hooks, or else when the harness next runs (the agent's tool or the
+    turn's end). The call that ends an outage runs paused; every other call,
+    however slow, runs in game time: that is the model's speed. Provider SDKs
+    retry some failures inside one call where no hook sees them, so benchmark
+    runs turn those off (`-M max_retries=0`)."""
 
     def __init__(self, world: World) -> None:
         self._world = world
@@ -211,6 +214,11 @@ class PauseDuringOutages(Hooks):
         outage = _outage.get()
         if outage is not None:
             await outage.begin()
+
+    async def on_model_usage(self, data: ModelUsageData) -> None:
+        outage = _outage.get()
+        if outage is not None:
+            await outage.end()
 
 
 # The agent's tool -----------------------------------------------------------

@@ -18,6 +18,7 @@ from inspect_ai.model import (
     Model,
     ModelAPI,
     ModelOutput,
+    ModelUsage,
     get_model,
     modelapi,
 )
@@ -111,8 +112,12 @@ class Flaky(ModelAPI):
         if self.calls in (2, 3):
             raise ModelOutage("503 overloaded")
         if self.calls in (1, 4):
-            return ModelOutput.for_tool_call("flaky", "fac", {"command": "fac status"})
-        return ModelOutput.from_content("flaky", "Waiting.")
+            output = ModelOutput.for_tool_call("flaky", "fac", {"command": "fac status"})
+        else:
+            output = ModelOutput.from_content("flaky", "Waiting.")
+        # Real providers report usage, which tells hooks the call succeeded.
+        output.usage = ModelUsage(input_tokens=1, output_tokens=1, total_tokens=2)
+        return output
 
     def should_retry(self, ex: BaseException) -> bool:
         return isinstance(ex, ModelOutage)
