@@ -32,7 +32,7 @@ def report() -> dict[str, Any]:
     }
 
 
-def score(throughput: float, cap_ticks: int) -> Score:
+def score(throughput: float | None, cap_ticks: int) -> Score:
     state = TaskState(ModelName("mockllm/model"), sample_id=1, epoch=1, input="", messages=[])
     state.store.set("factobot", report())
     scorer = stage_score(RED_SCIENCE, throughput=throughput, cap_ticks=cap_ticks)
@@ -49,15 +49,28 @@ def test_the_gate_never_holds_when_no_ten_minutes_meet_it() -> None:
     assert sustained_at(report(), 10.01) is None
 
 
-def test_a_sustained_gate_scores_from_the_milestone_tick() -> None:
-    result = score(throughput=10, cap_ticks=SUSTAINED)
+def test_without_a_gate_a_milestone_exactly_at_the_cap_counts() -> None:
+    result = score(throughput=None, cap_ticks=MILESTONE - START)
+    assert (result.metadata or {})["reached"] is True
+    assert result.value == pytest.approx(RED_SCIENCE.reference_ticks / (MILESTONE - START))
+
+
+def test_without_a_gate_a_milestone_one_tick_after_the_cap_scores_as_unreached() -> None:
+    cap = MILESTONE - START - 1
+    result = score(throughput=None, cap_ticks=cap)
+    assert (result.metadata or {})["reached"] is False
+    assert result.value == pytest.approx(0.5 * RED_SCIENCE.reference_ticks / cap)
+
+
+def test_a_gate_sustained_exactly_at_the_cap_scores_from_the_milestone_tick() -> None:
+    result = score(throughput=10, cap_ticks=SUSTAINED - START)
     meta = result.metadata or {}
     assert meta["reached"] is True
     assert meta["gate"] == {"throughput": 10, "sustained_at_tick": SUSTAINED}
     assert result.value == pytest.approx(RED_SCIENCE.reference_ticks / (MILESTONE - START))
 
 
-def test_a_gate_sustained_only_after_the_cap_scores_as_unreached() -> None:
+def test_a_gate_sustained_one_tick_after_the_cap_scores_as_unreached() -> None:
     cap = SUSTAINED - START - 1
     result = score(throughput=10, cap_ticks=cap)
     assert (result.metadata or {})["reached"] is False
