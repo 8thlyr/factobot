@@ -1,0 +1,373 @@
+"""Inspect AI tasks: the staged ladder (decisions 16 to 23).
+
+Each sample boots a fresh world on its own seed, gives the model one tool,
+`fac`, and lets it play in real time until the harness sees the stage's
+milestone (decision 43), the game-time cap passes, or Inspect's own limits
+stop it. The score comes from the game, never from the agent.
+
+    inspect eval factobot/red_science --model anthropic/claude-opus-4-1
+"""
+
+from __future__ import annotations
+
+import os
+import shlex
+import statistics
+import subprocess
+import threading
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import Any
+
+import anyio
+from inspect_ai import Task, task
+from inspect_ai.agent import AgentPrompt, AgentState, as_solver, react
+from inspect_ai.dataset import Sample
+from inspect_ai.model import CompactionSummary
+from inspect_ai.scorer import (
+    Metric,
+    SampleScore,
+    Score,
+    Scorer,
+    Target,
+    metric,
+    scorer,
+    stderr,
+)
+from inspect_ai.solver import Generate, Solver, TaskState, solver
+from inspect_ai.tool import Tool, tool
+
+from factobot.harness import World, find_fac, start_world
+
+TICKS_PER_SECOND = 60
+TICKS_PER_MINUTE = 60 * TICKS_PER_SECOND
+TICKS_PER_HOUR = 60 * TICKS_PER_MINUTE
+SUSTAIN_MINUTES = 10  # decision 18
+CAP_FACTOR = 2  # decision 20: the cap is twice the reference gap
+SEEDS = (1, 2, 3, 4, 5)  # decision 20: five seeds per stage
+FAC_TIMEOUT = 660.0  # `fac job --wait` waits at most 600 s
+FORBIDDEN = ("dev", "daemon", "watch")  # harness-only, as in playtests
+
+
+@dataclass(frozen=True)
+class Stage:
+    """One rung of the ladder (decision 22)."""
+
+    name: str
+    pack: str
+    reference_hours: float  # decision 21's average player, provisional
+    goal: str
+
+    @property
+    def reference_ticks(self) -> int:
+        return round(self.reference_hours * TICKS_PER_HOUR)
+
+    @property
+    def cap_ticks(self) -> int:
+        return CAP_FACTOR * self.reference_ticks
+
+
+RED_SCIENCE = Stage(
+    name="red_science",
+    pack="automation-science-pack",
+    reference_hours=5,
+    goal=(
+        "Starting from nothing, get labs researching with automation science "
+        "packs (red science) made by an assembling machine."
+    ),
+)
+
+
+def instructions() -> str:
+    return (
+        "You are playing Factorio through the `fac` command line, and only through it. "
+        "Call the `fac` tool with a command such as `fac --help`, `fac observe` or "
+        "`fac walk 10,4 --wait`. You are scored on game time, and the game runs in "
+        "real time: it keeps going while you think. There is nothing to submit: keep "
+        "playing until the run ends."
+    )
+
+
+def goal(stage: Stage) -> str:
+    return (
+        f"{stage.goal} Packs you craft by hand don't count; the clock stops the moment "
+        "a lab starts using a pack an assembler made."
+    )
+
+
+# Worlds -------------------------------------------------------------------
+
+
+class _WorldThread:
+    """A world opened, and later closed, by a thread of its own.
+
+    The harness stops a world when the thread that started it ends, and
+    Inspect runs samples on short-lived worker threads, so each world gets a
+    thread that lives exactly as long as it."""
+
+    def __init__(self, **options: Any) -> None:
+        self._options = options
+        self._ready = threading.Event()
+        self._done = threading.Event()
+        self._world: World | None = None
+        self._error: BaseException | None = None
+        self._thread = threading.Thread(target=self._run, name="factobot-world", daemon=True)
+
+    def _run(self) -> None:
+        try:
+            with start_world(**self._options) as world:
+                self._world = world
+                self._ready.set()
+                self._done.wait()
+        except BaseException as error:
+            self._error = error
+            self._ready.set()
+
+    async def open(self) -> World:
+        self._thread.start()
+        await anyio.to_thread.run_sync(self._ready.wait)
+        if self._world is None:
+            raise RuntimeError("the world did not start") from self._error
+        return self._world
+
+    async def close(self) -> None:
+        self._done.set()
+        await anyio.to_thread.run_sync(self._thread.join)
+
+
+@asynccontextmanager
+async def running_world(**options: Any) -> AsyncIterator[World]:
+    holder = _WorldThread(**options)
+    world = await holder.open()
+    try:
+        yield world
+    finally:
+        await holder.close()
+
+
+# The agent's tool -----------------------------------------------------------
+
+
+def fac_argv(command: str) -> list[str]:
+    """The arguments of one `fac` command line, refusing harness-only ones and
+    other sockets (another world's, or the dev socket)."""
+    args = shlex.split(command)
+    if args and args[0] == "fac":
+        args = args[1:]
+    for arg in args:
+        name = arg.split("=", 1)[0]
+        if arg in FORBIDDEN or name in ("--socket", "--dev-socket"):
+            raise ValueError(f"`fac {name}` is not available to agents")
+    return args
+
+
+def fac_tool(world: World) -> Tool:
+    socket = os.fspath(world.agent_socket)
+    binary = os.fspath(find_fac())
+
+    @tool(name="fac")
+    def fac() -> Tool:
+        async def execute(command: str) -> str:
+            """Run one `fac` command and return what it prints (one JSON object).
+
+            Args:
+                command: The command line, for example `fac observe`,
+                    `fac walk 10,4 --wait` or `fac craft iron-gear-wheel --count 5`.
+                    `fac --help` and `fac <command> --help` explain every command.
+            """
+            try:
+                args = fac_argv(command)
+            except ValueError as refused:
+                return str(refused)
+            env = {"PATH": "/usr/bin:/bin", "FACTOBOT_SOCKET": socket}
+            with anyio.fail_after(FAC_TIMEOUT):
+                done = await anyio.run_process(
+                    [binary, *args], env=env, check=False, stderr=subprocess.STDOUT
+                )
+            return done.stdout.decode(errors="replace").strip()
+
+        return execute
+
+    return fac()
+
+
+# Playing ------------------------------------------------------------------
+
+
+def stage_report(world: World, stage: Stage, start_tick: int) -> dict[str, Any]:
+    """What the harness has seen of the stage so far."""
+    packs = world.milestones()["packs"]
+    pack = next(p for p in packs if p["name"] == stage.pack)
+    return {
+        "start_tick": start_tick,
+        "tick": world.tick(),
+        "milestone_tick": pack.get("first_automated_research"),
+        "machine_made_by_minute": pack["machine_made_by_minute"],
+    }
+
+
+def sustained_at(report: dict[str, Any], throughput: float) -> int | None:
+    """The tick by which machines had made at least `throughput` packs a minute
+    for SUSTAIN_MINUTES whole game minutes, counted from the milestone on
+    (decision 18), or None."""
+    milestone = report["milestone_tick"]
+    if milestone is None:
+        return None
+    made = [0, *report["machine_made_by_minute"]]  # made[k]: by the end of minute k
+    first = -(-milestone // TICKS_PER_MINUTE)  # first minute boundary at or after it
+    for start in range(first, len(made) - SUSTAIN_MINUTES):
+        end = start + SUSTAIN_MINUTES
+        if made[end] - made[start] >= throughput * SUSTAIN_MINUTES:
+            return end * TICKS_PER_MINUTE
+    return None
+
+
+def finished(report: dict[str, Any], throughput: float | None) -> bool:
+    if report["milestone_tick"] is None:
+        return False
+    return throughput is None or sustained_at(report, throughput) is not None
+
+
+@solver
+def play(
+    stage: Stage,
+    throughput: float | None = None,
+    cap_ticks: int | None = None,
+    setup: str | None = None,
+    speed: float | None = None,
+) -> Solver:
+    """Boot the sample's world and run the agent in it until the stage ends.
+
+    `setup` (Lua) and `speed` are for tests only."""
+    cap = cap_ticks if cap_ticks is not None else stage.cap_ticks
+
+    async def solve(state: TaskState, generate: Generate) -> TaskState:
+        seed = int(state.metadata["seed"])
+        async with running_world(seed=seed, setup=setup, speed=speed) as world:
+            # The world waits, paused, until the agent gets its first look.
+            world.pause()
+            start_tick = world.tick()
+            report = stage_report(world, stage, start_tick)
+
+            async def on_continue(agent_state: AgentState) -> bool | str:
+                nonlocal report
+                report = stage_report(world, stage, start_tick)
+                if finished(report, throughput) or report["tick"] - start_tick >= cap:
+                    return False
+                if agent_state.output.message.tool_calls:
+                    return True
+                return "The game is still running. Keep playing with the `fac` tool."
+
+            agent = react(
+                prompt=AgentPrompt(
+                    instructions=instructions(),
+                    assistant_prompt=None,
+                    handoff_prompt=None,
+                    submit_prompt=None,
+                ),
+                tools=[fac_tool(world)],
+                submit=False,
+                on_continue=on_continue,
+                compaction=CompactionSummary(),
+            )
+            world.lua("game.tick_paused = false")
+            try:
+                state = await as_solver(agent)(state, generate)
+            finally:
+                world.pause()
+                report = stage_report(world, stage, start_tick)
+                state.store.set("factobot", report)
+        return state
+
+    return solve
+
+
+# Scoring ------------------------------------------------------------------
+
+
+@metric
+def median() -> Metric:
+    """Decision 20 reports medians over seeds."""
+
+    def compute(scores: list[SampleScore]) -> float:
+        return statistics.median(score.score.as_float() for score in scores)
+
+    return compute
+
+
+@scorer(metrics=[median(), stderr()])
+def stage_score(
+    stage: Stage, throughput: float | None = None, cap_ticks: int | None = None
+) -> Scorer:
+    """Decision 23: reference time over the agent's time, in game ticks.
+
+    A stage reached past the cap, or not at all, scores half of what finishing
+    exactly at the cap would. With `throughput` set, the stage counts only once
+    machines sustain that many packs a minute (decision 18)."""
+    cap = cap_ticks if cap_ticks is not None else stage.cap_ticks
+    unreached = 0.5 * stage.reference_ticks / cap
+
+    async def score(state: TaskState, target: Target) -> Score:
+        report: dict[str, Any] | None = state.store.get("factobot")
+        if report is None:
+            return Score(value=unreached, explanation="the world never started")
+        start, milestone = report["start_tick"], report["milestone_tick"]
+        gate: dict[str, Any] = {"throughput": throughput}
+        counts = milestone is not None and milestone - start <= cap
+        if counts and throughput is not None:
+            sustained = sustained_at(report, throughput)
+            gate["sustained_at_tick"] = sustained
+            counts = sustained is not None and sustained - start <= cap
+        elif throughput is None:
+            gate["note"] = "not applied: N for decision 18 is not set yet"
+        ticks = milestone - start if milestone is not None else None
+        value = stage.reference_ticks / max(ticks, 1) if counts and ticks is not None else unreached
+        return Score(
+            value=value,
+            answer=str(ticks) if ticks is not None else None,
+            explanation=(
+                f"milestone after {ticks} ticks" if counts else f"not reached within {cap} ticks"
+            ),
+            metadata={
+                "stage": stage.name,
+                "reached": counts,
+                "stage_ticks": ticks,
+                "reference_ticks": stage.reference_ticks,
+                "cap_ticks": cap,
+                "start_tick": start,
+                "end_tick": report["tick"],
+                "gate": gate,
+            },
+        )
+
+    return score
+
+
+# Tasks --------------------------------------------------------------------
+
+
+def stage_task(
+    stage: Stage,
+    seeds: Sequence[int] = SEEDS,
+    throughput: float | None = None,
+    cap_ticks: int | None = None,
+    setup: str | None = None,
+    speed: float | None = None,
+) -> Task:
+    return Task(
+        dataset=[
+            Sample(input=goal(stage), id=f"seed-{seed}", metadata={"seed": seed}) for seed in seeds
+        ],
+        solver=play(stage, throughput, cap_ticks, setup, speed),
+        scorer=stage_score(stage, throughput, cap_ticks),
+    )
+
+
+@task
+def red_science(seeds: Sequence[int] = SEEDS, throughput: float | None = None) -> Task:
+    """Ladder stage 1: a fresh map to automated red science.
+
+    `throughput` is decision 18's N in packs a minute; it is still to be set,
+    and without it the stage counts at the milestone alone."""
+    return stage_task(RED_SCIENCE, seeds, throughput)
