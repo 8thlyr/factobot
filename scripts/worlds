@@ -24,8 +24,8 @@ echo "load $load1 (5 min $load5) on $(nproc --all) threads"
 orphans=()
 found=false
 while read -r pid ppid etimes args; do
-  binary=${args%% *}
-  [[ $binary == */fac && " $args " == *" daemon "* ]] || continue
+  read -r binary subcommand _ <<<"$args"
+  [[ $binary == */fac && $subcommand == daemon ]] || continue
   found=true
   # CPU of the daemon and everything under it, as ps reports it (lifetime
   # average per process, so a long-lived busy client shows its real cost).
