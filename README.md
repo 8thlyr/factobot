@@ -5,7 +5,7 @@ A benchmark where AI agents play Factorio through a command line: they read game
 Status: early development. The daemon starts a pinned Factorio headless server with the factobot mod. The agent has a body and can look around (`fac observe`, `fac map`, `fac inspect`), walk, mine and hand-craft, place buildings, fuel, load and empty them, set assembler recipes and research, with the game's own speeds, reach, craft times and tech tree. The mod records when labs first research with machine-made science packs, and the first ladder stage, a fresh map to automated red science, runs in Inspect AI and is scored from that tick. The later stages need starting saves; `docs/decisions.md` has the plan.
 
 ```console
-$ uv run --project python --extra anthropic inspect eval factobot/red_science --model anthropic/<model> -T seeds=[1]
+$ uv run --project python --extra anthropic inspect eval factobot/red_science --model anthropic/<model> -T 'seeds=[1]'
 ```
 
 ```console
