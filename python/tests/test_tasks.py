@@ -12,6 +12,7 @@ from typing import Any
 import anyio
 import pytest
 from inspect_ai import eval as inspect_eval
+from inspect_ai.hooks import Hooks, ModelUsageData, hooks
 from inspect_ai.log import EvalSample
 from inspect_ai.model import (
     ChatMessage,
@@ -144,6 +145,21 @@ def flaky() -> type[ModelAPI]:
     return Flaky
 
 
+# Inspect runs hooks in the order they were registered, so this one runs
+# after factobot's, which this module imported first.
+@hooks(name="slow_after_flaky_calls", description="Work after each flaky call, in game time.")
+class SlowAfterFlakyCalls(Hooks):
+    """Takes AFTER_CALL_SECONDS after each successful flaky call, before the
+    harness next runs: once a retried call succeeds, that time is the agent's."""
+
+    async def on_model_usage(self, data: ModelUsageData) -> None:
+        if data.model_name == "flaky/outage":
+            await anyio.sleep(AFTER_CALL_SECONDS)
+
+
+AFTER_CALL_SECONDS = 2
+
+
 def test_the_stage_ends_and_scores_when_a_lab_uses_a_machine_made_pack(tmp_path: Path) -> None:
     refused = [fac("fac dev lua game.tick"), fac("fac --socket /tmp/other.sock status")]
     sample = run(tmp_path, itertools.chain(refused, FETCH_A_PACK, idle("Waiting.")), cap_ticks=6000)
@@ -197,7 +213,9 @@ def test_with_a_throughput_gate_the_milestone_alone_does_not_count(tmp_path: Pat
     assert score.value == pytest.approx(0.5 * RED_SCIENCE.reference_ticks / 6000)
 
 
-def test_the_game_pauses_while_a_failed_model_call_is_retried(tmp_path: Path) -> None:
+def test_the_game_pauses_while_a_model_call_is_retried_and_resumes_when_it_succeeds(
+    tmp_path: Path,
+) -> None:
     # At speed 1, so the seconds Inspect waits before each retry (at least
     # 3) would be hundreds of ticks if the game kept running.
     sample = run(tmp_path, get_model("flaky/outage"), speed=1, cap_ticks=300)
@@ -208,7 +226,10 @@ def test_the_game_pauses_while_a_failed_model_call_is_retried(tmp_path: Path) ->
     meta = score.metadata or {}
     assert meta["outages"] == 1
     assert meta["paused_seconds"] >= 3
-    assert after - before < 60
+    # Between the two statuses the game ran only for the work after the
+    # retried call succeeded: not paused then, and not during the retries.
+    after_call_ticks = AFTER_CALL_SECONDS * 60
+    assert after_call_ticks - 20 <= after - before < after_call_ticks + 60
 
 
 def test_a_resume_that_fails_is_tried_again_and_counts_as_paused(
