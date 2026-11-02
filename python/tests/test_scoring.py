@@ -18,9 +18,11 @@ from factobot.tasks import RED_SCIENCE, TICKS_PER_MINUTE, stage_score, stage_tas
 
 START = 5
 MILESTONE = 2 * TICKS_PER_MINUTE + START
-# One pack by the end of minute 3, then ten more each minute: 100 packs over
-# minutes 4 to 13, the first ten whole minutes after the milestone.
-MADE_BY_MINUTE = [0, 0, 1, *range(11, 112, 10)]
+# Ten packs by the end of minute 3, then ten more each minute: 100 packs over
+# minutes 4 to 13, the first ten whole minutes after the milestone. Counting
+# from the minute the milestone falls in (minutes 3 to 12) would also reach
+# 100, a minute early, so the data tells the ceiling from a floor.
+MADE_BY_MINUTE = [0, 0, *range(10, 121, 10)]
 SUSTAINED = 13 * TICKS_PER_MINUTE
 
 
