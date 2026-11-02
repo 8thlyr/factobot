@@ -84,6 +84,10 @@ impl Game {
             .await?;
             game.viewers.push(viewer);
             game.wait_until_joined(kind).await?;
+            let viewer = game.viewers.last_mut().expect("viewer just pushed");
+            if let Err(err) = viewer.publish_atlas().await {
+                eprintln!("{}: sprite atlas not shared: {err:#}", kind.player_name());
+            }
         }
         Ok(game)
     }
