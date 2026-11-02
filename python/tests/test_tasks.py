@@ -65,6 +65,11 @@ FETCH_A_PACK = [
 ]
 
 
+# A cap check comes after each model turn, so a run ends a few game ticks past
+# its cap. At speed 20 the world makes 1200 ticks a real second.
+OVERRUN_TICKS = 1200
+
+
 def run(tmp_path: Path, outputs: Iterable[ModelOutput], **options: Any) -> EvalSample:
     task = stage_task(RED_SCIENCE, seeds=[1], setup=WORKSHOP, speed=20, **options)
     logs = inspect_eval(
@@ -72,10 +77,14 @@ def run(tmp_path: Path, outputs: Iterable[ModelOutput], **options: Any) -> EvalS
         model=get_model("mockllm/model", custom_outputs=outputs),
         log_dir=str(tmp_path),
         display="none",
+        # Every run here ends by its own cap in well under a minute; a
+        # broken cap check would otherwise run the idle model forever.
+        time_limit=120,
     )
     assert logs[0].status == "success", logs[0].error
     samples = logs[0].samples
     assert samples is not None
+    assert samples[0].limit is None, samples[0].limit
     return samples[0]
 
 
@@ -109,7 +118,7 @@ def test_a_stage_not_reached_by_the_cap_scores_half_of_finishing_at_it(tmp_path:
     score = sample.scores["stage_score"]  # type: ignore[index]
     meta = score.metadata or {}
     assert meta["reached"] is False
-    assert meta["end_tick"] - meta["start_tick"] >= 600
+    assert 600 <= meta["end_tick"] - meta["start_tick"] < 600 + OVERRUN_TICKS
     assert score.value == pytest.approx(0.5 * RED_SCIENCE.reference_ticks / 600)
 
 
@@ -126,7 +135,7 @@ def test_with_a_throughput_gate_the_milestone_alone_does_not_count(tmp_path: Pat
     score = sample.scores["stage_score"]  # type: ignore[index]
     meta = score.metadata or {}
     assert meta["stage_ticks"] is not None
-    assert meta["end_tick"] - meta["start_tick"] >= 6000
+    assert 6000 <= meta["end_tick"] - meta["start_tick"] < 6000 + OVERRUN_TICKS
     assert meta["reached"] is False
     assert meta["gate"] == {"throughput": 100, "sustained_at_tick": None}
     assert score.value == pytest.approx(0.5 * RED_SCIENCE.reference_ticks / 6000)
