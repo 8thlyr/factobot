@@ -73,7 +73,7 @@ Clients load in about 5 s from a shared sprite atlas cache, kept in `atlas-cache
 
 ### Benchmark runs
 
-`uv run --project python inspect eval factobot/red_science --model <provider>/<model>` runs ladder stage 1 on seeds 1 to 5 (decision 44); `-T seeds=[1]` picks fewer, and `-T throughput=N` applies decision 18's gate. A stage runs in real time for up to its game-time cap (10 h for red science), so cap a trial run with Inspect's `--time-limit`. The `fac` binary comes from `FACTOBOT_FAC` or `PATH`. `inspect view` shows each run's transcript and score; the score's metadata has the start, milestone and end ticks. The live tests in `python/tests/test_tasks.py` run the task with Inspect's scripted `mockllm` model against real worlds.
+`uv run --project python inspect eval factobot/red_science --model <provider>/<model>` runs ladder stage 1 on seeds 1 to 5 (decision 44); `-T seeds=[1]` picks fewer, `-T throughput=N` applies decision 18's gate, and `-T pause_cap=S` voids a run paused longer than S seconds for model outages (decision 45). A stage runs in real time for up to its game-time cap (10 h for red science), so cap a trial run with Inspect's `--time-limit`. The `fac` binary comes from `FACTOBOT_FAC` or `PATH`. `inspect view` shows each run's transcript and score; the score's metadata has the start, milestone and end ticks and the seconds paused for outages. The live tests in `python/tests/test_tasks.py` run the task with Inspect's scripted `mockllm` model, and a scripted failing model, against real worlds.
 
 ## Test worlds
 

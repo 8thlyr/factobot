@@ -4,6 +4,7 @@ scripted model in place of a real one."""
 from __future__ import annotations
 
 import itertools
+import json
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,16 @@ from typing import Any
 import pytest
 from inspect_ai import eval as inspect_eval
 from inspect_ai.log import EvalSample
-from inspect_ai.model import ModelOutput, get_model
+from inspect_ai.model import (
+    ChatMessage,
+    GenerateConfig,
+    Model,
+    ModelAPI,
+    ModelOutput,
+    get_model,
+    modelapi,
+)
+from inspect_ai.tool import ToolChoice, ToolInfo
 
 from factobot.tasks import RED_SCIENCE, stage_task
 
@@ -65,18 +75,52 @@ FETCH_A_PACK = [
 ]
 
 
-def run(tmp_path: Path, outputs: Iterable[ModelOutput], **options: Any) -> EvalSample:
-    task = stage_task(RED_SCIENCE, seeds=[1], setup=WORKSHOP, speed=20, **options)
-    logs = inspect_eval(
-        task,
-        model=get_model("mockllm/model", custom_outputs=outputs),
-        log_dir=str(tmp_path),
-        display="none",
+def run(tmp_path: Path, outputs: Iterable[ModelOutput] | Model, **options: Any) -> EvalSample:
+    task = stage_task(RED_SCIENCE, seeds=[1], setup=WORKSHOP, **{"speed": 20, **options})
+    model = (
+        outputs
+        if isinstance(outputs, Model)
+        else get_model("mockllm/model", custom_outputs=outputs)
     )
+    logs = inspect_eval(task, model=model, log_dir=str(tmp_path), display="none")
     assert logs[0].status == "success", logs[0].error
     samples = logs[0].samples
     assert samples is not None
     return samples[0]
+
+
+class ModelOutage(Exception):
+    """A transient API failure, which Inspect retries."""
+
+
+class Flaky(ModelAPI):
+    """Asks for `fac status`, fails twice, asks again, then only talks."""
+
+    def __init__(self, model_name: str, **_: Any) -> None:
+        super().__init__(model_name)
+        self.calls = 0
+
+    async def generate(
+        self,
+        input: list[ChatMessage],
+        tools: list[ToolInfo],
+        tool_choice: ToolChoice,
+        config: GenerateConfig,
+    ) -> ModelOutput:
+        self.calls += 1
+        if self.calls in (2, 3):
+            raise ModelOutage("503 overloaded")
+        if self.calls in (1, 4):
+            return ModelOutput.for_tool_call("flaky", "fac", {"command": "fac status"})
+        return ModelOutput.from_content("flaky", "Waiting.")
+
+    def should_retry(self, ex: BaseException) -> bool:
+        return isinstance(ex, ModelOutage)
+
+
+@modelapi(name="flaky")
+def flaky() -> type[ModelAPI]:
+    return Flaky
 
 
 def test_the_stage_ends_and_scores_when_a_lab_uses_a_machine_made_pack(tmp_path: Path) -> None:
@@ -130,3 +174,17 @@ def test_with_a_throughput_gate_the_milestone_alone_does_not_count(tmp_path: Pat
     assert meta["reached"] is False
     assert meta["gate"] == {"throughput": 100, "sustained_at_tick": None}
     assert score.value == pytest.approx(0.5 * RED_SCIENCE.reference_ticks / 2400)
+
+
+def test_the_game_pauses_while_a_failed_model_call_is_retried(tmp_path: Path) -> None:
+    # At speed 1, so the seconds Inspect waits before each retry (at least
+    # 3) would be hundreds of ticks if the game kept running.
+    sample = run(tmp_path, get_model("flaky/outage"), speed=1, cap_ticks=300)
+
+    statuses = [json.loads(m.text) for m in sample.messages if m.role == "tool"][:2]
+    before, after = (status["result"]["game"]["tick"] for status in statuses)
+    score = sample.scores["stage_score"]  # type: ignore[index]
+    meta = score.metadata or {}
+    assert meta["outages"] == 1
+    assert meta["paused_seconds"] >= 3
+    assert after - before < 60
