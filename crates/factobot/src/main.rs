@@ -20,8 +20,8 @@ use crate::server::ServerConfig;
 /// The game runs in real time and does not wait for you. Positions are map
 /// tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`
 /// and `craft` start a job and return at once; follow it with `fac job ID`,
-/// or pass `--wait` to block until it ends. `place`, `insert`, `take` and
-/// `rotate` happen at once.
+/// or pass `--wait` to block until it ends. `place`, `insert`, `take`,
+/// `rotate`, `recipe` and `research` happen at once.
 #[derive(Parser)]
 #[command(name = "fac", version)]
 struct Cli {
