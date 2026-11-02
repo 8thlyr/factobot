@@ -293,6 +293,37 @@ def test_a_craft_finished_just_before_a_0_2_0_save_still_counts(
         assert world.lua("storage.agent.character.get_item_count('iron-gear-wheel')") == 3
 
 
+def test_crafts_lost_with_the_body_end_and_later_crafts_still_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old_mod = tmp_path / "factobot"
+    shutil.copytree(MOD_DIR, old_mod)
+    info = json.loads((old_mod / "info.json").read_text())
+    (old_mod / "info.json").write_text(json.dumps({**info, "version": "0.2.0"}))
+    run_dir = tmp_path / "run"
+
+    monkeypatch.setenv("FACTOBOT_MOD_DIR", os.fspath(old_mod))
+    with start_world(seed=1, run_dir=run_dir) as world:
+        world.pause()
+        give(world, "iron-plate", 6)
+        lost = world.agent.call("craft", {"recipe": "iron-gear-wheel", "count": 3})
+        world.lua(
+            "local crafts = storage.agent.crafts crafts.queued = 3 crafts.queue = nil "
+            "storage.agent.character.destroy()"
+        )
+    monkeypatch.setenv("FACTOBOT_MOD_DIR", os.fspath(MOD_DIR))
+
+    with start_world(run_dir=run_dir) as world:
+        world.pause()
+        # None of the lost body's crafts were made.
+        assert world.lua("storage.agent.crafts.completed") == 0
+        assert job(world, lost["id"])["state"] == "failed"
+        give(world, "iron-plate", 2)
+        gear = world.agent.call("craft", {"recipe": "iron-gear-wheel"})
+        world.run_ticks(TICKS_PER_GEAR + 2)
+        assert job(world, gear["id"])["state"] == "done"
+
+
 @pytest.mark.parametrize(
     ("recipe", "reason"),
     [
@@ -750,17 +781,21 @@ def test_research_follows_the_tech_tree(world: World) -> None:
     assert "unlocks when you craft 50 iron-plate" in rejected(
         world, "research", {"tech": "steam-power"}
     )
-    assert "needs automation-science-pack researched first" in rejected(
+    assert "needs automation-science-pack researched or queued first" in rejected(
         world, "research", {"tech": "automation"}
     )
     research(world, "electronics", "steam-power", "automation-science-pack")
     world.agent.call("research", {"tech": "automation"})
-    world.agent.call("research", {"tech": "logistics"})
+    world.agent.call("research", {"tech": "logistic-science-pack"})
+    # Its prerequisite is queued, not researched: it queues behind it.
+    assert "circuit-network" in {tech["name"] for tech in world.agent.call("research")["available"]}
+    world.agent.call("research", {"tech": "circuit-network"})
 
-    left = world.agent.call("research", {"tech": "automation", "cancel": True})
+    left = world.agent.call("research", {"tech": "logistic-science-pack", "cancel": True})
 
-    assert left["queue"] == ["logistics"]
-    assert left["current"]["name"] == "logistics"
+    # Taking out a prerequisite takes out what was queued behind it.
+    assert left["queue"] == ["automation"]
+    assert left["current"]["name"] == "automation"
 
 
 def test_an_assembler_makes_what_it_is_told(world: World) -> None:

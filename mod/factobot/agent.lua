@@ -151,33 +151,6 @@ local function chart_around(character)
   )
 end
 
--- Create the body at the spawn point with freeplay's starting items, once.
-function M.ensure_body()
-  local s = state()
-  if s.character and s.character.valid then
-    return
-  end
-  local surface = game.surfaces[1]
-  local force = game.forces["player"]
-  local spawn = force.get_spawn_position(surface)
-  local position = surface.find_non_colliding_position("character", spawn, 10, 0.5) or spawn
-  local character =
-    surface.create_entity({ name = "character", position = position, force = force })
-  if not character then
-    error("could not create the agent's character")
-  end
-  local items = remote.interfaces["freeplay"] and remote.call("freeplay", "get_created_items") or {}
-  for name, count in pairs(items) do
-    character.insert({ name = name, count = count })
-  end
-  s.character = character
-  s.chunk = nil
-  -- A new body has an empty craft queue; crafts the old one had queued were
-  -- never made, so they must not be counted as finished.
-  s.crafts.queue = {}
-  chart_around(character)
-end
-
 -- Jobs -----------------------------------------------------------------------
 
 local function new_job(kind, fields)
@@ -211,6 +184,41 @@ local function finish(job, final_state, fields)
   if s.body_job == job.id then
     s.body_job = nil
   end
+end
+
+-- Create the body at the spawn point with freeplay's starting items, once.
+function M.ensure_body()
+  local s = state()
+  if s.character and s.character.valid then
+    return
+  end
+  local surface = game.surfaces[1]
+  local force = game.forces["player"]
+  local spawn = force.get_spawn_position(surface)
+  local position = surface.find_non_colliding_position("character", spawn, 10, 0.5) or spawn
+  local character =
+    surface.create_entity({ name = "character", position = position, force = force })
+  if not character then
+    error("could not create the agent's character")
+  end
+  local items = remote.interfaces["freeplay"] and remote.call("freeplay", "get_created_items") or {}
+  for name, count in pairs(items) do
+    character.insert({ name = name, count = count })
+  end
+  s.character = character
+  s.chunk = nil
+  -- A new body has an empty craft queue. Crafts the old one had queued were
+  -- never made: they must not be counted as finished, and their jobs end
+  -- now, or later craft jobs would wait behind them forever.
+  s.crafts.queue = {}
+  for _, id in ipairs(s.craft_jobs) do
+    local job = s.jobs[id]
+    if job and job.state == "running" then
+      finish(job, "failed", { error = "the body was lost before the craft finished" })
+    end
+  end
+  s.craft_jobs = {}
+  chart_around(character)
 end
 
 local function stop_body(character)
@@ -1161,10 +1169,20 @@ local function trigger_text(trigger)
   return trigger.type
 end
 
-local function missing_prerequisites(tech)
+local function queued_names(force)
+  local queued = {}
+  for _, tech in pairs(force.research_queue or {}) do
+    queued[tech.name] = true
+  end
+  return queued
+end
+
+-- Prerequisites neither researched nor in the queue. The engine queues a
+-- technology behind its queued prerequisites (probed), as a player can.
+local function missing_prerequisites(tech, queued)
   local missing = {}
   for name, prerequisite in pairs(tech.prerequisites) do
-    if not prerequisite.researched then
+    if not prerequisite.researched and not queued[name] then
       missing[#missing + 1] = name
     end
   end
@@ -1199,10 +1217,11 @@ end
 
 local function research_status(force)
   local available, researched = {}, {}
+  local queued = queued_names(force)
   for _, tech in pairs(force.technologies) do
     if tech.researched then
       researched[#researched + 1] = tech.name
-    elseif tech.enabled and #missing_prerequisites(tech) == 0 then
+    elseif tech.enabled and #missing_prerequisites(tech, queued) == 0 then
       available[#available + 1] = tech_view(tech)
     end
   end
@@ -1225,7 +1244,8 @@ end
 
 -- With no technology named, what is being researched and what can be.
 -- Naming one adds it to the end of the research queue, as clicking it does;
--- `cancel` takes it out of the queue.
+-- `cancel` takes it out of the queue, and the engine drops with it the
+-- technologies queued behind it (probed).
 local function research(params)
   local force = body().force
   local name = optional_string_param(params, "tech")
@@ -1255,10 +1275,9 @@ local function research(params)
   if tech.researched then
     reject(name .. " is already researched")
   end
-  for _, queued in pairs(force.research_queue or {}) do
-    if queued.name == name then
-      reject(name .. " is already in the research queue")
-    end
+  local queued = queued_names(force)
+  if queued[name] then
+    reject(name .. " is already in the research queue")
   end
   local trigger = tech.prototype.research_trigger
   if trigger then
@@ -1270,9 +1289,11 @@ local function research(params)
       )
     )
   end
-  local missing = missing_prerequisites(tech)
+  local missing = missing_prerequisites(tech, queued)
   if #missing > 0 then
-    reject(string.format("%s needs %s researched first", name, table.concat(missing, ", ")))
+    reject(
+      string.format("%s needs %s researched or queued first", name, table.concat(missing, ", "))
+    )
   end
   if not force.add_research(tech) then
     reject("the research queue would not take " .. name)
@@ -1340,20 +1361,25 @@ end
 -- and on_tick counts before the tick's crafting runs, so a craft that
 -- finished since is in that number but not in the queue. Count it as
 -- finished, crediting the queue's head recipe (0.2.0 didn't store which one
--- it was), then keep the queue itself from here on.
+-- it was), then keep the queue itself from here on. With the body gone its
+-- crafts were never made; ensure_body ends their jobs.
 function M.migrate_crafts()
   local s = storage.agent
   local crafts = s.crafts
   local character = s.character
-  local queue = (character and character.valid) and queue_snapshot(character) or {}
-  local finished = (crafts.queued or 0) - total_crafts(queue)
-  if finished > 0 then
-    crafts.completed = crafts.completed + finished
-    if queue[1] then
-      credit_crafts(character, queue[1].recipe, finished)
+  if character and character.valid then
+    local queue = queue_snapshot(character)
+    local finished = (crafts.queued or 0) - total_crafts(queue)
+    if finished > 0 then
+      crafts.completed = crafts.completed + finished
+      if queue[1] then
+        credit_crafts(character, queue[1].recipe, finished)
+      end
     end
+    crafts.queue = queue
+  else
+    crafts.queue = {}
   end
-  crafts.queue = queue
   crafts.queued = nil
 end
 
