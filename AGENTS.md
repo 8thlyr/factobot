@@ -36,7 +36,16 @@ Observe the game; never infer its state from your own code. `docs/development.md
 - Tests catch behavior a caller would notice. The live suite drives the real game; mocks of the game prove nothing.
 - Secrets live in `.env.local` (gitignored). Name the key, never print its value.
 - Docs and PR text: plain sentences, no em dashes.
-- PRs target `main` and merge with merge commits. File them with `--label needs-review` and turn on auto-merge (`gh pr merge N --merge --auto`): a ruleset requires the CI check and the review loop's `review-gate`, and GitHub merges once both are green. The loop reviews every new head of a PR with auto-merge on, including your own later pushes, and merges `main` in when the PR conflicts, so there is nothing to relabel. To wait for the merge, poll the PR state: `while [ "$(gh pr view N --json state -q .state)" = OPEN ]; do sleep 60; done`, then `gh pr view N --json state` says MERGED or CLOSED. Do not wait with `gh pr checks N --required --watch`: a required check that has not reported on the new head yet is missing rather than pending, so the watch can end, or fail with "no required checks reported", before `review-gate` reports. If the PR stays open, `gh pr checks N --required` shows which check failed or is still pending. Where the babysit-pr skill is installed, its `pr-wait N --repo 8thlyr/factobot --until merged` does the same.
+- PRs target `main` and merge with merge commits. File them with `--label needs-review` and turn on auto-merge (`gh pr merge N --merge --auto`): a ruleset requires the CI check and the review loop's `review-gate`, and GitHub merges once both are green. The loop reviews every new head of a PR with auto-merge on, including your own later pushes, and merges `main` in when the PR conflicts, so there is nothing to relabel. To wait for the merge, run this loop. It ends when the PR merges or closes, or when a required check fails, since auto-merge never merges a PR with a red required check:
+
+  ```sh
+  while [ "$(gh pr view N --json state -q .state)" = OPEN ]; do
+    gh pr checks N --required --json bucket -q '.[].bucket' | grep -qx -e fail -e cancel && break
+    sleep 60
+  done
+  ```
+
+  Then `gh pr view N --json state` says MERGED or CLOSED, or OPEN when a required check failed; `gh pr checks N --required` names it. Do not wait with `gh pr checks N --required --watch`: a required check that has not reported on the new head yet is missing rather than pending, so the watch can end, or fail with "no required checks reported", before `review-gate` reports. Where the babysit-pr skill is installed, its `pr-wait N --repo 8thlyr/factobot --until merged` does the same.
 
 ## Reference code
 
