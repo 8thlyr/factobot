@@ -295,6 +295,12 @@ enum DevCommand {
     /// Deterministic fingerprint of every entity on the map, with the tick.
     #[command(after_help = "Examples:\n  fac dev hash")]
     Hash,
+    /// Science milestones for scoring: per science pack, how many were made
+    /// by hand and by machines, how many labs used, the tick labs first
+    /// researched with a machine-made one, and machine-made packs so far at
+    /// the end of each game minute.
+    #[command(after_help = "Examples:\n  fac dev milestones")]
+    Milestones,
     /// Render part of the map to a PNG with the camera client (daemon needs
     /// --camera). Coordinates are map tiles; zoom 1 is the game's default.
     #[command(
@@ -486,6 +492,7 @@ async fn main() -> ExitCode {
                     ("snapshot", serde_json::json!({ "path": path }))
                 }
                 DevCommand::Hash => ("world_hash", Value::Null),
+                DevCommand::Milestones => ("milestones", Value::Null),
                 DevCommand::Screenshot {
                     at: (x, y),
                     zoom,

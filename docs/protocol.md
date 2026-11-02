@@ -66,7 +66,7 @@ No params. Returns:
     "tick_paused": false,
     "speed": 1,
     "game_version": "2.1.24",
-    "mod_version": "0.3.0",
+    "mod_version": "0.4.0",
     "connected_players": 0
   }
 }
@@ -111,6 +111,7 @@ A job is `{"id", "kind", "state", "started_tick", "ended_tick", "error"}` plus f
 |---|---|---|
 | `lua` | `{"code": "<lua>"}` | The value of the code. Expressions return their value (`game.tick`); statements need `return`. Game objects come back as text such as `"[LuaSurface: nauvis]"`. Runtime and syntax errors are `game_error`. |
 | `world_hash` | none | `{"tick", "entities", "hash"}`: an order-independent fingerprint of every entity on the main surface. Same seed plus same inputs at the same ticks gives the same hash. |
+| `milestones` | none | `{"tick", "packs": [{"name", "made_by_hand", "made_by_machine", "used_by_labs", "first_automated_research", "machine_made_by_minute"}]}`, one entry per science pack in the lab's order (decision 43). `made_by_machine` is the force's production of the pack less what the agent hand-crafted; `used_by_labs` is what labs have used up. `first_automated_research` is the tick on which labs first used up more packs than were ever hand-crafted, so one of them was machine-made; it is left out until then, and the mod notices it at the start of the next tick. `machine_made_by_minute[k]` is how many packs machines had made by the start of tick 3600·(k+1). |
 | `snapshot` | `{"path": "<absolute .zip>"}` | `{"path"}`. The server quits (saving), the save is copied to `path`, and the server starts again from it. |
 | `reload` | none | `{}`. Restarts the server from its current state so mod code changes load. Factorio's `game.reload_mods()` does nothing in multiplayer, and the headless server is multiplayer. |
 | `screenshot` | `{"x", "y", "zoom", "width", "height", "path"}`, all optional (defaults: map origin, zoom 1, 1280x720, `<run dir>/screenshots/`) | `{"path", "tick", "width", "height"}`. Renders the map with the camera client, without GUI, at noon lighting. Needs a daemon started with `--camera`; otherwise `unavailable`. |

@@ -8,6 +8,7 @@
 -- either; players get an error. Agent methods live in agent.lua.
 
 local agent = require("agent")
+local milestones = require("milestones")
 
 local methods = {}
 for name, method in pairs(agent.methods) do
@@ -115,12 +116,15 @@ script.on_init(function()
   configure_freeplay()
   reveal_start()
   agent.ensure_body()
+  milestones.init()
 end)
 -- Runs when a save made with another mod version loads (bump info.json's
 -- version with any change to `storage`). A save from before the agent had a
--- body gets one, with the starting area explored.
+-- body gets one, with the starting area explored. Milestones migrate first,
+-- so the crafts migrate_crafts credits count on top of their baseline.
 script.on_configuration_changed(function()
   configure_freeplay()
+  milestones.migrate()
   if storage.agent == nil then
     reveal_start()
   elseif storage.agent.crafts.queue == nil then
@@ -128,8 +132,16 @@ script.on_configuration_changed(function()
   end
   agent.ensure_body()
 end)
-script.on_event(defines.events.on_tick, agent.on_tick)
+-- Milestones look at the statistics before the agent credits the crafts
+-- that finished on the previous tick (milestones.lua says why).
+script.on_event(defines.events.on_tick, function(event)
+  milestones.on_tick(event)
+  agent.on_tick()
+end)
 script.on_event(defines.events.on_script_path_request_finished, agent.on_path)
+
+-- Science milestones for the harness (dev socket only).
+methods.milestones = milestones.report
 
 -- Whether a player of this name is connected (the daemon waits on this
 -- after launching a camera or viewer client).
