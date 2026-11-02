@@ -12,9 +12,9 @@
 //! never changes the world.
 //!
 //! Loading sprites takes a client about 45 s of every CPU thread, and
-//! several minutes on a loaded machine, so clients share one sprite atlas
-//! cache per client build (`atlas-cache/` beside its `bin/`): with it a
-//! client starts in about 5 s.
+//! several minutes on a loaded machine, so clients share a sprite atlas
+//! cache per client build and renderer (`atlas-cache/` beside its `bin/`):
+//! with it a client starts in about 5 s.
 
 use std::fs;
 use std::net::SocketAddr;
@@ -47,7 +47,8 @@ pub struct Viewer {
     pub kind: Kind,
     /// The client's write-data directory (`script-output/` lives here).
     pub write_dir: PathBuf,
-    client_dir: PathBuf,
+    /// Where this client publishes the atlas cache it builds.
+    shared_atlas: PathBuf,
     atlas: Atlas,
     client: Child,
     xvfb: Option<Child>,
@@ -81,8 +82,10 @@ impl Viewer {
             Kind::Viewer => None,
         };
         let display = xvfb.as_ref().map(|(_, display)| display.clone());
+        let shared = shared_atlas(client_dir, kind);
         let (client, write_dir, atlas) = spawn_client(
             client_dir,
+            kind,
             &dir,
             mods_dir,
             kind.player_name(),
@@ -103,7 +106,7 @@ impl Viewer {
         Ok(Self {
             kind,
             write_dir,
-            client_dir: client_dir.to_path_buf(),
+            shared_atlas: shared,
             atlas,
             client,
             xvfb: xvfb.map(|(xvfb, _)| xvfb),
@@ -117,7 +120,7 @@ impl Viewer {
             return Ok(());
         }
         self.atlas = Atlas::Off;
-        let (write_dir, shared) = (self.write_dir.clone(), shared_atlas(&self.client_dir));
+        let (write_dir, shared) = (self.write_dir.clone(), self.shared_atlas.clone());
         tokio::task::spawn_blocking(move || publish_atlas(&write_dir, &shared)).await?
     }
 
@@ -150,19 +153,28 @@ pub async fn watch(
     let dir = state_dir.join(name);
     let mods = dir.join("mods");
     server::write_mods(&mods, &mod_dir)?;
-    let (mut client, write_dir, atlas) =
-        spawn_client(client_dir, &dir, &mods, name, server, None, |_| {}).await?;
+    let shared = shared_atlas(client_dir, Kind::Viewer);
+    let (mut client, write_dir, atlas) = spawn_client(
+        client_dir,
+        Kind::Viewer,
+        &dir,
+        &mods,
+        name,
+        server,
+        None,
+        |_| {},
+    )
+    .await?;
     let status = client.wait().await?;
     // The window closed. A client that got as far as joining wrote its whole
     // atlas; share it with the next one.
     let log = fs::read(dir.join("client.log")).unwrap_or_default();
-    if atlas == Atlas::Build && String::from_utf8_lossy(&log).contains("Factorio initialised") {
-        let shared = shared_atlas(client_dir);
-        if let Err(err) =
+    if atlas == Atlas::Build
+        && String::from_utf8_lossy(&log).contains("Factorio initialised")
+        && let Err(err) =
             tokio::task::spawn_blocking(move || publish_atlas(&write_dir, &shared)).await?
-        {
-            eprintln!("fac watch: sprite atlas not shared: {err:#}");
-        }
+    {
+        eprintln!("fac watch: sprite atlas not shared: {err:#}");
     }
     if !status.success() {
         bail!(
@@ -187,17 +199,38 @@ enum Atlas {
 /// What `cache-sprite-atlas` writes into write-data: about 1.1 GB.
 const ATLAS_FILES: [&str; 2] = ["atlas-cache.dat", "crop-cache.dat"];
 
-fn shared_atlas(client_dir: &Path) -> PathBuf {
-    client_dir.join("atlas-cache")
+/// Where clients of `kind` publish the atlas cache they build. Factorio
+/// builds a different atlas for each renderer (on jcnuc, llvmpipe picks the
+/// very-high preset with 16384-pixel bitmaps and the Intel GPU a lower one
+/// with 8192) and rejects one built by another. The camera always renders
+/// on llvmpipe under Xvfb, and windowed clients usually on the desktop's
+/// GPU, so each kind keeps its own cache rather than overwriting the other's.
+fn shared_atlas(client_dir: &Path, kind: Kind) -> PathBuf {
+    client_dir.join("atlas-cache").join(match kind {
+        Kind::Camera => "xvfb",
+        Kind::Viewer => "window",
+    })
 }
 
-/// Start a client from `client_command` plus `setup`. With the shared atlas
-/// cache, wait until the client has read it: a cache made for another
-/// renderer (a Mesa or GPU change) is rejected, and the client then stalls
-/// trying to rewrite the read-only files. That cache is moved aside and the
-/// client restarted to build a new one.
+/// A sibling of the shared cache directory `shared`, named
+/// `<its name>.<suffix>-<pid>`.
+fn beside(shared: &Path, suffix: &str) -> PathBuf {
+    let name = shared.file_name().unwrap_or_default().to_string_lossy();
+    shared.with_file_name(format!("{name}.{suffix}-{}", std::process::id()))
+}
+
+/// Start a client from `client_command` plus `setup`. It tries its own
+/// kind's shared atlas cache first, then the other kind's (a window under
+/// `xvfb-run` renders like the camera), waiting each time until the client
+/// has read it. A cache made for another renderer is rejected, and the
+/// client then stalls trying to rewrite the read-only files, so it is
+/// killed and the next cache tried. With none left, the client builds its
+/// own. A rejected cache stays: the renderer it was built on may still use
+/// it, and a client that builds a new one replaces it when it publishes.
+#[allow(clippy::too_many_arguments)]
 async fn spawn_client(
     client_dir: &Path,
+    kind: Kind,
     dir: &Path,
     mods_dir: &Path,
     name: &str,
@@ -205,31 +238,34 @@ async fn spawn_client(
     nice: Option<u8>,
     setup: impl Fn(&mut Command),
 ) -> Result<(Child, PathBuf, Atlas)> {
-    let shared = shared_atlas(client_dir);
-    let mut atlas = if mods_have_images(mods_dir)? {
-        Atlas::Off
-    } else if ATLAS_FILES.iter().all(|f| shared.join(f).is_file()) {
-        Atlas::Shared
-    } else {
-        Atlas::Build
-    };
-    loop {
+    let spawn = |atlas: Atlas, shared: &Path| -> Result<(Child, PathBuf)> {
         let (mut command, write_dir) =
-            client_command(client_dir, dir, mods_dir, name, server, nice, atlas)?;
+            client_command(client_dir, shared, dir, mods_dir, name, server, nice, atlas)?;
         setup(&mut command);
-        let mut client = command.spawn().context("starting graphical Factorio")?;
-        if atlas == Atlas::Shared && !read_shared_atlas(&dir.join("client.log"), &mut client).await
-        {
-            let _ = client.kill().await;
-            let stale = shared.with_file_name(format!("atlas-cache.stale-{}", std::process::id()));
-            if fs::rename(&shared, &stale).is_ok() {
-                let _ = fs::remove_dir_all(&stale);
-            }
-            atlas = Atlas::Build;
+        let client = command.spawn().context("starting graphical Factorio")?;
+        Ok((client, write_dir))
+    };
+    let own = shared_atlas(client_dir, kind);
+    if mods_have_images(mods_dir)? {
+        let (client, write_dir) = spawn(Atlas::Off, &own)?;
+        return Ok((client, write_dir, Atlas::Off));
+    }
+    let other = match kind {
+        Kind::Camera => Kind::Viewer,
+        Kind::Viewer => Kind::Camera,
+    };
+    for shared in [own.clone(), shared_atlas(client_dir, other)] {
+        if !ATLAS_FILES.iter().all(|f| shared.join(f).is_file()) {
             continue;
         }
-        return Ok((client, write_dir, atlas));
+        let (mut client, write_dir) = spawn(Atlas::Shared, &shared)?;
+        if read_shared_atlas(&dir.join("client.log"), &mut client).await {
+            return Ok((client, write_dir, Atlas::Shared));
+        }
+        let _ = client.kill().await;
     }
+    let (client, write_dir) = spawn(Atlas::Build, &own)?;
+    Ok((client, write_dir, Atlas::Build))
 }
 
 /// Whether the client read the shared atlas cache. Factorio logs which way
@@ -254,13 +290,12 @@ async fn read_shared_atlas(log: &Path, client: &mut Child) -> bool {
     true
 }
 
-/// Copy the atlas cache a client built into the shared directory. Two
-/// clients that built one at once both copy; the first rename wins.
+/// Copy the atlas cache a client built into the shared directory `shared`,
+/// replacing the cache there: the client built its own because this
+/// renderer rejected that one. Two clients that built one at once both
+/// publish; either result serves.
 fn publish_atlas(write_dir: &Path, shared: &Path) -> Result<()> {
-    if shared.exists() {
-        return Ok(());
-    }
-    let staging = shared.with_file_name(format!("atlas-cache.new-{}", std::process::id()));
+    let staging = beside(shared, "new");
     let result = (|| -> Result<()> {
         fs::create_dir_all(&staging)?;
         for file in ATLAS_FILES {
@@ -273,12 +308,20 @@ fn publish_atlas(write_dir: &Path, shared: &Path) -> Result<()> {
         }
         Ok(())
     })();
-    if result.is_ok() && fs::rename(&staging, shared).is_ok() {
-        // The run's copy lives on /tmp, often a tmpfs.
-        for file in ATLAS_FILES {
-            let _ = fs::remove_file(write_dir.join(file));
+    if result.is_ok() {
+        let stale = beside(shared, "stale");
+        let replaced = fs::rename(shared, &stale).is_ok();
+        let published = fs::rename(&staging, shared).is_ok();
+        if replaced {
+            let _ = fs::remove_dir_all(&stale);
         }
-        return Ok(());
+        if published {
+            // The run's copy lives on /tmp, often a tmpfs.
+            for file in ATLAS_FILES {
+                let _ = fs::remove_file(write_dir.join(file));
+            }
+            return Ok(());
+        }
     }
     let _ = fs::remove_dir_all(&staging);
     result
@@ -305,9 +348,12 @@ fn mods_have_images(dir: &Path) -> Result<bool> {
 
 /// A graphical client that joins `server` as `name`, with its config,
 /// write-data and log under `dir`, started under `nice -n <nice>` when
-/// given. Returns the command and the write-data directory.
+/// given. A client on the shared atlas cache reads it from `shared`.
+/// Returns the command and the write-data directory.
+#[allow(clippy::too_many_arguments)]
 fn client_command(
     client_dir: &Path,
+    shared: &Path,
     dir: &Path,
     mods_dir: &Path,
     name: &str,
@@ -342,7 +388,7 @@ fn client_command(
         let link = write_dir.join(file);
         let _ = fs::remove_file(&link);
         if atlas == Atlas::Shared {
-            std::os::unix::fs::symlink(shared_atlas(client_dir).join(file), &link)?;
+            std::os::unix::fs::symlink(shared.join(file), &link)?;
         }
     }
     // The server runs without user verification, so a bare username is
