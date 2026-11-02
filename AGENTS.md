@@ -47,7 +47,7 @@ Observe the game; never infer its state from your own code. `docs/development.md
   done
   ```
 
-  Then `gh pr view N --json state` says MERGED or CLOSED, or OPEN when a required check failed; `gh pr checks N --required` names it. Do not wait with `gh pr checks N --required --watch`: a required check that has not reported on the new head yet is missing rather than pending, so the watch can end, or fail with "no required checks reported", before `review-gate` reports. Where the babysit-pr skill is installed, its `pr-wait N --repo 8thlyr/factobot --until merged` does the same.
+  Then `gh pr view N --json state` says MERGED or CLOSED, or OPEN when a required check failed; `gh pr checks N --required` names it. Do not wait with `gh pr checks N --required --watch`: a required check that has not reported on the new head yet is missing rather than pending, so the watch can end, or fail with "no required checks reported", before `review-gate` reports. Do not substitute the babysit-pr skill's `pr-wait N --until merged` either: it reports a failed required check as an event and keeps waiting, so it never stops on the red check that blocks auto-merge.
 
 ## Reference code
 
