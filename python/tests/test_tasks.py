@@ -81,7 +81,7 @@ def run(tmp_path: Path, outputs: Iterable[ModelOutput], **options: Any) -> EvalS
 
 def test_the_stage_ends_and_scores_when_a_lab_uses_a_machine_made_pack(tmp_path: Path) -> None:
     refused = [fac("fac dev lua game.tick"), fac("fac --socket /tmp/other.sock status")]
-    sample = run(tmp_path, itertools.chain(refused, FETCH_A_PACK, idle("Waiting.")))
+    sample = run(tmp_path, itertools.chain(refused, FETCH_A_PACK, idle("Waiting.")), cap_ticks=6000)
 
     tool_replies = [m.text for m in sample.messages if m.role == "tool"]
     assert tool_replies[0] == "`fac dev` is not available to agents"
