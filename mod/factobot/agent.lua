@@ -1104,7 +1104,8 @@ local function inspect(params)
 end
 
 -- Choose what an assembling machine makes, as a player does in its window.
--- Ingredients already inside come back to the inventory.
+-- Ingredients it held that the new recipe doesn't use come back to the
+-- inventory, spilled at the body's feet if it is full.
 local function set_recipe(params)
   local character = body()
   local entity = reachable_entity(character, params)

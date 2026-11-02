@@ -177,8 +177,9 @@ enum Command {
         #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
         at: (f64, f64),
     },
-    /// Choose what an assembling machine in reach makes. Ingredients already
-    /// inside come back to your inventory.
+    /// Choose what an assembling machine in reach makes. Ingredients inside
+    /// that the new recipe doesn't use come back to your inventory, or are
+    /// dropped at your feet if it is full.
     #[command(after_help = "Examples:\n  fac recipe 10.5,4.5 iron-gear-wheel")]
     Recipe {
         /// Position as X,Y.
