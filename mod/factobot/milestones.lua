@@ -69,8 +69,10 @@ function M.migrate()
     hand[name] = made.get_input_count(name)
   end
   storage.milestones = fresh(hand)
+  -- Between ticks game.tick names the next tick, so the minutes on_tick has
+  -- already closed are those ending before it.
   for _, series in pairs(storage.milestones.by_minute) do
-    for minute = 1, math.floor(game.tick / TICKS_PER_MINUTE) do
+    for minute = 1, math.floor((game.tick - 1) / TICKS_PER_MINUTE) do
       series[minute] = 0
     end
   end
@@ -86,8 +88,11 @@ end
 
 -- Runs at the start of each tick, before agent.lua credits the crafts that
 -- finished on the tick before. The statistics then show everything made and
--- used up to the end of the previous tick, and `hand` counts exactly the
--- hand-crafts credited to them.
+-- used up to the end of the previous tick, and `hand` counts the hand-crafts
+-- credited to them. A `craft` call between ticks credits finished crafts at
+-- once, before the statistics show them; that can only make `hand` run
+-- ahead, which delays the clock rather than stopping it early, and leaves a
+-- minute's machine-made count low by those packs until the next minute.
 function M.on_tick(event)
   local s = state()
   local made = statistics()
