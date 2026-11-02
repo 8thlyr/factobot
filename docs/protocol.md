@@ -66,7 +66,7 @@ No params. Returns:
     "tick_paused": false,
     "speed": 1,
     "game_version": "2.1.24",
-    "mod_version": "0.2.0",
+    "mod_version": "0.3.0",
     "connected_players": 0
   }
 }
