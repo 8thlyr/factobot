@@ -89,11 +89,17 @@ def instructions() -> str:
     )
 
 
-def goal(stage: Stage) -> str:
-    return (
+def goal(stage: Stage, throughput: float | None = None) -> str:
+    text = (
         f"{stage.goal} Packs you craft by hand don't count; the clock stops the moment "
         "a lab starts using a pack an assembler made."
     )
+    if throughput is not None:
+        text += (
+            f" After that, machines must make at least {throughput:g} of those packs a "
+            f"minute, on average over {SUSTAIN_MINUTES} game minutes, for the stage to count."
+        )
+    return text
 
 
 # Worlds -------------------------------------------------------------------
@@ -126,14 +132,20 @@ class _WorldThread:
 
     async def open(self) -> World:
         self._thread.start()
-        await anyio.to_thread.run_sync(self._ready.wait)
+        try:
+            await anyio.to_thread.run_sync(self._ready.wait)
+        except BaseException:
+            await self.close()
+            raise
         if self._world is None:
             raise RuntimeError("the world did not start") from self._error
         return self._world
 
     async def close(self) -> None:
+        """Stop the world and wait for it, even when the sample was cancelled."""
         self._done.set()
-        await anyio.to_thread.run_sync(self._thread.join)
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(self._thread.join)
 
 
 @asynccontextmanager
@@ -208,9 +220,9 @@ def stage_report(world: World, stage: Stage, start_tick: int) -> dict[str, Any]:
 
 
 def sustained_at(report: dict[str, Any], throughput: float) -> int | None:
-    """The tick by which machines had made at least `throughput` packs a minute
-    for SUSTAIN_MINUTES whole game minutes, counted from the milestone on
-    (decision 18), or None."""
+    """The tick by which machines had made `throughput` packs a minute, on
+    average over SUSTAIN_MINUTES whole game minutes counted from the milestone
+    on (decision 18), or None."""
     milestone = report["milestone_tick"]
     if milestone is None:
         return None
@@ -245,15 +257,18 @@ def play(
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         seed = int(state.metadata["seed"])
         async with running_world(seed=seed, setup=setup, speed=speed) as world:
+            # Calls to the world go through a thread, so one sample's game
+            # never holds up another's agent.
+            async def report() -> dict[str, Any]:
+                return await anyio.to_thread.run_sync(stage_report, world, stage, start_tick)
+
             # The world waits, paused, until the agent gets its first look.
-            world.pause()
-            start_tick = world.tick()
-            report = stage_report(world, stage, start_tick)
+            await anyio.to_thread.run_sync(world.pause)
+            start_tick = await anyio.to_thread.run_sync(world.tick)
 
             async def on_continue(agent_state: AgentState) -> bool | str:
-                nonlocal report
-                report = stage_report(world, stage, start_tick)
-                if finished(report, throughput) or report["tick"] - start_tick >= cap:
+                now = await report()
+                if finished(now, throughput) or now["tick"] - start_tick >= cap:
                     return False
                 if agent_state.output.message.tool_calls:
                     return True
@@ -271,13 +286,14 @@ def play(
                 on_continue=on_continue,
                 compaction=CompactionSummary(),
             )
-            world.lua("game.tick_paused = false")
+            await anyio.to_thread.run_sync(world.lua, "game.tick_paused = false")
             try:
                 state = await as_solver(agent)(state, generate)
             finally:
-                world.pause()
-                report = stage_report(world, stage, start_tick)
-                state.store.set("factobot", report)
+                # A time limit cancels the sample; record what it reached anyway.
+                with anyio.CancelScope(shield=True):
+                    await anyio.to_thread.run_sync(world.pause)
+                    state.store.set("factobot", await report())
         return state
 
     return solve
@@ -311,7 +327,8 @@ def stage_score(
     async def score(state: TaskState, target: Target) -> Score:
         report: dict[str, Any] | None = state.store.get("factobot")
         if report is None:
-            return Score(value=unreached, explanation="the world never started")
+            # Not the agent's failure: Inspect marks the sample as an error.
+            raise RuntimeError("the sample's world never started")
         start, milestone = report["start_tick"], report["milestone_tick"]
         gate: dict[str, Any] = {"throughput": throughput}
         counts = milestone is not None and milestone - start <= cap
@@ -357,7 +374,8 @@ def stage_task(
 ) -> Task:
     return Task(
         dataset=[
-            Sample(input=goal(stage), id=f"seed-{seed}", metadata={"seed": seed}) for seed in seeds
+            Sample(input=goal(stage, throughput), id=f"seed-{seed}", metadata={"seed": seed})
+            for seed in seeds
         ],
         solver=play(stage, throughput, cap_ticks, setup, speed),
         scorer=stage_score(stage, throughput, cap_ticks),
