@@ -4,16 +4,30 @@ scripted model in place of a real one."""
 from __future__ import annotations
 
 import itertools
+import json
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 from inspect_ai import eval as inspect_eval
+from inspect_ai.hooks import Hooks, ModelUsageData, hooks
 from inspect_ai.log import EvalSample
-from inspect_ai.model import ModelOutput, get_model
+from inspect_ai.model import (
+    ChatMessage,
+    GenerateConfig,
+    Model,
+    ModelAPI,
+    ModelOutput,
+    ModelUsage,
+    get_model,
+    modelapi,
+)
+from inspect_ai.tool import ToolChoice, ToolInfo
 
-from factobot.tasks import RED_SCIENCE, stage_task
+from factobot.harness import start_world
+from factobot.tasks import RED_SCIENCE, Outage, stage_task
 
 pytestmark = pytest.mark.live
 
@@ -71,11 +85,16 @@ FETCH_A_PACK = [
 OVERRUN_TICKS = 1200
 
 
-def run(tmp_path: Path, outputs: Iterable[ModelOutput], **options: Any) -> EvalSample:
-    task = stage_task(RED_SCIENCE, seeds=[1], setup=WORKSHOP, speed=20, **options)
+def run(tmp_path: Path, outputs: Iterable[ModelOutput] | Model, **options: Any) -> EvalSample:
+    task = stage_task(RED_SCIENCE, seeds=[1], setup=WORKSHOP, **{"speed": 20, **options})
+    model = (
+        outputs
+        if isinstance(outputs, Model)
+        else get_model("mockllm/model", custom_outputs=outputs)
+    )
     logs = inspect_eval(
         task,
-        model=get_model("mockllm/model", custom_outputs=outputs),
+        model=model,
         log_dir=str(tmp_path),
         display="none",
         # Every run here ends by its own cap in well under a minute; a
@@ -87,6 +106,59 @@ def run(tmp_path: Path, outputs: Iterable[ModelOutput], **options: Any) -> EvalS
     assert samples is not None
     assert samples[0].limit is None, samples[0].limit
     return samples[0]
+
+
+class ModelOutage(Exception):
+    """A transient API failure, which Inspect retries."""
+
+
+class Flaky(ModelAPI):
+    """Asks for `fac status`, fails twice, asks again, then only talks."""
+
+    def __init__(self, model_name: str, **_: Any) -> None:
+        super().__init__(model_name)
+        self.calls = 0
+
+    async def generate(
+        self,
+        input: list[ChatMessage],
+        tools: list[ToolInfo],
+        tool_choice: ToolChoice,
+        config: GenerateConfig,
+    ) -> ModelOutput:
+        self.calls += 1
+        if self.calls in (2, 3):
+            raise ModelOutage("503 overloaded")
+        if self.calls in (1, 4):
+            output = ModelOutput.for_tool_call("flaky", "fac", {"command": "fac status"})
+        else:
+            output = ModelOutput.from_content("flaky", "Waiting.")
+        # Real providers report usage, which tells hooks the call succeeded.
+        output.usage = ModelUsage(input_tokens=1, output_tokens=1, total_tokens=2)
+        return output
+
+    def should_retry(self, ex: BaseException) -> bool:
+        return isinstance(ex, ModelOutage)
+
+
+@modelapi(name="flaky")
+def flaky() -> type[ModelAPI]:
+    return Flaky
+
+
+# Inspect runs hooks in the order they were registered, so this one runs
+# after factobot's, which this module imported first.
+@hooks(name="slow_after_flaky_calls", description="Work after each flaky call, in game time.")
+class SlowAfterFlakyCalls(Hooks):
+    """Takes AFTER_CALL_SECONDS after each successful flaky call, before the
+    harness next runs: once a retried call succeeds, that time is the agent's."""
+
+    async def on_model_usage(self, data: ModelUsageData) -> None:
+        if data.model_name == "flaky/outage":
+            await anyio.sleep(AFTER_CALL_SECONDS)
+
+
+AFTER_CALL_SECONDS = 2
 
 
 def test_the_stage_ends_and_scores_when_a_lab_uses_a_machine_made_pack(tmp_path: Path) -> None:
@@ -140,3 +212,57 @@ def test_with_a_throughput_gate_the_milestone_alone_does_not_count(tmp_path: Pat
     assert meta["reached"] is False
     assert meta["gate"] == {"throughput": 100, "sustained_at_tick": None}
     assert score.value == pytest.approx(0.5 * RED_SCIENCE.reference_ticks / 6000)
+
+
+def test_the_game_pauses_while_a_model_call_is_retried_and_resumes_when_it_succeeds(
+    tmp_path: Path,
+) -> None:
+    # At speed 1, so the seconds Inspect waits before each retry (at least
+    # 3) would be hundreds of ticks if the game kept running.
+    sample = run(tmp_path, get_model("flaky/outage"), speed=1, cap_ticks=300)
+
+    statuses = [json.loads(m.text) for m in sample.messages if m.role == "tool"][:2]
+    before, after = (status["result"]["game"]["tick"] for status in statuses)
+    score = sample.scores["stage_score"]  # type: ignore[index]
+    meta = score.metadata or {}
+    assert meta["outages"] == 1
+    assert meta["paused_seconds"] >= 3
+    # Between the two statuses the game ran only for the work after the
+    # retried call succeeded: not paused then, and not during the retries.
+    after_call_ticks = AFTER_CALL_SECONDS * 60
+    assert after_call_ticks - 20 <= after - before < after_call_ticks + 60
+
+
+def test_a_resume_that_fails_is_tried_again_and_counts_as_paused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with start_world(seed=1) as world:
+        lua = world.lua
+        failures = ["game.tick_paused = false"]
+
+        def hiccup(code: str) -> Any:
+            if code in failures:
+                failures.remove(code)
+                raise OSError("rcon hiccup")
+            return lua(code)
+
+        monkeypatch.setattr(world, "lua", hiccup)
+        outage = Outage(world)
+
+        async def outage_with_a_failed_resume() -> tuple[int, int, int]:
+            await outage.begin()
+            with pytest.raises(OSError):
+                await outage.end()
+            start = world.tick()
+            await anyio.sleep(1)
+            still_paused = world.tick()
+            await outage.end()
+            await anyio.sleep(1)
+            return start, still_paused, world.tick()
+
+        start, still_paused, resumed = anyio.run(outage_with_a_failed_resume)
+
+    assert still_paused == start
+    assert resumed - still_paused >= 30
+    assert outage.count == 1
+    assert outage.seconds >= 1

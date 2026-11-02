@@ -5,7 +5,7 @@ Each sample boots a fresh world on its own seed, gives the model one tool,
 milestone (decision 43), the game-time cap passes, or Inspect's own limits
 stop it. The score comes from the game, never from the agent.
 
-    inspect eval factobot/red_science --model anthropic/claude-opus-4-1
+    inspect eval factobot/red_science --model <provider>/<model>
 """
 
 from __future__ import annotations
@@ -15,8 +15,10 @@ import shlex
 import statistics
 import subprocess
 import threading
+import time
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,6 +26,7 @@ import anyio
 from inspect_ai import Task, task
 from inspect_ai.agent import AgentPrompt, AgentState, as_solver, react
 from inspect_ai.dataset import Sample
+from inspect_ai.hooks import Hooks, ModelRetry, ModelUsageData, hooks
 from inspect_ai.model import CompactionSummary
 from inspect_ai.scorer import (
     Metric,
@@ -160,6 +163,73 @@ async def running_world(**options: Any) -> AsyncIterator[World]:
         await holder.close()
 
 
+# Outages ------------------------------------------------------------------
+
+
+class Outage:
+    """Pauses a sample's world while its model call is being retried
+    (decision 19), and keeps the total.
+
+    Inspect retries a failed call itself and tells hooks before each retry.
+    The world resumes when the retried call succeeds, which Inspect also
+    tells hooks, or else when the harness next runs (the agent's tool or the
+    turn's end). The call that ends an outage runs paused; every other call,
+    however slow, runs in game time: that is the model's speed. Provider SDKs
+    retry some failures inside one call where no hook sees them, so benchmark
+    runs turn those off (`-M max_retries=0`)."""
+
+    def __init__(self, world: World) -> None:
+        self._world = world
+        self._since: float | None = None
+        self.seconds = 0.0
+        self.count = 0
+
+    async def begin(self) -> None:
+        if self._since is None:
+            await anyio.to_thread.run_sync(self._world.pause)
+            self._since = time.monotonic()
+            self.count += 1
+
+    async def end(self) -> None:
+        # Taken before the await, so parallel tool calls resume only once.
+        since, self._since = self._since, None
+        if since is None:
+            return
+        try:
+            await anyio.to_thread.run_sync(self._world.lua, "game.tick_paused = false")
+        except BaseException:
+            # Still paused: the harness's next end() tries again, and the
+            # seconds until then count as paused.
+            self._since = since
+            raise
+        self.seconds += time.monotonic() - since
+
+    def total(self) -> float:
+        """Paused seconds so far, including an outage still going on."""
+        ongoing = time.monotonic() - self._since if self._since is not None else 0.0
+        return self.seconds + ongoing
+
+
+# The outage of the sample running in this context, if it plays a world.
+_outage: ContextVar[Outage | None] = ContextVar("factobot_outage", default=None)
+
+
+@hooks(
+    name="factobot_outages",
+    description="Pause a factobot world while its model call is retried (decision 19).",
+)
+class PauseDuringOutages(Hooks):
+    async def on_model_retry(self, data: ModelRetry) -> None:
+        outage = _outage.get()
+        if outage is not None:
+            await outage.begin()
+
+    async def on_model_usage(self, data: ModelUsageData) -> None:
+        outage = _outage.get()
+        if outage is not None:
+            await outage.end()
+
+
 # The agent's tool -----------------------------------------------------------
 
 
@@ -176,7 +246,7 @@ def fac_argv(command: str) -> list[str]:
     return args
 
 
-def fac_tool(world: World) -> Tool:
+def fac_tool(world: World, outage: Outage) -> Tool:
     socket = os.fspath(world.agent_socket)
     binary = os.fspath(find_fac())
 
@@ -190,6 +260,7 @@ def fac_tool(world: World) -> Tool:
                     `fac walk 10,4 --wait` or `fac craft iron-gear-wheel --count 5`.
                     `fac --help` and `fac <command> --help` explain every command.
             """
+            await outage.end()
             try:
                 args = fac_argv(command)
             except ValueError as refused:
@@ -269,8 +340,11 @@ def play(
             # the agent's first turn.
             await anyio.to_thread.run_sync(world.pause)
             start_tick = await anyio.to_thread.run_sync(world.tick)
+            outage = Outage(world)
+            _outage.set(outage)
 
             async def on_continue(agent_state: AgentState) -> bool | str:
+                await outage.end()
                 now = await report()
                 if finished(now, throughput) or now["tick"] - start_tick >= cap:
                     return False
@@ -285,7 +359,7 @@ def play(
                     handoff_prompt=None,
                     submit_prompt=None,
                 ),
-                tools=[fac_tool(world)],
+                tools=[fac_tool(world, outage)],
                 submit=False,
                 on_continue=on_continue,
                 compaction=CompactionSummary(),
@@ -297,7 +371,11 @@ def play(
                 # A time limit cancels the sample; record what it reached anyway.
                 with anyio.CancelScope(shield=True):
                     await anyio.to_thread.run_sync(world.pause)
-                    state.store.set("factobot", await report())
+                    final = await report()
+                    final["paused_seconds"] = outage.total()
+                    final["outages"] = outage.count
+                    state.store.set("factobot", final)
+                    _outage.set(None)
         return state
 
     return solve
@@ -318,13 +396,17 @@ def median() -> Metric:
 
 @scorer(metrics=[median(), stderr()])
 def stage_score(
-    stage: Stage, throughput: float | None = None, cap_ticks: int | None = None
+    stage: Stage,
+    throughput: float | None = None,
+    cap_ticks: int | None = None,
+    pause_cap: float | None = None,
 ) -> Scorer:
     """Decision 23: reference time over the agent's time, in game ticks.
 
     A stage reached past the cap, or not at all, scores half of what finishing
     exactly at the cap would. With `throughput` set, the stage counts only once
-    machines sustain that many packs a minute (decision 18)."""
+    machines sustain that many packs a minute (decision 18). A run paused for
+    model outages longer than `pause_cap` seconds is void (decision 19)."""
     cap = cap_ticks if cap_ticks is not None else stage.cap_ticks
     unreached = 0.5 * stage.reference_ticks / cap
 
@@ -333,6 +415,11 @@ def stage_score(
         if report is None:
             # Not the agent's failure: Inspect marks the sample as an error.
             raise RuntimeError("the sample's world never started")
+        paused = report["paused_seconds"]
+        if pause_cap is not None and paused > pause_cap:
+            raise RuntimeError(
+                f"void: paused {paused:.0f} s for model outages, over the {pause_cap:g} s cap"
+            )
         start, milestone = report["start_tick"], report["milestone_tick"]
         gate: dict[str, Any] = {"throughput": throughput}
         counts = milestone is not None and milestone - start <= cap
@@ -359,6 +446,8 @@ def stage_score(
                 "start_tick": start,
                 "end_tick": report["tick"],
                 "gate": gate,
+                "paused_seconds": paused,
+                "outages": report["outages"],
             },
         )
 
@@ -372,6 +461,7 @@ def stage_task(
     stage: Stage,
     seeds: Sequence[int] = SEEDS,
     throughput: float | None = None,
+    pause_cap: float | None = None,
     cap_ticks: int | None = None,
     setup: str | None = None,
     speed: float | None = None,
@@ -382,14 +472,23 @@ def stage_task(
             for seed in seeds
         ],
         solver=play(stage, throughput, cap_ticks, setup, speed),
-        scorer=stage_score(stage, throughput, cap_ticks),
+        scorer=stage_score(stage, throughput, cap_ticks, pause_cap),
+        # A void or broken seed is an error in the log, not the end of the
+        # other seeds' runs; the metrics cover the seeds that scored.
+        fail_on_error=False,
     )
 
 
 @task
-def red_science(seeds: Sequence[int] = SEEDS, throughput: float | None = None) -> Task:
+def red_science(
+    seeds: Sequence[int] = SEEDS,
+    throughput: float | None = None,
+    pause_cap: float | None = None,
+) -> Task:
     """Ladder stage 1: a fresh map to automated red science.
 
-    `throughput` is decision 18's N in packs a minute; it is still to be set,
-    and without it the stage counts at the milestone alone."""
-    return stage_task(RED_SCIENCE, seeds, throughput)
+    `throughput` is decision 18's N in packs a minute, and `pause_cap` decision
+    19's cap on seconds paused for model outages. Both are still to be set:
+    without N the stage counts at the milestone alone, and without a cap no
+    run is void."""
+    return stage_task(RED_SCIENCE, seeds, throughput, pause_cap)

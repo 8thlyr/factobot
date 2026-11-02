@@ -4,14 +4,17 @@ the live tests can't run the ten game minutes a passing gate needs."""
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 import pytest
+from inspect_ai import eval as inspect_eval
+from inspect_ai import task_with
 from inspect_ai.model import ModelName
 from inspect_ai.scorer import Score, Target
-from inspect_ai.solver import TaskState
+from inspect_ai.solver import Generate, Solver, TaskState, solver
 
-from factobot.tasks import RED_SCIENCE, TICKS_PER_MINUTE, stage_score, sustained_at
+from factobot.tasks import RED_SCIENCE, TICKS_PER_MINUTE, stage_score, stage_task, sustained_at
 
 START = 5
 MILESTONE = 2 * TICKS_PER_MINUTE + START
@@ -29,6 +32,8 @@ def report() -> dict[str, Any]:
         "tick": SUSTAINED + 100,
         "milestone_tick": MILESTONE,
         "machine_made_by_minute": MADE_BY_MINUTE,
+        "paused_seconds": 0.0,
+        "outages": 0,
     }
 
 
@@ -75,3 +80,31 @@ def test_a_gate_sustained_one_tick_after_the_cap_scores_as_unreached() -> None:
     result = score(throughput=10, cap_ticks=cap)
     assert (result.metadata or {})["reached"] is False
     assert result.value == pytest.approx(0.5 * RED_SCIENCE.reference_ticks / cap)
+
+
+@solver
+def outage_of(seconds: dict[int, float]) -> Solver:
+    """Stands in for `play`: a report with the given seconds paused, per seed."""
+
+    async def solve(state: TaskState, generate: Generate) -> TaskState:
+        state.store.set("factobot", {**report(), "paused_seconds": seconds[state.metadata["seed"]]})
+        return state
+
+    return solve
+
+
+def test_a_void_seed_is_an_error_while_the_other_seeds_still_score(tmp_path: Path) -> None:
+    task = stage_task(RED_SCIENCE, seeds=[1, 2, 3], pause_cap=60, cap_ticks=SUSTAINED)
+    task = task_with(task, solver=outage_of({1: 61.0, 2: 0.0, 3: 59.0}))
+    log = inspect_eval(task, model="mockllm/model", log_dir=str(tmp_path), display="none")[0]
+
+    assert log.status == "success", log.error
+    assert log.samples is not None
+    samples = {sample.id: sample for sample in log.samples}
+    assert samples["seed-1"].error is not None
+    assert "void: paused 61 s" in samples["seed-1"].error.message
+    for seed in ("seed-2", "seed-3"):
+        assert samples[seed].error is None
+        assert samples[seed].scores is not None
+    assert log.results is not None
+    assert log.results.completed_samples == 2
