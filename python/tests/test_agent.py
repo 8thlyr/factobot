@@ -737,12 +737,36 @@ def test_a_hand_crafted_lab_unlocks_red_science(world: World) -> None:
         tech for tech in available if tech["name"] == "automation-science-pack"
     ).items()
 
+    made = ("lab", "electronic-circuit", "copper-cable", "iron-gear-wheel", "transport-belt")
+
+    def produced() -> dict[str, int]:
+        statistics = "game.forces.player.get_item_production_statistics(game.surfaces[1])"
+        return {item: world.lua(f"{statistics}.get_input_count('{item}')") for item in made}
+
+    started = world.tick()
     lab = world.agent.call("craft", {"recipe": "lab"})
-    done = run_until_done(world, lab["id"], 2000)
+    # The lab and its intermediates are 40 crafts taking 21.5 s (1290 ticks)
+    # in all, one tick between crafts, and the job sees the last craft
+    # finish on the next tick.
+    lab_done = started + 1290 + 40 + 1
+    # The statistics show what was credited on a tick once the tick has run.
+    world.run_ticks(1)
+    assert produced() == dict.fromkeys(made, 0)
+    world.run_to_tick(lab_done - 1)
+    assert job(world, lab["id"])["state"] == "running"
+    assert produced()["lab"] == 0
+    world.run_to_tick(lab_done)
+    assert job(world, lab["id"])["state"] == "done"
+    assert produced() == {
+        "lab": 1,
+        "electronic-circuit": 10,
+        "copper-cable": 30,
+        "iron-gear-wheel": 12,
+        "transport-belt": 4,
+    }
     # The engine checks research triggers periodically, not on the craft's tick.
     world.run_ticks(60)
 
-    assert done["state"] == "done"
     assert "automation-science-pack" in world.agent.call("research")["researched"]
     assert world.lua("game.forces.player.recipes['automation-science-pack'].enabled") is True
 
