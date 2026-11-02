@@ -31,5 +31,8 @@ enabled = true
 enabled = true
 
 [retry]
-# A run that fails for a tool reason (GitHub or the model unavailable) leaves review-gate pending and runs again.
+# A run that fails for a tool reason (GitHub or the model unavailable) leaves review-gate pending and runs again:
+# up to 2 more runs on the same head, 3 in all. After the last, the poller sets review-gate to failure ("runs
+# ended without a verdict"), removes needs-review and reports it, so the PR waits until someone pushes again or
+# adds needs-review back.
 tool_failures = 2
