@@ -1,7 +1,7 @@
 # How the review loop on anvil (pr-review-loop in 8thlyr/jc-skills) treats pull requests here. The loop reads
 # this file from a pull request's base branch, never from its head, so a pull request cannot change its own
-# review. The "main: CI and review loop green" ruleset requires its review-gate status and the CI check, and
-# pull requests merge on GitHub auto-merge once both pass.
+# review. The "main: CI and review loop green" ruleset requires its review-gate status and the CI check. Once
+# auto-merge is turned on for a pull request, GitHub merges it when both pass.
 
 # A pull request is reviewed when it carries this label, or when JC asks for a review by name.
 trigger_labels = ["needs-review"]
