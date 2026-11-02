@@ -802,8 +802,19 @@ def test_an_assembler_makes_what_it_is_told(world: World) -> None:
     research(world, "electronics", "steam-power", "automation-science-pack", "automation")
     give(world, "assembling-machine-1", 1)
     give(world, "iron-plate", 10)
+    give(world, "wooden-chest", 1)
     world.agent.call("place", {"item": "assembling-machine-1", "x": 4.5, "y": 0.5})
+    world.agent.call("place", {"item": "wooden-chest", "x": -2.5, "y": 0.5})
+    # The loader recipe is hidden but in the assembler's crafting category;
+    # unlocking it shows the mod refuses it for being hidden alone.
+    world.lua('game.forces.player.recipes["loader"].enabled = true')
 
+    assert "has no recipe to choose" in rejected(
+        world, "set_recipe", {"x": -2.5, "y": 0.5, "recipe": "iron-gear-wheel"}
+    )
+    assert "can't make loader" in rejected(
+        world, "set_recipe", {"x": 4.5, "y": 0.5, "recipe": "loader"}
+    )
     assert "needs a machine for smelting" in rejected(
         world, "set_recipe", {"x": 4.5, "y": 0.5, "recipe": "iron-plate"}
     )
