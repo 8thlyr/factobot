@@ -9,6 +9,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 from inspect_ai import eval as inspect_eval
 from inspect_ai.log import EvalSample
@@ -24,7 +25,8 @@ from inspect_ai.model import (
 )
 from inspect_ai.tool import ToolChoice, ToolInfo
 
-from factobot.tasks import RED_SCIENCE, stage_task
+from factobot.harness import start_world
+from factobot.tasks import RED_SCIENCE, Outage, stage_task
 
 pytestmark = pytest.mark.live
 
@@ -207,3 +209,38 @@ def test_the_game_pauses_while_a_failed_model_call_is_retried(tmp_path: Path) ->
     assert meta["outages"] == 1
     assert meta["paused_seconds"] >= 3
     assert after - before < 60
+
+
+def test_a_resume_that_fails_is_tried_again_and_counts_as_paused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with start_world(seed=1) as world:
+        lua = world.lua
+        failures = ["game.tick_paused = false"]
+
+        def hiccup(code: str) -> Any:
+            if code in failures:
+                failures.remove(code)
+                raise OSError("rcon hiccup")
+            return lua(code)
+
+        monkeypatch.setattr(world, "lua", hiccup)
+        outage = Outage(world)
+
+        async def outage_with_a_failed_resume() -> tuple[int, int, int]:
+            await outage.begin()
+            with pytest.raises(OSError):
+                await outage.end()
+            start = world.tick()
+            await anyio.sleep(1)
+            still_paused = world.tick()
+            await outage.end()
+            await anyio.sleep(1)
+            return start, still_paused, world.tick()
+
+        start, still_paused, resumed = anyio.run(outage_with_a_failed_resume)
+
+    assert still_paused == start
+    assert resumed - still_paused >= 30
+    assert outage.count == 1
+    assert outage.seconds >= 1

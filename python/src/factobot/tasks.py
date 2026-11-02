@@ -191,9 +191,16 @@ class Outage:
     async def end(self) -> None:
         # Taken before the await, so parallel tool calls resume only once.
         since, self._since = self._since, None
-        if since is not None:
+        if since is None:
+            return
+        try:
             await anyio.to_thread.run_sync(self._world.lua, "game.tick_paused = false")
-            self.seconds += time.monotonic() - since
+        except BaseException:
+            # Still paused: the harness's next end() tries again, and the
+            # seconds until then count as paused.
+            self._since = since
+            raise
+        self.seconds += time.monotonic() - since
 
     def total(self) -> float:
         """Paused seconds so far, including an outage still going on."""
