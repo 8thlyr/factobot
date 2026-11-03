@@ -121,11 +121,14 @@ def run_playtest(
             if claude is None:
                 raise FileNotFoundError("claude (Claude Code) is not on PATH")
             command = [claude, "-p", PREAMBLE + task, "--model", model, *CLAUDE_FLAGS]
+            # A save carries its tick and pack counts into the run, so the summary
+            # records where the agent started.
+            start = world.milestones()
             if until is not None:
                 # Fails now on an unknown pack. A save keeps its milestone ticks, so one
                 # that already reached the milestone would stop the agent on the first
                 # poll and report a success this run never earned.
-                already = _milestone_tick(world.milestones(), until)
+                already = _milestone_tick(start, until)
                 if already is not None:
                     raise ValueError(
                         f"the world already reached {until} at tick {already}; "
@@ -192,15 +195,10 @@ def run_playtest(
         "final_answer": result.get("result"),
         "until": until,
         "milestone_tick": _milestone_tick(milestones, until) if until is not None else None,
+        "start_tick": start["tick"],
         "end_tick": milestones["tick"],
-        "packs": [
-            {
-                key: pack.get(key)
-                for key in ("name", "made_by_hand", "made_by_machine", "used_by_labs")
-            }
-            for pack in milestones["packs"]
-            if pack["made_by_hand"] or pack["made_by_machine"] or pack["used_by_labs"]
-        ],
+        "packs_at_start": _pack_counts(start),
+        "packs": _pack_counts(milestones),
         "out_dir": os.fspath(out_dir),
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
@@ -213,6 +211,15 @@ def _milestone_tick(milestones: dict[str, Any], pack: str) -> int | None:
         if entry["name"] == pack:
             return entry.get("first_automated_research")
     raise ValueError(f"no science pack named {pack!r}")
+
+
+def _pack_counts(milestones: dict[str, Any]) -> list[dict[str, Any]]:
+    """The science packs made by hand, made by machine or used by labs so far."""
+    return [
+        {key: pack.get(key) for key in ("name", "made_by_hand", "made_by_machine", "used_by_labs")}
+        for pack in milestones["packs"]
+        if pack["made_by_hand"] or pack["made_by_machine"] or pack["used_by_labs"]
+    ]
 
 
 def _json_or_none(line: str) -> dict[str, Any] | None:
