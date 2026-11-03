@@ -1164,9 +1164,15 @@ local function place(params)
   -- The same building already standing there, as a player sees when the
   -- cursor's ghost lines up with it: nothing to do and nothing used up, so
   -- a chain of commands can run again. Facing another way, it needs
-  -- turning or replacing, not placing.
+  -- turning or replacing, not placing. One merely overlapping the spot
+  -- (find_entity matches any point in its box) blocks the placement below.
   local existing = surface.find_entity(prototype.name, position)
-  if existing and is_own(character, existing) then
+  if
+    existing
+    and existing.position.x == position.x
+    and existing.position.y == position.y
+    and is_own(character, existing)
+  then
     local underground = prototype.type == "underground-belt"
     local same_end = not underground or existing.belt_to_ground_type == (belt_type or "input")
     if same_end and (not existing.supports_direction or existing.direction == direction) then

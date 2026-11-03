@@ -526,6 +526,17 @@ def test_placing_what_already_stands_there_uses_nothing(world: World) -> None:
     assert world.lua("game.surfaces[1].count_entities_filtered{name='transport-belt'}") == 1
 
 
+def test_placing_a_building_overlapping_its_twin_is_blocked(world: World) -> None:
+    give(world, "assembling-machine-1", 2)
+    world.agent.call("place", {"item": "assembling-machine-1", "x": 4.5, "y": 0.5})
+
+    error = rejected(world, "place", {"item": "assembling-machine-1", "x": 5.5, "y": 0.5})
+
+    assert "blocked by assembling-machine-1" in error
+    assert count(world, "assembling-machine-1") == 1
+    assert world.lua("game.surfaces[1].count_entities_filtered{name='assembling-machine-1'}") == 1
+
+
 def test_a_furnace_smelts_what_the_agent_puts_in(world: World) -> None:
     give(world, "stone-furnace", 1)
     give(world, "coal", 2)
