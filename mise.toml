@@ -81,6 +81,10 @@ run = "cargo build --locked && FACTOBOT_FAC=$PWD/target/debug/fac uv run --proje
 description = "Claude Code from a fresh map to automated red science, watchable from another host (prints the HOST:PORT for `mise run watch`); MODEL= and SEED= pick the model and map"
 run = "cargo build --locked && FACTOBOT_FAC=$PWD/target/debug/fac uv run --project python python -m factobot.playtest playtests/red-science.md --model ${MODEL:-opus} --seed ${SEED:-1} --until automation-science-pack --timeout 36000 --listen $(tailscale ip -4)"
 
+[tasks.agent-view]
+description = "Follow a playtest agent's messages, fac commands and results live: mise run agent-view [-- RUN_DIR]"
+run = "uv run --project python python -m factobot.agentview"
+
 [tasks.worlds]
 description = "List running factobot worlds with their CPU use and load; --kill-orphans stops abandoned ones"
 run = "scripts/worlds"

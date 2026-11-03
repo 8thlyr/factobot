@@ -18,7 +18,7 @@ mise run fetch-factorio             # free headless server into ~/.cache/factobo
 mise run check                      # everything CI runs
 ```
 
-`mise tasks` lists the rest: `fmt`, `lint`, `test`, `test-live`, `luals-types`, `dev`, `playtest`. `lint` generates lua-language-server types for the pinned Factorio API with FMTK (into `target/factorio-luals`), so a misspelled field or method on a game object fails lint before it reaches the game.
+`mise tasks` lists the rest: `fmt`, `lint`, `test`, `test-live`, `luals-types`, `dev`, `playtest`, `agent-view`. `lint` generates lua-language-server types for the pinned Factorio API with FMTK (into `target/factorio-luals`), so a misspelled field or method on a game object fails lint before it reaches the game.
 
 Screenshots, the live viewer and the camera tests also need Xvfb and Mesa (`sudo pacman -S --needed xorg-server-xvfb mesa` on Arch) and the graphical client: `mise run fetch-factorio -- --client` (needs `FACTORIO_TOKEN`). The CI runner on anvil has a copy of the client in `/home/actions-factobot/.cache/factobot/factorio/`; refresh it there when `FACTORIO_VERSION` changes.
 
@@ -74,6 +74,8 @@ Clients load in about 5 s from a shared sprite atlas cache, kept in `atlas-cache
 `mise run playtest-red` plays ladder stage 1 (a fresh map to automated red science) with Claude Code, `opus` by default (`MODEL=` and `SEED=` change it), at game speed 1. The game port listens on this host's tailnet address, and the run prints `watch with: fac watch <address>:<port>` on stderr; watch it from jcnuc with `HOST=<address>:<port> mise run watch`, from a checkout with the same `mod/factobot`. `--until automation-science-pack` has the harness stop the agent once labs research with a machine-made pack (decision 43), and `summary.json` then holds `milestone_tick` and the packs made and used; the 36000 s timeout is decision 20's 2x cap on the 5 h reference. The exit status is 0 only when the harness saw the milestone.
 
 `--save` starts a playtest from a copy of a save instead of a new map, so a fresh agent can take over where a run stopped: each run leaves `world/save.zip` in its run directory, written when the server quits. `mise run playtest -- playtests/keep-going.md --model opus --save target/playtests/<run>/world/save.zip --listen $(tailscale ip -4)` continues a finished red-science run toward green science with no milestone to stop it. The new agent remembers nothing of the old one and has to look around first.
+
+`mise run agent-view` follows the newest run under `target/playtests/` from a second terminal on the same host (`mise run agent-view -- RUN_DIR` picks one): the agent's messages, each `fac` command it runs and the first lines of what it returned, with errors in red. It prints the run so far, then follows it and prefixes each new line with the game tick of the latest `fac` call. It only reads the run's files, so stopping it leaves the run alone. The agent's reasoning does not show: Claude Code's stream-json gives recent models' thinking blocks as empty, so the agent's short messages between commands are all there is.
 
 ### Benchmark runs
 
