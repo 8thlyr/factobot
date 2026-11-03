@@ -70,6 +70,9 @@ CLAUDE_FLAGS = [
     "--no-session-persistence",
 ]
 
+# Seconds the agent gets to exit after SIGTERM before it is killed.
+AGENT_STOP_GRACE = 10.0
+
 
 def run_playtest(
     task: str,
@@ -88,61 +91,73 @@ def run_playtest(
     # The agent works in an empty directory outside any project, so neither
     # it nor the tools it runs pick up repository files or configuration.
     workspace = Path(tempfile.mkdtemp(prefix="factobot-playtest-"))
-    (workspace / "bin").mkdir()
-    wrapper = workspace / "bin" / "fac"
-    wrapper.write_text(WRAPPER.format(fac=shlex.quote(os.fspath(find_fac().absolute()))))
-    wrapper.chmod(0o755)
+    try:
+        (workspace / "bin").mkdir()
+        wrapper = workspace / "bin" / "fac"
+        wrapper.write_text(WRAPPER.format(fac=shlex.quote(os.fspath(find_fac().absolute()))))
+        wrapper.chmod(0o755)
 
-    transcript = out_dir / "transcript.jsonl"
-    started = time.monotonic()
-    with start_world(
-        seed=None if save else seed,
-        save=save,
-        camera=camera,
-        setup=setup,
-        run_dir=out_dir / "world",
-        listen=listen,
-    ) as world:
-        if listen is not None:
-            print(f"watch with: fac watch {listen}:{world.game_port}", file=sys.stderr, flush=True)
-        env = {
-            "PATH": f"{workspace / 'bin'}:/usr/local/bin:/usr/bin:/bin",
-            "HOME": os.environ["HOME"],
-            "LANG": os.environ.get("LANG", "C.UTF-8"),
-            "FACTOBOT_SOCKET": os.fspath(world.agent_socket),
-        }
-        claude = shutil.which("claude")
-        if claude is None:
-            raise FileNotFoundError("claude (Claude Code) is not on PATH")
-        command = [claude, "-p", PREAMBLE + task, "--model", model, *CLAUDE_FLAGS]
-        if until is not None:
-            _milestone_tick(world.milestones(), until)  # fail now on an unknown pack
-        reached: int | None = None
-        with transcript.open("w") as out:
-            agent = subprocess.Popen(
-                command, cwd=workspace, env=env, stdout=out, stderr=subprocess.STDOUT
-            )
-            deadline = started + timeout
-            exit_code: int | None = None
-            while True:
+        transcript = out_dir / "transcript.jsonl"
+        started = time.monotonic()
+        with start_world(
+            seed=None if save else seed,
+            save=save,
+            camera=camera,
+            setup=setup,
+            run_dir=out_dir / "world",
+            listen=listen,
+        ) as world:
+            if listen is not None:
+                print(
+                    f"watch with: fac watch {listen}:{world.game_port}", file=sys.stderr, flush=True
+                )
+            env = {
+                "PATH": f"{workspace / 'bin'}:/usr/local/bin:/usr/bin:/bin",
+                "HOME": os.environ["HOME"],
+                "LANG": os.environ.get("LANG", "C.UTF-8"),
+                "FACTOBOT_SOCKET": os.fspath(world.agent_socket),
+            }
+            claude = shutil.which("claude")
+            if claude is None:
+                raise FileNotFoundError("claude (Claude Code) is not on PATH")
+            command = [claude, "-p", PREAMBLE + task, "--model", model, *CLAUDE_FLAGS]
+            if until is not None:
+                _milestone_tick(world.milestones(), until)  # fail now on an unknown pack
+            reached: int | None = None
+            with transcript.open("w") as out:
+                agent = subprocess.Popen(
+                    command, cwd=workspace, env=env, stdout=out, stderr=subprocess.STDOUT
+                )
+                # --timeout limits the agent's own run, so world boot and setup don't count.
+                deadline = time.monotonic() + timeout
+                # Stop the agent however the loop ends, including when a harness call raises,
+                # so a dead daemon never leaves Claude running unattended.
                 try:
-                    exit_code = agent.wait(timeout=max(0.0, min(5.0, deadline - time.monotonic())))
-                    break
-                except subprocess.TimeoutExpired:
-                    pass
-                if until is not None:
-                    reached = _milestone_tick(world.milestones(), until)
-                if reached is not None or time.monotonic() >= deadline:
-                    agent.terminate()
-                    try:
-                        agent.wait(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        agent.kill()
-                        agent.wait()
-                    break
-        milestones = world.milestones()
-        agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
-    shutil.rmtree(workspace, ignore_errors=True)
+                    exit_code: int | None = None
+                    while True:
+                        try:
+                            exit_code = agent.wait(
+                                timeout=max(0.0, min(5.0, deadline - time.monotonic()))
+                            )
+                            break
+                        except subprocess.TimeoutExpired:
+                            pass
+                        if until is not None:
+                            reached = _milestone_tick(world.milestones(), until)
+                        if reached is not None or time.monotonic() >= deadline:
+                            break
+                finally:
+                    if agent.poll() is None:
+                        agent.terminate()
+                        try:
+                            agent.wait(timeout=AGENT_STOP_GRACE)
+                        except subprocess.TimeoutExpired:
+                            agent.kill()
+                            agent.wait()
+            milestones = world.milestones()
+            agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
+    finally:
+        shutil.rmtree(workspace, ignore_errors=True)
 
     result = next(
         (
@@ -223,7 +238,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--camera", action="store_true", help="also start a camera client")
     parser.add_argument(
-        "--timeout", type=float, default=1800, help="seconds before the agent is stopped"
+        "--timeout",
+        type=float,
+        default=1800,
+        help="seconds the agent may run before it is stopped, not counting world boot",
     )
     parser.add_argument(
         "--out",
