@@ -32,34 +32,35 @@ Work through these in order. Each ends on a check you can see in fac; don't star
 
 | # | Phase | Exit check | Queue |
 |---|---|---|---|
-| 1 | **Rocks and fuel**: huge and big rocks on the way to iron | `fac observe` inventory holds 150+ coal and 150+ stone | |
-| 2 | **Burners**: drill-into-furnace pairs on iron and copper, coal drills into chests | `fac research` lists `steam-power` and `electronics` as researched; `fac inspect` on each drill says `working` | |
+| 1 | **Rocks and fuel**: huge and big rocks on the way to iron | `fac inventory coal stone` shows 150+ of each | |
+| 2 | **Burners**: drill-into-furnace pairs on iron and copper, coal drills into chests | `fac research steam-power --show` and `fac research electronics --show` say researched; `fac observe` gives each drill `status: working` | |
 | 3 | **Power and first lab**: pump, boiler, engine, pole, lab, 10 hand-made red packs | `fac inspect` on the lab says `working`; `fac research` shows `automation` progressing | Q1 |
 | 4 | **Red automation milestone**: an assembler makes red packs into the lab | the lab keeps `working` after the hand-made packs are gone; the assembler's `crafter_output` refills | |
-| 5 | **Electric mining**: pole line to the iron and copper, electric drills into furnaces, burners picked up, coal-fed power cells | every drill `working`; no machine on the grid says `low_power` | |
-| 6 | **Green**: red and green assembler cells feeding a lab chain | green packs in the labs' `lab_input`; `logistic-science-pack` researched | Q2, then Q3 when Q2 is down to 1 or 2 |
-| 7 | **Steel and axe**: steel furnaces stockpiling in chests | `steel-axe` researched; steel furnaces placed after `advanced-material-processing` | |
-| 8 | **Oil**: powered pumpjacks on the best wells, basic refinery, plastic and sulfur | `fac research` lists `oil-processing` researched | Q4 at once |
+| 5 | **Electric mining**: pole line to the iron and copper, electric drills into furnaces, burners picked up, coal-fed power cells | every drill `working` in `fac observe`; no machine says `low_power` | |
+| 6 | **Green**: red and green assembler cells feeding a lab chain | green packs in the labs' `lab_input`; `fac research logistic-science-pack --show` says researched | Q2, then Q3 when Q2 is down to 1 or 2 |
+| 7 | **Steel and axe**: steel furnaces stockpiling in chests | `fac research steel-axe --show` says researched; steel furnaces placed after `advanced-material-processing` | |
+| 8 | **Oil**: powered pumpjacks on the best wells, basic refinery, plastic and sulfur | `fac research oil-processing --show` says researched | Q4 at once |
 | 9 | **Blue**: advanced circuits, engines, blue assemblers; refineries switched to advanced oil with cracking | blue packs in the labs' `lab_input` | Q5, then Q6 |
 | 10 | **Purple**: electric furnaces, productivity module 1, rails, purple assemblers | purple packs in the labs | Q7, then Q8 |
 | 11 | **Yellow**: LDS, processing units, robot frames, yellow assemblers | yellow packs in the labs | Q9 (`rocket-silo`) |
-| 12 | **Rocket inputs**: 4 productivity module 3, about 720 each of processing units, LDS and rocket fuel, silo materials in chests, 1 raw fish | chests and inventory hold them (`fac inspect`, `fac observe`) | |
-| 13 | **Silo**: craft, place, insert modules, ingredients and the fish | `fac research` lists `rocket-silo` researched; `fac inspect` on the silo shows parts 100 of 100 and a payload | |
+| 12 | **Rocket inputs**: 4 productivity module 3, about 720 each of processing units, LDS and rocket fuel, silo materials in chests, 1 raw fish | chests (`fac inspect`) and `fac inventory` hold them | |
+| 13 | **Silo**: craft, place, insert modules, ingredients and the fish | `fac research rocket-silo --show` says researched; `fac inspect` on the silo shows parts 100 of 100 and a payload | |
 | 14 | **Launch** | `fac launch` accepted | |
 
 Read opening.md for phases 1 to 4 and endgame.md before phase 8. Research one batch at a time, but build ahead of research: start each phase's build while the previous research batch still runs.
 
 ## fac habits
 
-- **Batch work per command.** Full stacks into fuel slots (50 coal), `take` with no item to empty an output, one `craft --count N` per batch, `mine --count 200` on an ore tile next to a build site.
-- **Craft while walking and mining.** Queue the next batch of buildings before every walk; crafting runs alongside, first in first out, and crafts intermediates for you.
+- **Batch work per command.** Full stacks into fuel slots (50 coal), `take` with no item to empty an output, one `craft --count N` per batch, `mine --count 200` on an ore tile next to a build site. `insert X,Y ITEM 50` and `take X,Y ITEM 100` take the count as a plain argument.
+- **Craft while walking and mining.** Queue the next batch of buildings before every walk; crafting runs alongside, first in first out, and crafts intermediates for you. Craft jobs report `eta_tick`: walk and build until then instead of waiting on the craft.
 - **A new `walk` or `mine` replaces the running one.** Start a long `mine` with no `--wait`, then do the in-reach `place`, `insert` and `take` work while it runs, and walk last. Use `--wait` when the next command needs the result, for example each rock.
 - **Keep each shell call under your shell tool's timeout.** `fac ... --wait` blocks up to 600 s, but a shell tool may cut a call at 300 s or less. Wait in steps of about 240 s, or give the shell call a longer timeout, and do useful work between steps instead of waiting at all.
-- **Verify builds with `inspect`.** After each cell, one `fac inspect` per drill, per bridging inserter, per boiler and on the far consumer of a pole chain (troubleshooting.md). A fix caught at build time is one command; caught later it is minutes of stalled production.
+- **Verify builds and plan rounds from `observe`.** `fac observe` gives every machine a `status` (working, no_fuel, no_power, full_output, no_ingredients and so on), so one observe shows which furnaces need coal or emptying; plan a refuel and collect round from it instead of polling machines with `take`. After each cell, `fac inspect` the drills, bridging inserters, boilers and the far consumer of a pole chain for detail (troubleshooting.md). A fix caught at build time is one command; caught later it is minutes of stalled production.
 - **Read rejections.** They name the limit and often the fix: an offshore pump rejection names the nearest spot and direction that fit; a locked recipe names the technology.
 - **Read the JSON directly.** Every command prints one JSON object; no shell pipes or scripts are needed.
-- **Look before walking far.** `fac map` shows patches and water on the explored map; `fac observe --radius 32` shows rocks, trees, fish and what is in reach. Walking reveals the map around you; one `walk` goes up to 500 tiles.
-- **Check progress** with `fac research` (current technology, progress, queue) and `fac inspect` on a lab or the silo.
+- **Look before walking far.** `fac map` shows patches and water on the explored map; `fac observe --radius 32` shows rocks, trees, fish and what is in reach. Walking reveals the map around you; one `walk` goes up to 500 tiles. `fac inventory` (or `fac inventory coal iron-plate`) is the cheap way to check what you carry.
+- **Check progress** with `fac research` (current technology, progress, queue, what is available and what each leads to) and `fac inspect` on a lab or the silo. `fac research TECH --show` looks a technology up without queueing it, including everything it still `needs` in queueable order.
+- **Re-running is safe.** Placing a building where the same one already stands, facing the same way, answers `already_there` and costs nothing, so after a context reset you can replay a build list.
 
 ## Silo, fish and underground-belt commands
 
