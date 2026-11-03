@@ -10,16 +10,15 @@ use serde_json::{Value, json};
 
 use crate::{client, protocol};
 
-/// Play Factorio from the command line. Every command prints one JSON object
-/// on stdout: `{"ok": true, "result": ...}` or `{"ok": false, "error": ...}`.
-///
-/// The game runs in real time and does not wait for you. Positions are map
-/// tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`,
-/// `craft` and `place --to` start a job and return at once; follow it with
-/// `fac job ID`, or pass `--wait` to block until it ends. `place`, `insert`,
-/// `take`, `rotate`, `recipe`, `research` and `launch` happen at once.
+/// The first line of `fac --help` in both binaries.
+pub const ABOUT: &str = "Play Factorio from the command line. Every command prints one JSON object on stdout: `{\"ok\": true, \"result\": ...}` or `{\"ok\": false, \"error\": ...}`.";
+
+/// How play works, for the long `fac --help` in both binaries: the harness's
+/// `fac` is what Inspect agents run, so it needs this as much as `fac-agent`.
+pub const GUIDANCE: &str = "The game runs in real time and does not wait for you. Positions are map tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`, `craft` and `place --to` start a job and return at once; follow it with `fac job ID`, or pass `--wait` to block until it ends. `place`, `insert`, `take`, `rotate`, `recipe`, `research` and `launch` happen at once.";
+
 #[derive(Parser)]
-#[command(name = "fac", version)]
+#[command(name = "fac", version, about = ABOUT, long_about = format!("{ABOUT}\n\n{GUIDANCE}"))]
 pub struct Cli {
     /// Daemon socket.
     #[arg(long, env = "FACTOBOT_SOCKET", default_value_os_t = default_socket(), global = true)]
