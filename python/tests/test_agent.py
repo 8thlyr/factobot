@@ -724,10 +724,14 @@ def test_a_dragged_belt_line_goes_down_as_the_agent_runs_beside_it(world: World)
     assert "next" not in done
     assert directions(world, "transport-belt") == {"4": 31}  # defines.direction.east
     assert count(world, "transport-belt") == 9
-    # It walked until the last belt came into build reach, at running speed.
-    assert done["distance_walked"] > 15
+    # It walked on beside the line to its far end, at running speed: the
+    # lane runs 1.5 tiles beside the belts' edge, on the side the agent
+    # started on.
+    assert done["distance_walked"] > 25
     assert done["ended_tick"] - started >= done["distance_walked"] / RUNNING_SPEED
-    assert done["position"]["x"] > 15
+    x, y = done["position"]["x"], done["position"]["y"]
+    assert ((x - 30.5) ** 2 + (y + 1.4) ** 2) ** 0.5 <= 1
+    assert "stopped_short" not in done
 
     # Dragging over the same line again keeps what is there and uses nothing.
     world.lua("storage.agent.character.teleport{0, 0}")
@@ -766,6 +770,29 @@ def test_a_line_stops_where_the_items_run_out_or_something_is_in_the_way(world: 
     assert "placed 21 of 31" in blocked["error"]
     assert (blocked["already_there"], blocked["placed"]) == (12, 9)
     assert count(world, "pipe") == 21
+
+
+def test_a_line_whose_far_end_cannot_be_reached_says_how_far_short_the_agent_stopped(
+    world: World,
+) -> None:
+    # Walls close in the lane beside the far end, where the job walks to.
+    for x in range(2, 7):
+        for y in (-4, -1):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    for y in (-3, -2):
+        for x in (2, 6):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    give(world, "transport-belt", 5)
+
+    line = world.agent.call(
+        "place_line", {"item": "transport-belt", "x": 0.5, "y": 0.5, "to_x": 4.5, "to_y": 0.5}
+    )
+    done = run_until_done(world, line["id"], 600)
+
+    assert done["state"] == "done", done
+    assert done["placed"] == 5
+    assert done["stopped_short"].startswith("no path: ")
+    assert done["stopped_short"].endswith("; you are 4.5 tiles from the last one")
 
 
 def test_poles_go_down_with_a_spacing_up_to_the_far_end(world: World) -> None:

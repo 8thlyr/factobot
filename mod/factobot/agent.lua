@@ -24,6 +24,7 @@ local STUCK_TICKS = 120
 -- SETTLE_TICKS counts as reached.
 local NEAR_ENOUGH = 0.5
 local SETTLE_TICKS = 30
+local STUCK = "stuck: no progress for 2 seconds"
 local PATH_TIMEOUT_TICKS = 600 -- the pathfinder answers well within this for allowed walks
 local WALK_MAX_DISTANCE = 500
 local MAX_KEPT_JOBS = 100
@@ -327,6 +328,27 @@ local function line_progress(job)
   return text
 end
 
+-- End a place_line job once the walk beside the line has ended. With every
+-- building down it is done, and says how far short of the last one the body
+-- stopped if the walk didn't get beside it; otherwise it failed, saying why
+-- and how far it got.
+local function end_line(character, job, outcome)
+  stop_body(character)
+  if job.next_index <= job.tiles then
+    if outcome == "arrived" then
+      outcome = "the walk beside the line ended out of build reach of the next one"
+    end
+    finish(job, "failed", { error = string.format("%s; %s", outcome, line_progress(job)) })
+  elseif outcome == "arrived" then
+    finish(job, "done")
+  else
+    local away = distance(character.position, line_tile(job, job.tiles))
+    finish(job, "done", {
+      stopped_short = string.format("%s; you are %.1f tiles from the last one", outcome, away),
+    })
+  end
+end
+
 -- What a job looks like to the agent.
 local function describe(job)
   local view = {
@@ -366,6 +388,7 @@ local function describe(job)
     end
     view.position = job.position
     view.distance_walked = round(job.walked)
+    view.stopped_short = job.stopped_short
   end
   return view
 end
@@ -496,10 +519,7 @@ local function steer(character, job)
       waypoint = path[job.waypoint]
     elseif held > STUCK_TICKS then
       stop_body(character)
-      return string.format(
-        "stuck: no progress for 2 seconds, %.1f tiles from the target",
-        distance(position, job.target)
-      )
+      return STUCK
     end
   end
 
@@ -515,6 +535,9 @@ local function step_walk(character, job)
   local outcome = steer(character, job)
   if outcome == "arrived" then
     finish(job, "done")
+  elseif outcome == STUCK then
+    local away = distance(character.position, job.target)
+    finish(job, "failed", { error = string.format("%s, %.1f tiles from the target", STUCK, away) })
   elseif outcome then
     finish(job, "failed", { error = outcome })
   end
@@ -746,9 +769,10 @@ function M.on_path(event)
   if not event.path then
     local reason = no_path_reason(character, job.target)
     if job.kind == "place_line" then
-      reason = string.format("%s; %s", reason, line_progress(job))
+      end_line(character, job, reason)
+    else
+      finish(job, "failed", { error = reason })
     end
-    finish(job, "failed", { error = reason })
     return
   end
   local path = {}
@@ -1495,7 +1519,7 @@ local LINE_LANE = 1.5
 local LINE_MAX_SPACING = 64
 
 -- Place the line's next buildings, in order, while each is in build reach.
--- Returns false once the job has ended.
+-- Returns false once the job has failed.
 local function build_along(character, job)
   local prototype = prototypes.entity[job.entity_name]
   while job.next_index <= job.tiles do
@@ -1522,25 +1546,21 @@ local function build_along(character, job)
     end
     job.next_index = job.next_index + 1
   end
-  stop_body(character)
-  finish(job, "done")
-  return false
+  return true
 end
 
+-- The body walks on beside the line after the last building is down, so the
+-- job ends at the far end, where the next line or building usually goes.
 local function step_line(character, job)
   if not build_along(character, job) then
     return
   end
   local outcome = steer(character, job)
-  if outcome == "arrived" then
-    if not build_along(character, job) then
-      return
-    end
-    outcome = "the walk beside the line ended out of build reach of the next one"
+  if outcome == "arrived" and not build_along(character, job) then
+    return
   end
   if outcome then
-    stop_body(character)
-    finish(job, "failed", { error = string.format("%s; %s", outcome, line_progress(job)) })
+    end_line(character, job, outcome)
   end
 end
 

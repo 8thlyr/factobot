@@ -146,8 +146,11 @@ enum Command {
     /// running: this starts a job. The first one must be in build reach. You
     /// walk beside the line at running speed and each one goes down when it
     /// comes into build reach, one item each; ones already there are kept.
-    /// The job fails where it stops, saying why (out of items, something in
-    /// the way) with how many it placed and where the next one goes.
+    /// The job is done with you beside the far end; if something stops you
+    /// getting there after the last one is down, `stopped_short` says how
+    /// far from it you stand. The job fails where it stops, saying why (out
+    /// of items, something in the way) with how many it placed and where the
+    /// next one goes.
     #[command(
         after_help = "Examples:\n  fac place stone-furnace 3,4\n  fac place burner-mining-drill -70,-6 --direction south\n  fac place transport-belt 5.5,0.5 --direction east\n  fac place underground-belt 6.5,0.5 --direction east                     # entrance\n  fac place underground-belt 10.5,0.5 --direction east --belt-type output # exit\n  fac place transport-belt 0.5,0.5 --to 30.5,0.5 --wait   # 31 belts moving east\n  fac place pipe 2.5,-3.5 --to 2.5,-20.5                   # a job; follow it with fac job\n  fac place small-electric-pole 0.5,2.5 --to 40.5,2.5 --spacing 7\n\nUnderground belts: give the entrance and the exit the same --direction, the\nway items travel (both east above, for items moving east), and put the exit\nfurther along that way with at most 4 tiles between them (underground-belt;\nfast and express go further). The result shows `underground` (input or\noutput) and, once the pair joins, `paired_with`: the other end. Don't rotate\nan end to make an exit: rotating turns it into the other kind facing the\nopposite way, which doesn't join the entrance.\n\nA line's job shows `placed`, `already_there`, `tiles` (how many the line\nhas) and `next` (where the next one goes) as it runs. A new walk or mine\nreplaces it."
     )]
