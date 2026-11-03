@@ -45,7 +45,8 @@ enum Command {
     /// water among them), resources and water. Machines show the status
     /// their icon shows (working, no_fuel, no_power, no_ingredients,
     /// full_output, ...); a straight belt run is one entry from its first
-    /// tile to its last, with `items`: what lies on it, per item.
+    /// tile to its last. Belts, underground belts and splitters carry
+    /// `items`: what lies on them, per item, left out when there is none.
     #[command(
         after_help = "Examples:\n  fac observe\n  fac observe --radius 24\n\nFor just your items, `fac inventory` is shorter."
     )]
