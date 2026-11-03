@@ -185,53 +185,55 @@ def run_playtest(
             # The latest milestones seen, which the summary falls back on when the
             # daemon is already saving for a stop signal of its own.
             milestones = start
+            exit_code: int | None = None
+            # A stop signal during world boot leaves nothing for the agent to do.
+            stopped = _stop_within(stop, 0.0)
             with transcript.open("w") as out:
-                agent = subprocess.Popen(
-                    command, cwd=workspace, env=env, stdout=out, stderr=subprocess.STDOUT
-                )
-                # --timeout limits the agent's own run, so world boot and setup don't count.
-                deadline = time.monotonic() + timeout
-                stopped = False
-                # Stop the agent however the loop ends, including when a harness call raises,
-                # so a dead daemon never leaves Claude running unattended.
-                try:
-                    exit_code: int | None = None
-                    while True:
-                        try:
-                            exit_code = agent.wait(
-                                timeout=max(0.0, min(5.0, deadline - time.monotonic()))
-                            )
-                            # An agent killed by a signal the runner never sent: the
-                            # signal that stops the unit may be on its way here too.
-                            stopped = _stop_within(
-                                stop, STOP_SIGNAL_GRACE if exit_code < 0 else 0.0
-                            )
-                            break
-                        except subprocess.TimeoutExpired:
-                            pass
-                        stopped = _stop_within(stop, 0.0)
-                        if stopped:
-                            break
-                        try:
-                            milestones = world.milestones()
-                        except (OSError, FactobotError):
-                            # The daemon got the stop signal first and is saving.
-                            stopped = _stop_within(stop, STOP_SIGNAL_GRACE)
-                            if not stopped:
-                                raise
-                            break
-                        if until is not None:
-                            reached = _milestone_tick(milestones, until)
-                        if reached is not None or time.monotonic() >= deadline:
-                            break
-                finally:
-                    if agent.poll() is None:
-                        agent.terminate()
-                        try:
-                            agent.wait(timeout=AGENT_STOP_GRACE)
-                        except subprocess.TimeoutExpired:
-                            agent.kill()
-                            agent.wait()
+                if not stopped:
+                    agent = subprocess.Popen(
+                        command, cwd=workspace, env=env, stdout=out, stderr=subprocess.STDOUT
+                    )
+                    # --timeout limits the agent's own run, so world boot and setup don't count.
+                    deadline = time.monotonic() + timeout
+                    # Stop the agent however the loop ends, including when a harness call
+                    # raises, so a dead daemon never leaves Claude running unattended.
+                    try:
+                        while True:
+                            try:
+                                exit_code = agent.wait(
+                                    timeout=max(0.0, min(5.0, deadline - time.monotonic()))
+                                )
+                                # An agent killed by a signal the runner never sent: the
+                                # signal that stops the unit may be on its way here too.
+                                stopped = _stop_within(
+                                    stop, STOP_SIGNAL_GRACE if exit_code < 0 else 0.0
+                                )
+                                break
+                            except subprocess.TimeoutExpired:
+                                pass
+                            stopped = _stop_within(stop, 0.0)
+                            if stopped:
+                                break
+                            try:
+                                milestones = world.milestones()
+                            except (OSError, FactobotError):
+                                # The daemon got the stop signal first and is saving.
+                                stopped = _stop_within(stop, STOP_SIGNAL_GRACE)
+                                if not stopped:
+                                    raise
+                                break
+                            if until is not None:
+                                reached = _milestone_tick(milestones, until)
+                            if reached is not None or time.monotonic() >= deadline:
+                                break
+                    finally:
+                        if agent.poll() is None:
+                            agent.terminate()
+                            try:
+                                agent.wait(timeout=AGENT_STOP_GRACE)
+                            except subprocess.TimeoutExpired:
+                                agent.kill()
+                                agent.wait()
             try:
                 milestones = world.milestones()
             except (OSError, FactobotError):

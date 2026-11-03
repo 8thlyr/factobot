@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -134,6 +135,52 @@ def test_until_refuses_a_milestone_the_world_already_reached(
 
     assert not started.exists()
     assert not (tmp_path / "out" / "summary.json").exists()
+
+
+class FreshWorld:
+    """A new map: tick 0, no science packs made."""
+
+    game_port = 0
+
+    def __init__(self, socket: Path) -> None:
+        self.agent_socket = socket
+
+    def milestones(self) -> dict[str, Any]:
+        return {"tick": 0, "packs": []}
+
+    def calls(self) -> list[dict[str, Any]]:
+        return []
+
+
+def test_stop_during_world_boot_never_starts_the_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = tmp_path / "agent-started"
+    stub_dir = tmp_path / "stub"
+    stub_dir.mkdir()
+    claude = stub_dir / "claude"
+    claude.write_text(f"#!/bin/sh\ntouch {started}\n")
+    claude.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stub_dir}:{os.environ['PATH']}")
+    monkeypatch.setattr(playtest, "find_fac", lambda: tmp_path / "fac")
+    stop = threading.Event()
+
+    @contextmanager
+    def start_world(**_: Any) -> Iterator[FreshWorld]:
+        # The stop signal lands while the world boots.
+        stop.set()
+        yield FreshWorld(tmp_path / "agent.sock")
+
+    monkeypatch.setattr(playtest, "start_world", start_world)
+
+    summary = playtest.run_playtest(
+        "task", tmp_path / "out", model="sonnet", seed=1, camera=False, timeout=5, stop=stop
+    )
+
+    assert not started.exists()
+    assert summary["stopped"] is True
+    assert summary["timed_out"] is False
+    assert summary["exit_code"] is None
 
 
 def start_runner(tmp_path: Path) -> tuple[subprocess.Popen[bytes], int]:
