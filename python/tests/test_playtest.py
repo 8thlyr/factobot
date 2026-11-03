@@ -227,3 +227,24 @@ def test_summary_is_written_when_the_daemon_got_the_stop_signal_first(tmp_path: 
     assert summary["timed_out"] is False
     assert summary["end_tick"] >= summary["start_tick"]
     assert (out / "world" / "save.zip").exists()
+
+
+@pytest.mark.live
+def test_stopped_when_the_agent_dies_of_the_signal_first(tmp_path: Path) -> None:
+    """A closed terminal hangs up the agent too, and it can die before the
+    runner sees its own SIGHUP."""
+    out = tmp_path / "out"
+    runner, agent = start_runner(tmp_path)
+    try:
+        os.kill(agent, signal.SIGHUP)
+        time.sleep(0.2)
+        runner.send_signal(signal.SIGHUP)
+        assert runner.wait(timeout=120) == 1
+    finally:
+        if runner.poll() is None:
+            runner.kill()
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["exit_code"] == -signal.SIGHUP
+    assert summary["stopped"] is True
+    assert summary["timed_out"] is False

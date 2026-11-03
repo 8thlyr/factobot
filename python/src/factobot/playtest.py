@@ -162,6 +162,11 @@ def run_playtest(
                             exit_code = agent.wait(
                                 timeout=max(0.0, min(5.0, deadline - time.monotonic()))
                             )
+                            # An agent killed by a signal the runner never sent: the
+                            # signal that stops the unit may be on its way here too.
+                            stopped = stop is not None and stop.wait(
+                                STOP_SIGNAL_GRACE if exit_code < 0 else 0
+                            )
                             break
                         except subprocess.TimeoutExpired:
                             pass
