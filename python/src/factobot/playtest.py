@@ -577,7 +577,12 @@ def _run(
                     )
                     command = harness.resume(_events(transcript), _continuation(until))
             finally:
-                harness.finish()
+                # A cleanup failure must neither lose the summary nor hide an error
+                # the loop raised.
+                try:
+                    harness.finish()
+                except Exception as err:
+                    print(f"harness cleanup failed: {err}", file=sys.stderr, flush=True)
             try:
                 milestones = progress.poll()
             except (OSError, FactobotError):

@@ -351,6 +351,46 @@ def test_a_resumed_agent_keeps_the_fac_the_run_started_with(
     assert transcript.splitlines() == ["old build", "old build"]
 
 
+def test_a_failed_cleanup_still_writes_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    agent = tmp_path / "agent"
+    agent.write_text("#!/bin/sh\nexit 0\n")
+    agent.chmod(0o755)
+    (tmp_path / "fac").touch()
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: tmp_path / "fac")
+
+    @contextmanager
+    def start_world(**_: Any) -> Iterator[FreshWorld]:
+        yield FreshWorld(tmp_path / "agent.sock")
+
+    monkeypatch.setattr(playtest, "start_world", start_world)
+    custom_harness = playtest.custom_harness
+
+    def failing_finish() -> None:
+        raise OSError("host credentials vanished")
+
+    def harness(*args: Any, **kwargs: Any) -> playtest.Harness:
+        found = custom_harness(*args, **kwargs)
+        found.finish = failing_finish
+        return found
+
+    monkeypatch.setattr(playtest, "custom_harness", harness)
+
+    summary = playtest.run_playtest(
+        "task",
+        tmp_path / "out",
+        command=[os.fspath(agent), "{prompt}"],
+        seed=1,
+        camera=False,
+        timeout=60,
+    )
+
+    assert summary["exit_code"] == 0
+    assert json.loads((tmp_path / "out" / "summary.json").read_text()) == summary
+    assert "harness cleanup failed: host credentials vanished" in capsys.readouterr().err
+
+
 def in_a_terminal() -> None:
     """Make the child a session leader with its stdin as controlling terminal, as a shell does."""
     os.setsid()
