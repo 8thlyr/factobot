@@ -80,6 +80,8 @@ def run_playtest(
     camera: bool,
     timeout: float,
     setup: str | None = None,
+    listen: str | None = None,
+    until: str | None = None,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     # The agent works in an empty directory outside any project, so neither
@@ -92,7 +94,11 @@ def run_playtest(
 
     transcript = out_dir / "transcript.jsonl"
     started = time.monotonic()
-    with start_world(seed=seed, camera=camera, setup=setup, run_dir=out_dir / "world") as world:
+    with start_world(
+        seed=seed, camera=camera, setup=setup, run_dir=out_dir / "world", listen=listen
+    ) as world:
+        if listen is not None:
+            print(f"watch with: fac watch {listen}:{world.game_port}", file=sys.stderr, flush=True)
         env = {
             "PATH": f"{workspace / 'bin'}:/usr/local/bin:/usr/bin:/bin",
             "HOME": os.environ["HOME"],
@@ -103,19 +109,39 @@ def run_playtest(
         if claude is None:
             raise FileNotFoundError("claude (Claude Code) is not on PATH")
         command = [claude, "-p", PREAMBLE + task, "--model", model, *CLAUDE_FLAGS]
+        if until is not None:
+            _milestone_tick(world.milestones(), until)  # fail now on an unknown pack
+        reached: int | None = None
         with transcript.open("w") as out:
+            agent = subprocess.Popen(
+                command, cwd=workspace, env=env, stdout=out, stderr=subprocess.STDOUT
+            )
+            # Stop the agent however the loop ends, including when a harness call raises,
+            # so a dead daemon never leaves Claude running unattended.
             try:
-                completed = subprocess.run(
-                    command,
-                    cwd=workspace,
-                    env=env,
-                    stdout=out,
-                    stderr=subprocess.STDOUT,
-                    timeout=timeout,
-                )
-                exit_code: int | None = completed.returncode
-            except subprocess.TimeoutExpired:
-                exit_code = None
+                deadline = started + timeout
+                exit_code: int | None = None
+                while True:
+                    try:
+                        exit_code = agent.wait(
+                            timeout=max(0.0, min(5.0, deadline - time.monotonic()))
+                        )
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
+                    if until is not None:
+                        reached = _milestone_tick(world.milestones(), until)
+                    if reached is not None or time.monotonic() >= deadline:
+                        break
+            finally:
+                if agent.poll() is None:
+                    agent.terminate()
+                    try:
+                        agent.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        agent.kill()
+                        agent.wait()
+        milestones = world.milestones()
         agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
     shutil.rmtree(workspace, ignore_errors=True)
 
@@ -132,7 +158,7 @@ def run_playtest(
         "model": model,
         "seed": seed,
         "exit_code": exit_code,
-        "timed_out": exit_code is None,
+        "timed_out": exit_code is None and reached is None,
         "wall_seconds": round(time.monotonic() - started, 1),
         "turns": result.get("num_turns"),
         "cost_usd": result.get("total_cost_usd"),
@@ -140,10 +166,29 @@ def run_playtest(
         "fac_errors": sum(1 for call in agent_calls if not call["response"]["ok"]),
         "methods": sorted({call["method"] for call in agent_calls if call["method"]}),
         "final_answer": result.get("result"),
+        "until": until,
+        "milestone_tick": _milestone_tick(milestones, until) if until is not None else None,
+        "end_tick": milestones["tick"],
+        "packs": [
+            {
+                key: pack.get(key)
+                for key in ("name", "made_by_hand", "made_by_machine", "used_by_labs")
+            }
+            for pack in milestones["packs"]
+            if pack["made_by_hand"] or pack["made_by_machine"] or pack["used_by_labs"]
+        ],
         "out_dir": os.fspath(out_dir),
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary
+
+
+def _milestone_tick(milestones: dict[str, Any], pack: str) -> int | None:
+    """The tick labs first researched with a machine-made `pack` (decision 43)."""
+    for entry in milestones["packs"]:
+        if entry["name"] == pack:
+            return entry.get("first_automated_research")
+    raise ValueError(f"no science pack named {pack!r}")
 
 
 def _json_or_none(line: str) -> dict[str, Any] | None:
@@ -158,7 +203,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m factobot.playtest",
         description="Run Claude Code against a fresh world with only the fac CLI.",
-        epilog="Example: python -m factobot.playtest playtests/smoke.md --model sonnet",
+        epilog="Examples:\n"
+        "  python -m factobot.playtest playtests/smoke.md --model sonnet\n"
+        "  python -m factobot.playtest playtests/red-science.md --model opus \\\n"
+        "      --until automation-science-pack --timeout 36000 --listen $(tailscale ip -4)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "task",
@@ -177,6 +226,18 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="output directory [default: target/playtests/<task>-<timestamp>]",
     )
+    parser.add_argument(
+        "--listen",
+        metavar="ADDRESS",
+        help="game port address, so `fac watch ADDRESS:PORT` can join from another machine; "
+        "the port is printed on stderr",
+    )
+    parser.add_argument(
+        "--until",
+        metavar="PACK",
+        help="stop the agent once labs research with a machine-made PACK, "
+        "e.g. automation-science-pack; success then means the harness saw it",
+    )
     args = parser.parse_args(argv)
 
     out = (
@@ -191,8 +252,12 @@ def main(argv: list[str] | None = None) -> int:
         camera=args.camera,
         timeout=args.timeout,
         setup=setup_file.read_text() if setup_file.exists() else None,
+        listen=args.listen,
+        until=args.until,
     )
     print(json.dumps(summary, indent=2))
+    if args.until is not None:
+        return 0 if summary["milestone_tick"] is not None else 1
     return 0 if summary["exit_code"] == 0 else 1
 
 
