@@ -92,7 +92,9 @@ Burner iron, two columns on the east edge (12 pairs, all working):
 
 Burner copper on the north edge (3 pairs): drills at (-24, 76), (-22, 76), (-20, 76) facing north into furnaces at (-24, 74), (-22, 74), (-20, 74).
 
-Coal into chests (4 drills, each nets about 13 coal/min): burner drill at (32, 52) facing north into a wooden chest at (31.5, 50.5); burner drills at (42, 62), (42, 64), (42, 66) facing east into wooden chests at (43.5, 61.5), (43.5, 63.5), (43.5, 65.5). None of them is in the way of the coal-fed power cells below.
+Coal into chests (4 drills, each nets about 13 coal/min): burner drill at (32, 52) facing north into a wooden chest at (31.5, 50.5); burner drills at (42, 62), (42, 64), (42, 66) facing east into wooden chests at (43.5, 61.5), (43.5, 63.5), (43.5, 65.5). None of them is in the way of the coal-fed power cells below. Put any further coal drills outside x 28 to 41, y 53 to 69: a test run added six at (38, 60) to (38, 70) and couldn't build the third power cell until it picked them up at 47:34.
+
+Electric coal drills into chests, for the furnace coal once power reaches the patch (built in a test run, all four working): drills at (30.5, 51.5), (33.5, 51.5), (36.5, 51.5), (39.5, 51.5) facing north into iron chests at (x, 49.5), small poles at (32.5, 49.5) and (38.5, 49.5). Mine the tree at (33.88, 49.75) first. Together 2 coal/s, enough for about 90 stone furnaces.
 
 First power at the east shore (water to the east): offshore pump (54.5, -0.5) facing east, boiler (52.5, -1) facing north, steam engines (52.5, -4.5) and (52.5, -9.5) facing north, burner inserter (52.5, 0.5) facing south, wooden chest of coal (52.5, 1.5), small pole (50.5, -7.5), lab (47.5, -7.5). Put 1 coal into the burner inserter and the rest in the chest.
 
@@ -111,12 +113,53 @@ Between cells, at x = 32.5 and 36.5: a pipe at (x, 57.5) joining the boilers, an
 - pipe (59.5, 57.5);
 - pipe-to-ground pairs going west: (58.5, 57.5) east with (48.5, 57.5) west; (47.5, 57.5) east with (40.5, 57.5) west, which joins the east boiler.
 
-Mine three things on that route first: the trees at (59.63, 27.88) and (59.19, 29.25) and the huge rock at (59.44, 38.13). Start the cells with 5 coal in each boiler; the drills keep them full from then on (tested: 28 coal in each boiler after a minute). Connect a pole chain from this block to the rest of the grid. The north edge fits only these 3 cells; more coal power means a second block of the same cells elsewhere on the patch, or a coal belt. Place the drills, boilers, pipes, first engines and the poles at y 55.5 and 61.5 standing at about (34.5, 53), north of the block, and the engines and poles at y 66.5 standing at about (34.5, 71), south of it [standing spots from the reach rule]. A test run walked to (36, 62), between the engines, placed the last engine and was closed in.
+Mine three things on that route first: the trees at (59.63, 27.88) and (59.19, 29.25) and the huge rock at (59.44, 38.13). Start the cells with 5 coal in each boiler; the drills keep them full from then on (tested: 28 coal in each boiler after a minute). Connect a pole chain from this block to the rest of the grid. A fourth cell fits at x = 42.5 (built in a test run, boiler working; not checked that its drill keeps it fuelled): pipe (40.5, 57.5) joins it to the third, and the water then enters through a pipe-to-ground at (44.5, 57.5) facing west, paired with (47.5, 57.5). x = 26.5 has trees and no coal under the drill. Place the drills, boilers, pipes, first engines and the poles at y 55.5 and 61.5 standing at about (34.5, 53), north of the block, and the engines and poles at y 66.5 standing at about (34.5, 71), south of it [standing spots from the reach rule]. A test run walked to (36, 62), between the engines, placed the last engine and was closed in.
+
+## Base layout (tested in a seed 1 world)
+
+Built entity by entity with fac in a fresh seed 1 world on 2026-11-03, with the items given and power from a test source: every drill showed `drops_into` its furnace and `working`, iron and copper plates reached the belt ends at x -0.5, two red cells filled four labs, and the labs researched `electric-mining-drill`. Not yet played in a run. Coordinates use x = 3k + 0.5 for the cell number k.
+
+The idea: both smelting blocks put plates on belts. The iron belt runs east along y -4.5, the copper belt east along y 1.5, and everything that makes science stands in the strip between them, taking iron through inserters at y -3.5 facing north and copper through inserters at y 0.5 facing south. Labs stand north of the iron belt.
+
+**Iron block**, 19 cells, about 5.9 plates/s on both lanes, 1.7 MW:
+
+- north row, k = -23 to -15: electric drill (x, -9.5) facing south, stone furnace (x + 0.5, -7), inserter (x, -5.5) facing north;
+- south row, k = -23 to -14: electric drill (x, 0.5) facing north, stone furnace (x + 0.5, -2), inserter (x, -3.5) facing south;
+- small poles at (x + 2, -6.5) and (x + 2, -2.5) for k = -23, -21, -19, -17, -15, that is x + 2 = -66.5, -60.5, -54.5, -48.5, -42.5;
+- belt: from (-66, -2.5), `fac place transport-belt -68.5,-4.5 --to -0.5,-4.5 --wait` (69 belts in one call).
+
+Stand at (-66, -12.5), (-57, -12.5) and (-48, -12.5) for three north cells each, west to east, and at (-66, 3.5), (-57, 3.5), (-48, 3.5) and (-42, 3.5) for the south row; every placement and a 50-coal insert into each furnace worked from there. The block can't be walked through: from the north side to the south side is about 50 tiles around.
+
+The opening's burner columns stand at x -47 to -39, y -7 to 5. Cells with k up to -17 miss them, so build those first. The belt needs the burner pairs at y = -4 gone (drills (-46, -4) and (-42, -4), furnaces (-44, -4) and (-40, -4)), and cells k = -16 to -14 need all of the burners gone.
+
+**Copper block**, 15 cells across the middle of the patch (its north tip is only 4 drills wide), about 4.7 plates/s:
+
+- north row, k = -10 to -4: drill (x, 84.5) facing south, furnace (x + 0.5, 87), inserter (x, 88.5) facing north, poles (x + 2, 87.5) for k = -10, -8, -6, -4;
+- south row, k = -11 to -4: drill (x, 94.5) facing north, furnace (x + 0.5, 92), inserter (x, 90.5) facing south, poles (x + 2, 91.5) for k = -11, -9, -7, -5;
+- standing spots (-27, 81.5), (-18, 81.5), (-12, 81.5) for the north row and (-29, 97.5), (-20, 97.5), (-12, 97.5) for the south row.
+
+The copper belt to the base is three lines, with a walk to each line's start before placing it: mine the big sand rock at (-33.62, 89.56), then `fac place transport-belt -11.5,89.5 --to -35.5,89.5`, `fac place transport-belt -36.5,89.5 --to -36.5,2.5` (88 belts; x -35.5 and -37.5 have trees at y 54 to 56, x -36.5 is clear) and `fac place transport-belt -36.5,1.5 --to -0.5,1.5`. The corners turn by themselves.
+
+**Power**: from the shore block's pole, `fac place small-electric-pole 49.5,-11.5 --to -36.5,-11.5 --spacing 7` (14 poles, the line is clear), and `fac place small-electric-pole -35.5,3.5 --to -35.5,87.5 --spacing 7` (13 poles, clear) toward the copper. The test powered the blocks from a test source, so three joins are derived from the 7.5-tile wire reach, not tested: the copper line's last pole to the copper pole at (-30.5, 91.5), and poles at (-39.5, -8.5) and (-37.5, -1.5) joining both lines to the iron block. The lab poles at y -8.5 reach the shore line's pole at (-27.5, -11.5). Keep the shore line at y -11.5: a line at y -7.5, as a test run built, runs through the lab row.
+
+**Red cells and labs** in the strip:
+
+- gear assembler (-30.5, -1.5) with `iron-gear-wheel`, inserter (-30.5, -3.5) facing north for its iron;
+- inserter (-28.5, -1.5) facing west, gears into the red assembler;
+- red assembler (-26.5, -1.5) with `automation-science-pack`, inserter (-26.5, 0.5) facing south for its copper;
+- long-handed inserter (-26.5, -3.5) facing south: it reaches over the iron belt and drops red packs into the lab at (-26.5, -6.5);
+- small poles (-28.5, -3.5) and (-24.5, 0.5);
+- a second cell 8 tiles east: the same with every x + 8;
+- labs (-26.5, -6.5), (-22.5, -6.5), (-18.5, -6.5), (-14.5, -6.5), inserters facing west between them at (-24.5, -6.5), (-20.5, -6.5), (-16.5, -6.5), and small poles at (-24.5, -8.5), (-20.5, -8.5), (-16.5, -8.5).
+
+Stand at (-24, 3.5) for the strip and (-22, -10.5) for the labs; walking between the two crosses the strip. Each red assembler makes 0.1 packs/s, and one gear assembler makes 1 gear/s.
+
+**Green is not laid out.** Keep the strip east of x -12 free for it; it takes iron and copper from the two belts the same way. The lab chain passes packs only east, so green packs have to enter the head lab at (-26.5, -6.5), or a chain of their own whose head lab also gets red. A test run's green line, with an inserter assembler and a belt assembler dropping onto a short belt that runs past the green assemblers, made 0.25 green/s.
 
 ## Recommended plan for seed 1
 
-- **Base:** the open desert directly east of the iron patch, x -38 to -5, y -25 to 25. It is clear of trees, rocks and water. Iron smelting sits on the patch edge, the stone patch is about 30 tiles to the southwest, and the assemblers and labs go between the furnaces and spawn. Every assembler and lab after the red milestone goes here, not at the shore: a test run that built its science next to the milestone lab at (47.5, -7.5) carried every plate 90 to 100 tiles by hand and spent a quarter of its first hour on collect-and-carry turns.
+- **Base:** the open desert directly east of the iron patch, x -38 to 0, y -25 to 25, clear of trees, rocks and water; the tested layout is above. Every assembler and lab after the red milestone goes here, not at the shore: a test run that built its science next to the milestone lab at (47.5, -7.5) carried every plate 90 to 100 tiles by hand and spent a quarter of its first hour on collect-and-carry turns, and a second run that built at the base but ended its rows in chests spent the same quarter carrying.
 - **Opening fuel:** the huge rock at (-1.06, -44.69) on the way to the iron, then the west cluster after the first burner pair is running. Together that is about 220 coal and 260 stone for about 10 commands.
-- **Copper:** smelt on the copper north edge with the furnace rows' inserters dropping onto a belt, and run that belt from about (-21, 73) north to the base, about 50 tiles, as soon as the copper rows are electric. A straight belt needs no undergrounds unless it crosses another belt.
-- **Power:** the tested shore block at (54.5, -0.5) for the first lab, with small poles west to the base (55 to 85 tiles, 8 to 12 poles; chop wood at (48.69, 17.25)). When load passes about 1.5 MW, build the coal-fed block on the coal patch and tie it in.
+- **Copper:** the copper block and belt above, as soon as `electric-mining-drill` is done. Pick the burner copper pairs up when the block runs.
+- **Power:** the tested shore block at (54.5, -0.5) for the first lab, with the pole line above to the base (chop wood at (48.69, 17.25)). When load passes about 1.5 MW, build the coal-fed block on the coal patch and tie it in.
 - **Oil:** pumpjacks on the (278, -69) field, about 300 tiles east of the base. The nearest water to the field is the east lake's east shore at (98.5, -3.5), 191 tiles away, and advanced oil processing, cracking, sulfur and acid all need water. Either pipe crude west to refineries on that shore (about 17 pipe-to-ground pairs) or pipe water east to refineries at the field; one pipe segment carries far more than you need but must fit in a 320 by 320 tile box. Bring power out with big poles after `electric-energy-distribution-1` (32 tiles each). Carry plastic and sulfur to the base; the distance is too far to belt.

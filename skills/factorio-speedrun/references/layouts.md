@@ -69,7 +69,7 @@ In each 1-tile gap between cells (x + 2): a pipe at (x + 2, y + 2) joining the t
 
 Build the block from outside it. Stand north of the drills, about (x, y - 2.5) of the middle cell, for the drills, boilers, pipes, the first engines and the poles at y and y + 6; then walk around the block and stand south of it, about (x, y + 15.5), for the second engines and the poles at y + 11 [standing spots from the reach rule, untested]. Never walk into a gap between engines: once the cell beside you is complete, `walk` finds no way out and you have to pick up a pole to leave (this cost a test run several turns).
 
-## Electric drill, furnace, inserter, belt (n cells)
+## Electric drill, furnace, inserter, belt (n cells, tested on seed 1)
 
 For cell k = 0 .. n - 1, along a patch edge:
 
@@ -81,7 +81,9 @@ For cell k = 0 .. n - 1, along a patch edge:
 | transport-belt | (x, -4.5) for x = 0.5 .. e | east |
 | small-electric-pole | (6j + 2.5, -2.5), one per 2 cells | |
 
-At the belt end: inserters from the belt straight into the consumers, the gear assembler of a red cell or the first machines of the green block, or into a buffer chest beside them. About 6.5 placements per cell. One yellow inserter takes only about 0.86 items/s off a belt, about 2.7 stone-furnace cells' worth; give a long row several consumers or a fast inserter. Don't drop the belt and empty furnaces or chests by hand instead: in a test run, rows ending in chests meant 16,300 iron and 6,400 copper plates taken by hand and carried 90 to 100 tiles to the science block, with about a quarter of the hour spent on collect-and-carry turns. Furnace fuel: one 50-coal insert per furnace per 37 minutes; for long-running rows add a coal belt with a burner inserter into each furnace, or switch to electric furnaces after `advanced-material-processing-2`.
+A second row mirrors the first on the belt's other side: drill (3k + 0.5, -9.5) facing south, furnace (3k + 1, -7), inserter (3k + 0.5, -5.5) facing north, small poles (6j + 2.5, -6.5). Both rows together fill both belt lanes. Place each row from spots 3 tiles beyond its drill centers (y -12.5 and y 3.5 here), one spot per 3 cells; the finished block can't be walked through, so going from one side to the other means walking around its end. seed-1.md has this block on the iron and the copper patch with coordinates and standing spots.
+
+At the belt end: inserters from the belt straight into the consumers, the gear assembler of a red cell or the first machines of the green block, or into a buffer chest beside them. About 6.5 placements per cell. One yellow inserter takes only about 0.86 items/s off a belt, about 2.7 stone-furnace cells' worth; give a long row several consumers or a fast inserter. Don't drop the belt and empty furnaces or chests by hand instead: in two test runs, rows ending in chests meant 11,000 to 16,000 iron plates taken by hand and carried to the science block, with about a quarter of the hour spent on collect-and-carry turns. Furnace fuel: one 50-coal insert per furnace per 37 minutes; for long-running rows add a coal belt with a burner inserter into each furnace, or switch to electric furnaces after `advanced-material-processing-2`.
 
 ## Red science cell, no belts
 
@@ -100,7 +102,7 @@ At the belt end: inserters from the belt straight into the consumers, the gear a
 
 11 placements, 2 `fac recipe`, 2 chest fills. 0.1 red/s. Add a second red assembler under the gear machine: inserter (1.5, 5.5) north, assembler at (1.5, 7.5), its copper chest and inserter on its west side.
 
-Past the milestone, replace the two chests with belt tiles: a belt carrying iron on one lane and copper on the other, running east along y = 0.5, feeds both input inserters, since an inserter takes only what its machine uses. The same mixed belt can run on past the green block's input inserters [untested].
+Past the milestone, replace the two chests with belts: an iron belt along the north side of the cell and a copper belt along the south side, with the assemblers between them taking from each through an inserter, since an inserter takes only what its machine uses. A long-handed inserter (unlocked by `automation`) picks up 2 tiles away and drops 2 tiles away on the other side, so it passes packs over a belt into a lab beyond it. seed-1.md has this strip tested with coordinates.
 
 ## Lab chain
 
