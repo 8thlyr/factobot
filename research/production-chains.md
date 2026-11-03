@@ -377,7 +377,7 @@ These counts are maxima: lower-tier machines get reused (the B' red/green line c
 Layout rules that cut actions:
 - **Drill to furnace to inserter to chest columns** for plates. That is 4 entities per 0.5 ore/s, no ore belt. An iron chest holds 3,200 plates (32 slots × 100), so a single take action empties it.
 - **Direct insertion chains** instead of belts where rates allow: gear → red-pack assembler, engine → blue-pack assembler, cable → circuit (fast inserters).
-- **Coal**: 1 drill on coal feeding a belt past the boilers. Burner furnaces need 0.0225 coal/s each, so a 50-coal stack lasts 37 minutes; refilling by hand is about 1 action per furnace per 37 min.
+- **Coal**: about one electric drill on coal per boiler at full load (0.5 coal/s per drill against 0.45 coal/s per boiler): 4 for B', 13 for C'. Belt the output past the boilers, or let drills drop straight into them. Burner furnaces need 0.0225 coal/s each, so a 50-coal stack lasts 37 minutes; refilling by hand is about 1 action per furnace per 37 min.
 - **Hand-craft** every building and the silo. The silo is a 30 s hand-craft once 1000 steel, 1000 concrete, 100 pipe, 200 PU and 200 EEU are in the inventory (27 slots).
 - **Hand-feed the silo** from chests or with inserters. 1000 rocket fuel is 50 slots, so it takes several trips.
 - **Labs**: chain lab to lab with inserters. Each lab takes all five pack types.
