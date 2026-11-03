@@ -20,6 +20,7 @@ import os
 import shutil
 import sys
 import time
+import unicodedata
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, TextIO
@@ -66,6 +67,20 @@ class Follower:
                 yield event
 
 
+def printable(text: str) -> str:
+    """`text` with control characters shown as `\\xNN`, so the agent's output (or a
+    `fac` result) cannot send escape sequences (clipboard writes, window titles)
+    to the watcher's terminal."""
+    return "".join(
+        "    "
+        if char == "\t"
+        else f"\\x{ord(char):02x}"
+        if unicodedata.category(char) == "Cc"
+        else char
+        for char in text
+    )
+
+
 class View:
     def __init__(self, out: TextIO, *, color: bool, width: int, result_lines: int) -> None:
         self.out = out
@@ -83,6 +98,7 @@ class View:
         prefix = f"{self.tick:>8} " if self.tick is not None else " " * 9
         room = max(self.width - len(prefix), 20)
         for i, part in enumerate(text.splitlines() or [""]):
+            part = printable(part)
             if len(part) > room:
                 part = part[: room - 1] + "…"
             lead = prefix if i == 0 else " " * len(prefix)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +89,19 @@ def test_known_harness_leaves_the_call_log_to_its_transcript() -> None:
     assert render([{"type": "system", "subtype": "init", "model": "m"}], [CALL]) == [
         "agent started: m"
     ]
+
+
+def test_escape_sequences_reach_the_terminal_as_text() -> None:
+    # OSC 52 writes the watcher's clipboard, OSC 0 sets the window title, CSI clears the screen.
+    text = "hi \x1b]52;c;ZWNobyBwd25lZA==\x07 \x1b]0;owned\x07 \x9b2J\x1b[2J done"
+    out = io.StringIO()
+    view = View(out, color=False, width=200, result_lines=3)
+    view.event({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+    view.event({"type": "user", "message": {"content": [{"type": "tool_result", "content": text}]}})
+    shown = out.getvalue()
+    controls = [char for char in shown if char != "\n" and unicodedata.category(char) == "Cc"]
+    assert controls == []
+    assert "\\x1b]52;c;ZWNobyBwd25lZA==\\x07" in shown
 
 
 def test_newest_run_picks_a_run_still_booting(tmp_path: Path) -> None:
