@@ -45,7 +45,8 @@ enum Command {
     /// water among them), resources and water. Machines show the status
     /// their icon shows (working, no_fuel, no_power, no_ingredients,
     /// full_output, ...); a straight belt run is one entry from its first
-    /// tile to its last, with `items`: what lies on it, per item.
+    /// tile to its last. Belts, underground belts and splitters carry
+    /// `items`: what lies on them, per item, left out when there is none.
     #[command(
         after_help = "Examples:\n  fac observe\n  fac observe --radius 24\n\nFor just your items, `fac inventory` is shorter."
     )]
@@ -205,9 +206,11 @@ enum Command {
     /// Take items out of a building in reach. With no item, takes what it
     /// made: a furnace's or assembler's output, a chest's contents, or a
     /// burnt fuel's leftovers. On a belt, underground belt or splitter,
-    /// picks up the items lying on that tile's lanes, as by hand. If there
-    /// is nothing, the error says what the machine is doing: when its next
-    /// item is done, or what it lacks.
+    /// picks up the items lying on it, as by hand, from every lane: both
+    /// belts of a splitter, and an underground belt's lanes below ground
+    /// too. If there is nothing, the error says what a machine is doing
+    /// (when its next item is done, or what it lacks), or that a belt has
+    /// nothing on it.
     #[command(
         after_help = "Examples:\n  fac take 3,4                    # the plates a furnace made\n  fac take 3,4 coal 2             # any item, from any slot\n  fac take 3,4 coal --count 2     # the same\n  fac take 5.5,0.5 iron-plate 4   # plates off a belt tile"
     )]
