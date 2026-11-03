@@ -432,7 +432,7 @@ dy\dx    0   1   2   3   4   5   6   7   8   9  10
 - 11 placements, 2 `set_recipe`, 2 chest fills.
 - Output: 0.1 red/s (6/min). That matches one lab on a 10 s research unit (automation is 10 units x 10 s).
 - One wooden chest of 1,600 copper lasts 4.4 h. One of 1,600 iron lasts 2.2 h at 0.2 iron/s `[INFERENCE]`.
-- To scale, chain a second lab with inserter (11.5, 3.5) west and lab (13.5, 3.5), plus pole (11.5, 1.5). Or hang a second red assembler on the gear assembler's free south side: inserter (1.5, 5.5) north, red at (1.5, 7.5), with its copper chest on that assembler's west.
+- To scale, chain a second lab with inserter (11.5, 3.5) west and lab (13.5, 3.5), plus pole (11.5, 1.5). For a second red assembler, build a second cell like this one beside it, with its own chests, poles and lab.
 - Agent note: no belts at all. The milestone needs assembler-made packs only, so this cell is enough to score red.
 
 ### E. Green science direct-insertion block
