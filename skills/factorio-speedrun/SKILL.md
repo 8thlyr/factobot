@@ -44,7 +44,7 @@ Work through these in order. Each ends on a check you can see in fac; don't star
 | 10 | **Purple**: electric furnaces, productivity module 1, rails, purple assemblers | purple packs in the labs | Q7, then Q8 |
 | 11 | **Yellow**: LDS, processing units, robot frames, yellow assemblers | yellow packs in the labs | Q9 (`rocket-silo`) |
 | 12 | **Rocket inputs**: 4 productivity module 3, about 720 each of processing units, LDS and rocket fuel, silo materials in chests, 1 raw fish | chests (`fac inspect`) and `fac inventory` hold them | |
-| 13 | **Silo**: craft, place, insert modules, ingredients and the fish | `fac research rocket-silo --show` says researched; `fac inspect` on the silo shows parts 100 of 100 and a payload | |
+| 13 | **Silo**: craft, place, insert modules, ingredients and the fish | `fac research rocket-silo --show` says researched; `fac inspect` on the silo shows `rocket.status` `rocket_ready` and the fish under `payload` (`parts` counts up to 100, then drops back to 0 once the rocket stands in the silo) | |
 | 14 | **Launch** | `fac launch` accepted | |
 
 Read opening.md for phases 1 to 4 and endgame.md before phase 8. Research one batch at a time, but build ahead of research: start each phase's build while the previous research batch still runs.
@@ -71,7 +71,7 @@ Read opening.md for phases 1 to 4 and endgame.md before phase 8. Research one ba
 - Modules: `fac insert X,Y productivity-module-3 --count 4` puts modules into a machine's module slots (the silo, assemblers, labs).
 - Rocket ingredients: `fac insert SILO_X,SILO_Y processing-unit` (and `low-density-structure`, `rocket-fuel`).
 - Payload: `fac insert SILO_X,SILO_Y raw-fish --count 1`.
-- Launch: `fac launch SILO_X,SILO_Y`, within 10 tiles of the silo, once `fac inspect` on the silo shows all parts built and the rocket ready.
+- Launch: `fac launch SILO_X,SILO_Y`, within 10 tiles of the silo, once `rocket.status` in `fac inspect` is `rocket_ready`. While the rocket still rises, `launch` is refused with "still rising"; retry a few seconds later. The run ends about 19 s after the launch, when the rocket reaches space.
 
 ## References
 
