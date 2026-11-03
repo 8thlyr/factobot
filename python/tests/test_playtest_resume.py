@@ -87,10 +87,25 @@ class RocketWorld:
         self.agent_socket = socket_dir / "fac.sock"
         self.out = out
 
+    def resumed(self) -> bool:
+        return any(run["run"] == 2 for run in fake_runs(self.out))
+
     def milestones(self) -> dict[str, Any]:
         runs = [run["run"] for run in fake_runs(self.out)]
         launched = 4321 if self.launch_at_run in runs else None
-        return {"tick": 5000, "packs": [], "rocket_launched_tick": launched}
+        # A game minute passes and labs use packs while the resumed agent plays.
+        used = 12 if self.resumed() else 0
+        pack = {"name": "automation-science-pack", "made_by_hand": 0, "made_by_machine": used}
+        return {
+            "tick": 7300 if self.resumed() else 3000,
+            "packs": [{**pack, "used_by_labs": used}],
+            "rocket_launched_tick": launched,
+        }
+
+    def lua(self, code: str) -> Any:
+        assert code == playtest.RESEARCHED_LUA
+        names = ["automation", "logistics"] if self.resumed() else ["logistics"]
+        return {"tick": 7300 if self.resumed() else 3000, "names": names}
 
     def calls(self) -> list[dict[str, Any]]:
         return CALLS
@@ -159,6 +174,11 @@ def test_preset_with_a_skill_is_resumed_until_the_rocket_launches(
     assert not summary["timed_out"]
     assert [resume["exit_code"] for resume in summary["resumes"]] == [0]
     assert summary["skills"] == ["zebra"]
+    # logistics was researched before the run started, automation during it.
+    assert summary["research"] == [{"name": "automation", "tick": 7300}]
+    assert summary["lab_use_by_minute"] == [
+        {"tick": 7300, "used_by_labs": {"automation-science-pack": 12}}
+    ]
     # Compact JSON in UTF-8: observe 34 ("ü" takes two bytes) + 22, walk 33; dev calls don't count.
     assert summary["response_bytes"] == {"total": 89, "by_method": {"observe": 56, "walk": 33}}
     first, second = fake_runs(out)
@@ -269,6 +289,7 @@ class LuaMilestoneWorld:
             self.faked = self.world.lua(
                 "local tick = game.tick; "
                 'storage.milestones.first_automated["automation-science-pack"] = tick; '
+                'game.forces.player.technologies["automation"].researched = true; '
                 "return tick"
             )
         return self.world.milestones()
@@ -303,6 +324,9 @@ def test_live_run_resumes_stops_at_the_milestone_and_autosaves_load(
 
     assert worlds[0].faked is not None
     assert summary["milestone_tick"] == worlds[0].faked
+    # Seen by the poll that also saw the milestone, on the same tick or a little later.
+    [automation] = [tech for tech in summary["research"] if tech["name"] == "automation"]
+    assert worlds[0].faked <= automation["tick"] < worlds[0].faked + 60
     assert summary["exit_code"] is None
     assert [resume["exit_code"] for resume in summary["resumes"]] == [0]
     second = fake_runs(out)[1]["argv"][-1]

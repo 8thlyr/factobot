@@ -63,6 +63,9 @@ class BrokenWorld:
             raise ConnectionError("daemon is gone")
         return {"tick": 0, "packs": [{"name": "automation-science-pack"}]}
 
+    def lua(self, _code: str) -> Any:
+        return {"tick": 0, "names": {}}
+
     def calls(self) -> list[dict[str, Any]]:
         return []
 

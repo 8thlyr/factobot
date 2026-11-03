@@ -111,6 +111,8 @@ DEFAULT_MAX_RESUMES = 10
 # leaves the others intact.
 AUTOSAVE_SLOTS = 3
 
+TICKS_PER_MINUTE = 3600
+
 # `fac ... --wait` blocks for up to 600 s, so a harness's shell must not cut it
 # off or move it to the background sooner (milliseconds, with some slack).
 BASH_TIMEOUT_MS = "660000"
@@ -392,6 +394,7 @@ def _run(
                     "--until needs a milestone the run has yet to reach"
                 )
         autosaver = _Autosaver(world, autosave_minutes) if autosave_minutes else None
+        progress = _Progress(world, start)
         reached: int | None = None
         exit_code: int | None = None
         # Set once a signal (`stop`) ends the run; no agent starts or resumes after it.
@@ -407,13 +410,22 @@ def _run(
                         stopped = True
                         break
                     exit_code, reached = _supervise(
-                        command, harness, world, state, out, deadline, until, autosaver, stop
+                        command,
+                        harness,
+                        world,
+                        state,
+                        out,
+                        deadline,
+                        until,
+                        autosaver,
+                        stop,
+                        progress,
                     )
                     stopped = stop is not None and stop.is_set()
                     if exit_code is None or reached is not None or until is None or stopped:
                         break
                     # The agent quit on its own, maybe right after reaching the milestone.
-                    now = world.milestones()
+                    now = progress.poll()
                     reached = _milestone_tick(now, until)
                     if (
                         reached is not None
@@ -439,7 +451,7 @@ def _run(
                     command = harness.resume(_events(transcript), _continuation(until))
         finally:
             harness.finish()
-        milestones = world.milestones()
+        milestones = progress.poll()
         agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
 
     turns, cost, final_answer = _harness_report(harness.name, _events(transcript))
@@ -464,6 +476,8 @@ def _run(
         "until": until,
         "milestone_tick": _milestone_tick(milestones, until) if until is not None else None,
         "resumes": resumes,
+        "research": progress.research,
+        "lab_use_by_minute": progress.lab_use,
         "autosaves": autosaver.latest() if autosaver else [],
         "start_tick": start["tick"],
         "end_tick": milestones["tick"],
@@ -483,9 +497,10 @@ def _supervise(
     until: str | None,
     autosaver: _Autosaver | None,
     stop: threading.Event | None,
+    progress: _Progress,
 ) -> tuple[int | None, int | None]:
     """Run one agent process until it exits, the world reaches `until`, the deadline
-    passes, or `stop` is set.
+    passes, or `stop` is set. Every poll also records research and lab use in `progress`.
 
     Returns its exit code (None if it was stopped) and the milestone tick, if reached.
     """
@@ -514,7 +529,8 @@ def _supervise(
                     return None, None
                 if autosaver is not None:
                     autosaver.poll()
-                reached = _milestone_tick(world.milestones(), until) if until is not None else None
+                milestones = progress.poll()
+                reached = _milestone_tick(milestones, until) if until is not None else None
                 if reached is not None or time.monotonic() >= deadline:
                     return None, reached
         finally:
@@ -525,6 +541,52 @@ def _supervise(
                 except subprocess.TimeoutExpired:
                     agent.kill()
                     agent.wait()
+
+
+# The player force's researched technologies, with the tick they were read at.
+RESEARCHED_LUA = (
+    "local names = {} "
+    "for name, tech in pairs(game.forces.player.technologies) do "
+    "if tech.researched then names[#names + 1] = name end end "
+    "return {tick = game.tick, names = names}"
+)
+
+
+class _Progress:
+    """What a run review needs from the world over time, read at each poll (about every
+    5 s of wall time) since the game keeps no record of when it happened.
+
+    `research` lists each technology finished during the run with the tick of the first
+    poll that saw it researched, so up to one poll late. `lab_use` holds, for each game
+    minute a poll fell in, the packs labs had used so far (cumulative) and the tick.
+    """
+
+    def __init__(self, world: World, start: dict[str, Any]) -> None:
+        self.world = world
+        self.known = set(self._researched()["names"] or [])
+        self.research: list[dict[str, Any]] = []
+        self.lab_use: list[dict[str, Any]] = []
+        self.minute = start["tick"] // TICKS_PER_MINUTE
+
+    def _researched(self) -> dict[str, Any]:
+        return self.world.lua(RESEARCHED_LUA)
+
+    def poll(self) -> dict[str, Any]:
+        """Read the milestones, note what changed, and return them."""
+        milestones = self.world.milestones()
+        now = self._researched()
+        # An empty Lua table comes back as an empty object.
+        for name in sorted(set(now["names"] or []) - self.known):
+            self.known.add(name)
+            self.research.append({"name": name, "tick": now["tick"]})
+        minute = milestones["tick"] // TICKS_PER_MINUTE
+        if minute > self.minute:
+            self.minute = minute
+            used = {pack["name"]: pack["used_by_labs"] for pack in milestones["packs"]}
+            self.lab_use.append(
+                {"tick": milestones["tick"], "used_by_labs": {k: v for k, v in used.items() if v}}
+            )
+        return milestones
 
 
 class _Autosaver:
