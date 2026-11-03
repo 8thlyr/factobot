@@ -221,6 +221,13 @@ def newest_run(root: Path) -> Path:
     return runs[-1]
 
 
+def line_count(text: str) -> int:
+    count = int(text)
+    if count < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more, not {count}")
+    return count
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m factobot.agentview",
@@ -238,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-follow", action="store_true", help="print what is there and exit")
     parser.add_argument(
         "--result-lines",
-        type=int,
+        type=line_count,
         default=3,
         help="lines of each command's output to show [default: 3]",
     )

@@ -156,3 +156,11 @@ def test_a_directory_that_is_not_a_run_fails_instead_of_waiting(tmp_path: Path) 
 
     with pytest.raises(SystemExit, match="is not a playtest run directory"):
         main([str(tmp_path)])
+
+
+def test_a_negative_result_lines_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "world").mkdir()
+
+    with pytest.raises(SystemExit) as raised:
+        main([str(tmp_path), "--no-follow", "--result-lines", "-1"])
+    assert raised.value.code == 2
