@@ -26,7 +26,7 @@ Observe the game; never infer its state from your own code. `docs/development.md
 - **Real time.** The world never pauses for the agent. The harness pauses only for model API outages (decision 19); test worlds pause to make assertions exact.
 - **One protocol.** `docs/protocol.md`, `crates/factobot/src/protocol.rs` and `python/src/factobot/client.py` change together. Breaking changes bump `PROTOCOL_VERSION`.
 - **Mod calls.** The daemon reaches the game only through the mod's `/factobot` and `/factobot-dev` commands, which return one JSON line. Keep `/c` and `/sc` for manual debugging.
-- **Agent sandbox.** Agents get the `fac` binary and the agent socket, nothing else: no dev socket, no RCON password, no harness source, no `fac daemon`.
+- **Agent sandbox.** Agents get the `fac` binary and the agent socket, nothing else: no dev socket, no RCON password, no harness source, no `fac daemon`. Playtests hold every harness to this with bubblewrap (`python/src/factobot/sandbox.py`, checked by `python/tests/test_sandbox.py`), not with the harness's own permission rules.
 - **Game files.** Download the game at runtime with `scripts/fetch-factorio`. Commit no game binaries, data or sprites, and bake none into images (Factorio terms of service).
 
 ## Conventions
