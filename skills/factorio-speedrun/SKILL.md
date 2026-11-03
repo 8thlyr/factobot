@@ -69,8 +69,6 @@ Read opening.md for phases 1 to 4 and endgame.md before phase 8. Research one ba
 
 ## Silo, fish and underground-belt commands
 
-<!-- These forms come from the fac endgame change (launch, fish, modules, payload, underground belt type). If fac's --help differs after integration, fix them here; nothing else in this skill repeats the flags. -->
-
 - Fish: `fac mine X,Y --wait` on an entity of type `fish` from `fac observe`, standing within 10 tiles; one fish gives 5 raw fish.
 - Underground belt: `fac place underground-belt X,Y --direction D` places the entrance; add `--belt-type output` for the exit. Both face the way items travel, exit after entrance, at most 4 tiles between for yellow belts.
 - Modules: `fac insert X,Y productivity-module-3 --count 4` puts modules into a machine's module slots (the silo, assemblers, labs).
