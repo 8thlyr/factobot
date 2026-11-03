@@ -210,8 +210,9 @@ def make_run(root: Path, name: str, *, started: int, transcript: bool, summary: 
 
 
 def test_newest_run_picks_a_run_still_booting(tmp_path: Path) -> None:
+    # The old run's directory changed last (its summary.json), after the new one began.
     old = make_run(tmp_path, "old-run", started=1_000, transcript=True, summary=True)
-    os.utime(old, (1_500, 1_500))
+    os.utime(old, (3_000, 3_000))
     new = make_run(tmp_path, "new-run", started=2_000, transcript=False, summary=False)
     os.utime(new, (2_000, 2_000))
 
@@ -231,9 +232,10 @@ def test_newest_run_prefers_a_live_run_over_one_that_just_finished(tmp_path: Pat
 
 def test_newest_run_passes_over_an_old_run_that_never_finished(tmp_path: Path) -> None:
     # A run stopped with Ctrl-C (or whose world failed to boot) never writes
-    # summary.json; a later run that finished normally is still the newest.
+    # summary.json; a later run that finished normally is still the newest,
+    # even when the aborted run's directory changed after it.
     aborted = make_run(tmp_path, "aborted-old", started=1_000, transcript=True, summary=False)
-    os.utime(aborted, (1_000, 1_000))
+    os.utime(aborted, (6_000, 6_000))
     finished = make_run(tmp_path, "finished-new", started=4_000, transcript=True, summary=True)
     os.utime(finished, (5_000, 5_000))
 
