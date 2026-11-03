@@ -46,10 +46,15 @@ class Follower:
         self.path = path
         self.offset = 0
         self.partial = b""
+        self.inode: int | None = None
 
     def read(self) -> Iterator[dict[str, Any]]:
         try:
             with self.path.open("rb") as file:
+                stat = os.fstat(file.fileno())
+                # A file replaced (a reused run directory) or cut short starts over.
+                if stat.st_ino != self.inode or stat.st_size < self.offset:
+                    self.inode, self.offset, self.partial = stat.st_ino, 0, b""
                 file.seek(self.offset)
                 data = file.read()
         except FileNotFoundError:

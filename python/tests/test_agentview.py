@@ -147,6 +147,19 @@ def test_follower_holds_a_partial_line_until_its_newline(tmp_path: Path) -> None
     assert list(follower.read()) == [{"type": "b"}]
 
 
+def test_follower_starts_over_on_a_file_cut_short_or_replaced(tmp_path: Path) -> None:
+    path = tmp_path / "t.jsonl"
+    path.write_bytes(b'{"type":"old","n":1234567890}\n')
+    follower = Follower(path)
+    assert list(follower.read()) == [{"type": "old", "n": 1234567890}]
+    path.write_bytes(b'{"type":"new"}\n')
+    assert list(follower.read()) == [{"type": "new"}]
+    # A new file in its place, longer than what was read of the old one.
+    (tmp_path / "next.jsonl").write_bytes(b'{"type":"newer","n":1234567890}\n')
+    (tmp_path / "next.jsonl").replace(path)
+    assert list(follower.read()) == [{"type": "newer", "n": 1234567890}]
+
+
 def test_malformed_messages_are_skipped() -> None:
     init = {"type": "system", "subtype": "init", "model": "m"}
     assert render(
