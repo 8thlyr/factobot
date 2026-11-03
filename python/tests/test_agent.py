@@ -788,6 +788,40 @@ def test_a_line_stops_where_the_items_run_out_or_something_is_in_the_way(world: 
     assert count(world, "pipe") == 21
 
 
+def test_a_line_whose_walk_has_no_path_says_how_to_change_the_line(world: World) -> None:
+    # Off the line: a belt under the agent carries it along.
+    world.lua("storage.agent.character.teleport{0, -1}")
+    give(world, "transport-belt", 40)
+    belts = {"item": "transport-belt", "x": 0.5, "y": 0.5, "to_x": 30.5, "to_y": 0.5}
+    # The walk goes to a lane point 2 tiles beside the last belt, on the
+    # agent's side (north), here inside a building.
+    put(world, "assembling-machine-1", 30.5, -1.5)
+
+    failed = run_until_done(world, world.agent.call("place_line", belts)["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert failed["error"] == (
+        "no path: the walk beside the line ends in assembling-machine-1 at 30.5, -1.5; "
+        "clear it, or end the line short of it; placed 10 of 31; the next goes at 10.5, 0.5"
+    )
+    assert (failed["placed"], failed["next"]) == (10, {"x": 10.5, "y": 0.5})
+
+    # Walls all round the lane point.
+    world.lua("game.surfaces[1].find_entity('assembling-machine-1', {30.5, -1.5}).destroy()")
+    for x in range(29, 32):
+        for y in range(-3, 0):
+            if (x, y) != (30, -2):
+                put(world, "stone-wall", x + 0.5, y + 0.5)
+
+    failed = run_until_done(world, world.agent.call("place_line", belts)["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert failed["error"] == (
+        "no path: the end of the walk beside the line is enclosed; nothing walkable reaches it, "
+        "blocked by stone-wall at 29.5, -1.5; placed 10 of 31; the next goes at 10.5, 0.5"
+    )
+
+
 def test_poles_go_down_with_a_spacing_up_to_the_far_end(world: World) -> None:
     give(world, "small-electric-pole", 10)
 
