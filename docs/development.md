@@ -59,7 +59,7 @@ fac dev screenshot --at 10,-4 --zoom 0.5 -o /tmp/base.png   # needs a daemon sta
 
 ### Seeing the game
 
-The daemon can keep two graphical spectator clients connected, and other machines can join with `fac watch`. The mod turns every player into a bodiless spectator, so watching never changes the world (a live test checks the world hash with and without a camera).
+The daemon can keep two graphical spectator clients connected, and other machines can join with `fac watch`. The mod turns every player into a bodiless spectator, and puts it in the `factobot-spectators` permission group, which allows only moving the view and opening read-only windows such as production statistics. Watching never changes the world (a live test checks the world hash with and without a camera).
 
 - `--camera` renders on a private Xvfb display with Mesa llvmpipe, no GPU needed. `fac dev screenshot` and `World.screenshot` use it to write a PNG of any area. Read the PNG to check that a build looks the way the code says it does.
 - `--viewer` opens a normal window on the current display. `mise run dev` (on jcnuc, from a terminal on the desktop) starts a persistent world with a viewer and a camera; pan with WASD, zoom with the mouse wheel. Viewers reconnect after `fac dev reload`.
