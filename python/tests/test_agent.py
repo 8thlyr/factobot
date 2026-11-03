@@ -162,6 +162,69 @@ def test_a_walk_from_inside_walls_says_the_agent_is_enclosed(world: World) -> No
     assert "stone-wall at 3.5, 0.5" in failed["error"]
 
 
+def test_a_walk_from_inside_walls_to_a_building_outside_says_the_agent_is_enclosed(
+    world: World,
+) -> None:
+    for d in range(-3, 4):
+        for x, y in ((d, -3), (d, 3), (-3, d), (3, d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    put(world, "stone-furnace", 20, 0)
+
+    walk = world.agent.call("walk", {"x": 20, "y": 0, "within": 0})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    # The walls hold the agent in; the furnace is not what stops it.
+    assert "you are enclosed" in failed["error"]
+    assert "stone-furnace" not in failed["error"]
+
+
+def test_a_walk_into_a_building_in_the_agents_own_room_names_the_building(
+    world: World,
+) -> None:
+    for d in range(-4, 5):
+        for x, y in ((d, -4), (d, 4), (-4, d), (4, d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    put(world, "stone-furnace", 2, 2)
+
+    walk = world.agent.call("walk", {"x": 2, "y": 2, "within": 0})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert "target is in stone-furnace at 2, 2" in failed["error"]
+    assert "enclosed" not in failed["error"]
+
+
+def test_a_walk_into_water_in_the_agents_own_room_names_the_water(world: World) -> None:
+    for d in range(-3, 4):
+        for x, y in ((d, -3), (d, 3), (-3, d), (3, d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    world.lua(
+        "local t = {} for x = 1, 2 do for y = 1, 2 do "
+        "t[#t + 1] = {name = 'water', position = {x, y}} end end "
+        "for x = 10, 11 do for y = 0, 1 do "
+        "t[#t + 1] = {name = 'water', position = {x, y}} end end "
+        "game.surfaces[1].set_tiles(t)"
+    )
+
+    # Tile 2, 2 touches no free tile of the room, only the pond's other tiles.
+    walk = world.agent.call("walk", {"x": 2.5, "y": 2.5, "within": 0})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert failed["error"] == (
+        "no path: the target is in water at 2.5, 2.5; walk to a point beside it, "
+        "or walk with a larger within"
+    )
+
+    # Water outside the walls is still beyond the room.
+    walk = world.agent.call("walk", {"x": 10.5, "y": 0.5, "within": 0})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert "you are enclosed" in failed["error"]
+
+
 def test_a_walk_into_a_building_says_so(world: World) -> None:
     put(world, "assembling-machine-1", 10.5, 0.5)
 
@@ -170,6 +233,45 @@ def test_a_walk_into_a_building_says_so(world: World) -> None:
 
     assert failed["state"] == "failed"
     assert "assembling-machine-1 at 10.5, 0.5" in failed["error"]
+
+
+def test_a_walk_off_the_explored_map_says_nothing_of_what_blocks_it(world: World) -> None:
+    # Chunk 0,-13 lies past the explored start area: a building and a ring
+    # of walls there are as unseen to the agent as to a player.
+    world.lua(
+        """
+local s = game.surfaces[1]
+s.request_to_generate_chunks({16, -400}, 1)
+s.force_generate_chunk_requests()
+local area = {{0, -416}, {32, -384}}
+for _, e in pairs(s.find_entities_filtered{area = area}) do e.destroy() end
+local tiles = {}
+for x = 0, 31 do
+  for y = -416, -385 do tiles[#tiles + 1] = {name = "grass-1", position = {x, y}} end
+end
+s.set_tiles(tiles)
+"""
+    )
+    assert world.lua("storage.agent.explored['0,-13'] == nil")
+    put(world, "assembling-machine-1", 8.5, -400.5)
+    for d in range(-2, 3):
+        for x, y in ((20 + d, -402), (20 + d, -398), (18, -400 + d), (22, -400 + d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+
+    try:
+        for target in ({"x": 8.5, "y": -400.5}, {"x": 20.5, "y": -399.5}):
+            walk = world.agent.call("walk", {**target, "within": 0})
+            failed = run_until_done(world, walk["id"], 6000)
+
+            assert failed["state"] == "failed"
+            assert failed["error"] == "no path: nothing walkable reaches that point"
+    finally:
+        # The lab's reset clears only around the origin; later tests count
+        # buildings across the whole surface.
+        world.lua(
+            "for _, e in pairs(game.surfaces[1].find_entities_filtered"
+            "{area = {{0, -416}, {32, -384}}}) do e.destroy() end"
+        )
 
 
 def test_a_walk_that_gets_boxed_in_fails_as_stuck(world: World) -> None:
@@ -654,6 +756,17 @@ def test_poles_go_down_with_a_spacing_up_to_the_far_end(world: World) -> None:
     )
     assert xs == [0.5, 7.5, 14.5, 21.5, 28.5, 35.5, 40.5]
     assert count(world, "small-electric-pole") == 3
+
+
+def test_placing_a_building_overlapping_its_twin_is_blocked(world: World) -> None:
+    give(world, "assembling-machine-1", 2)
+    world.agent.call("place", {"item": "assembling-machine-1", "x": 4.5, "y": 0.5})
+
+    error = rejected(world, "place", {"item": "assembling-machine-1", "x": 5.5, "y": 0.5})
+
+    assert "blocked by assembling-machine-1" in error
+    assert count(world, "assembling-machine-1") == 1
+    assert world.lua("game.surfaces[1].count_entities_filtered{name='assembling-machine-1'}") == 1
 
 
 def test_a_furnace_smelts_what_the_agent_puts_in(world: World) -> None:

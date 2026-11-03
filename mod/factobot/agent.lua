@@ -523,8 +523,9 @@ local function tile_centre(i, j)
 end
 
 -- Flood-fill from the free tile nearest a position. Returns whether the
--- room there is closed, how many tiles it has and what bounds it; nothing
--- when no tile next to the position is free.
+-- room there is closed, how many tiles it has, what bounds it and the set
+-- of its tiles keyed "i,j"; nothing when no tile next to the position is
+-- free.
 local function room_around(character, layers, from)
   local candidates = {}
   for di = -1, 1 do
@@ -546,6 +547,7 @@ local function room_around(character, layers, from)
     return nil
   end
   local seen = { [start[1] .. "," .. start[2]] = true }
+  local free = { [start[1] .. "," .. start[2]] = true }
   local stack, tiles, bounds = { start }, 0, {}
   while #stack > 0 do
     local cell = table.remove(stack)
@@ -563,12 +565,13 @@ local function room_around(character, layers, from)
         if what then
           bounds[#bounds + 1] = { what = what, at = p }
         else
+          free[key] = true
           stack[#stack + 1] = { i, j }
         end
       end
     end
   end
-  return true, tiles, bounds
+  return true, tiles, bounds, free
 end
 
 -- What is in the way, in words: "water", or a name and position.
@@ -591,32 +594,81 @@ local function nearest_bound(bounds, to)
   return best
 end
 
+-- Whether the water at a tile is one body with water bounding a room: the
+-- fill runs through water from the tile until it meets the room's free
+-- tiles, or gives up past ENCLOSED_MAX_TILES.
+local function water_touches(character, layers, from, free)
+  local start = { math.floor(from.x), math.floor(from.y) }
+  local seen = { [start[1] .. "," .. start[2]] = true }
+  local stack, tiles = { start }, 0
+  while #stack > 0 do
+    local cell = table.remove(stack)
+    tiles = tiles + 1
+    if tiles > ENCLOSED_MAX_TILES then
+      return false
+    end
+    for _, step in ipairs(NEIGHBOURS) do
+      local i, j = cell[1] + step[1], cell[2] + step[2]
+      local key = i .. "," .. j
+      if free[key] then
+        return true
+      end
+      if not seen[key] then
+        seen[key] = true
+        if in_the_way(character, layers, tile_centre(i, j)) == "water" then
+          stack[#stack + 1] = { i, j }
+        end
+      end
+    end
+  end
+  return false
+end
+
 local function no_path_reason(character, target)
   local layers = {}
   for layer in pairs(character.prototype.collision_mask.layers) do
     layers[#layers + 1] = layer
   end
   local here = character.position
-  local closed, room, bounds = room_around(character, layers, here)
-  if closed then
-    return string.format(
-      "no path: you are enclosed; no walkable route leaves your position (about %d tiles of room). Mine a way out, such as the %s",
-      room or 0,
-      nearest_bound(bounds, target)
-    )
-  end
+  local closed, room, bounds, free = room_around(character, layers, here)
   -- What stands at the target shows only on the explored map, as on a
   -- player's map view.
   local chunk = math.floor(target.x / CHUNK) .. "," .. math.floor(target.y / CHUNK)
-  if not state().explored[chunk] then
-    return "no path: nothing walkable reaches that point"
+  local explored = state().explored[chunk]
+  local inside = explored and in_the_way(character, layers, target)
+  if closed then
+    -- A target in the agent's own room, or in something bounding it, needs
+    -- no way out.
+    local reachable = free and free[math.floor(target.x) .. "," .. math.floor(target.y)]
+    if inside == "water" and not reachable then
+      reachable = water_touches(character, layers, target, free)
+    elseif inside and not reachable then
+      for _, bound in ipairs(bounds or {}) do
+        if bound.what == inside then
+          reachable = true
+          break
+        end
+      end
+    end
+    if not reachable then
+      return string.format(
+        "no path: you are enclosed; no walkable route leaves your position (about %d tiles of room). Mine a way out, such as the %s",
+        room or 0,
+        nearest_bound(bounds, target)
+      )
+    end
   end
-  local inside = in_the_way(character, layers, target)
   if inside then
     return string.format(
       "no path: the target is in %s; walk to a point beside it, or walk with a larger within",
       obstacle(inside, target)
     )
+  end
+  if closed then
+    return "no path: nothing walkable reaches that point"
+  end
+  if not explored then
+    return "no path: nothing walkable reaches that point"
   end
   closed, room, bounds = room_around(character, layers, target)
   if closed then
@@ -1260,9 +1312,15 @@ local function build(character, item_name, prototype, position, direction, belt_
   -- The same building already standing there, as a player sees when the
   -- cursor's ghost lines up with it: nothing to do and nothing used up, so
   -- a chain of commands can run again. Facing another way, it needs
-  -- turning or replacing, not placing.
+  -- turning or replacing, not placing. One merely overlapping the spot
+  -- (find_entity matches any point in its box) blocks the placement below.
   local existing = surface.find_entity(prototype.name, position)
-  if existing and is_own(character, existing) then
+  if
+    existing
+    and existing.position.x == position.x
+    and existing.position.y == position.y
+    and is_own(character, existing)
+  then
     local underground = prototype.type == "underground-belt"
     local same_end = not underground or existing.belt_to_ground_type == (belt_type or "input")
     if same_end and (not existing.supports_direction or existing.direction == direction) then
