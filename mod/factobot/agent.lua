@@ -523,10 +523,16 @@ local function tile_centre(i, j)
   return { x = i + 0.5, y = j + 0.5 }
 end
 
+-- Whether a point lies on the explored map, where the agent can see what
+-- stands; the fills below read nothing beyond it.
+local function on_map(p)
+  return state().explored[math.floor(p.x / CHUNK) .. "," .. math.floor(p.y / CHUNK)] ~= nil
+end
+
 -- Flood-fill from the free tile nearest a position. Returns whether the
 -- room there is closed, how many tiles it has, what bounds it and the set
 -- of its tiles keyed "i,j"; nothing when no tile next to the position is
--- free.
+-- free. A room that reaches unexplored map isn't known to be closed.
 local function room_around(character, layers, from)
   local candidates = {}
   for di = -1, 1 do
@@ -540,7 +546,8 @@ local function room_around(character, layers, from)
   end)
   local start
   for _, candidate in ipairs(candidates) do
-    if not start and not in_the_way(character, layers, tile_centre(candidate[1], candidate[2])) then
+    local p = tile_centre(candidate[1], candidate[2])
+    if not start and on_map(p) and not in_the_way(character, layers, p) then
       start = { candidate[1], candidate[2] }
     end
   end
@@ -562,6 +569,9 @@ local function room_around(character, layers, from)
       if not seen[key] then
         seen[key] = true
         local p = tile_centre(i, j)
+        if not on_map(p) then
+          return false
+        end
         local what = in_the_way(character, layers, p)
         if what then
           bounds[#bounds + 1] = { what = what, at = p }
@@ -596,8 +606,8 @@ local function nearest_bound(bounds, to)
 end
 
 -- Whether the water at a tile is one body with water bounding a room: the
--- fill runs through water from the tile until it meets the room's free
--- tiles, or gives up past ENCLOSED_MAX_TILES.
+-- fill runs through water on the explored map from the tile until it meets
+-- the room's free tiles, or gives up past ENCLOSED_MAX_TILES.
 local function water_touches(character, layers, from, free)
   local start = { math.floor(from.x), math.floor(from.y) }
   local seen = { [start[1] .. "," .. start[2]] = true }
@@ -616,7 +626,8 @@ local function water_touches(character, layers, from, free)
       end
       if not seen[key] then
         seen[key] = true
-        if in_the_way(character, layers, tile_centre(i, j)) == "water" then
+        local p = tile_centre(i, j)
+        if on_map(p) and in_the_way(character, layers, p) == "water" then
           stack[#stack + 1] = { i, j }
         end
       end
@@ -634,8 +645,7 @@ local function no_path_reason(character, target)
   local closed, room, bounds, free = room_around(character, layers, here)
   -- What stands at the target shows only on the explored map, as on a
   -- player's map view.
-  local chunk = math.floor(target.x / CHUNK) .. "," .. math.floor(target.y / CHUNK)
-  local explored = state().explored[chunk]
+  local explored = on_map(target)
   local inside = explored and in_the_way(character, layers, target)
   if closed then
     -- A target in the agent's own room, or in something bounding it, needs

@@ -148,6 +148,24 @@ def test_walk_fails_when_nothing_reaches_the_target(world: World) -> None:
     assert "stone-wall" in failed["error"]
 
 
+def test_a_walk_to_an_enclosed_target_names_nothing_on_unexplored_map(world: World) -> None:
+    # The ring straddles chunk rows 1 and 2; its north wall is in chunk 0,1.
+    for x in range(10, 15):
+        for y in (62, 66):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    for y in range(63, 66):
+        for x in (10, 14):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    assert world.lua("storage.agent.explored['0,2'] ~= nil") is True
+    world.lua("storage.agent.explored['0,1'] = nil")
+
+    walk = world.agent.call("walk", {"x": 12.5, "y": 65.5, "within": 0})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert failed["error"] == "no path: nothing walkable reaches that point"
+
+
 def test_a_walk_from_inside_walls_says_the_agent_is_enclosed(world: World) -> None:
     for d in range(-3, 4):
         for x, y in ((d, -3), (d, 3), (-3, d), (3, d)):
