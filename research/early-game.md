@@ -285,7 +285,7 @@ Plus research time: automation is 10 units × 10 s = 100 s on one lab. A second 
 | Phase | Commands | End (L = 10 s) | Actions | Resulting state |
 |---|---|---|---|---|
 | A. Scout | 2 | 0:20 | `map`; `observe` radius 32 | Patches, water and visible rocks known |
-| B. Fuel and stone | 6 | 1:20 | walk + mine the nearest huge rock; walk + mine a second huge rock (or a big rock) within about 100 tiles; `craft stone-furnace` × 5 | About 74 coal, 74 to 94 stone, 5 furnaces |
+| B. Fuel and stone | 5 | 1:20 | walk + mine the nearest huge rock; walk + mine a second huge rock (or a big rock) within about 100 tiles; `craft stone-furnace` × 5 | Two huge rocks: about 74 coal and 74 stone, about 49 stone left after the 5 furnaces. Huge plus big rock: about 37 coal and 57 stone (about 32 left), so fuel fewer burners. |
 | C. Iron start | 6 | 2:20 | walk to iron edge; place kit drill; place furnace at its drop point; insert 25 coal into drill and 10 into furnace; `mine iron-ore --count 200` (cancelled when phase E walks away; restart it after each walk) | Pair 1 at 0.25/s; body mining 0.495/s |
 | D. Hand-smelt | 6 | 3:30 | place 2 furnaces in reach; 5 coal each; insert the ore mined so far (about 40), split between them | Iron rate ≈ 0.25 + 0.495 = 0.745/s. Steam power fires at about 4:20 (50 smelted). |
 | E. Coal | 8 | 6:30 | take plates (about 100 Fe by 5:20: 8 + 49 from pair 1 + about 60 hand-smelted); `craft burner-mining-drill` × 2 + `craft iron-chest` × 2 (34 Fe); walk to coal; place 2 drills + 2 chests; 12 coal each (the rock coal left after pair 1, the hand furnaces and the copper furnace); walk back and restart `mine` | +0.5 coal/s into the chests from about 6:30 |
