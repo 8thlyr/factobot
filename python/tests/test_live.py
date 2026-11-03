@@ -145,47 +145,55 @@ def test_sighup_from_a_closed_terminal_keeps_its_save(tmp_path: Path) -> None:
     server died with the world unsaved."""
     run_dir = tmp_path / "world"
     dev_sock = run_dir / "dev" / "dev.sock"
-    master, terminal = os.openpty()
-    daemon = subprocess.Popen(
-        [
-            os.fspath(find_fac()),
-            "daemon",
-            "--run-dir",
-            os.fspath(run_dir),
-            "--rcon-port",
-            str(_free_port(socket.SOCK_STREAM)),
-            "--game-port",
-            str(_free_port(socket.SOCK_DGRAM)),
-            "--seed",
-            "3",
-        ],
-        env={
-            **os.environ,
-            "FACTOBOT_SOCKET": os.fspath(run_dir / "agent" / "fac.sock"),
-            "FACTOBOT_DEV_SOCKET": os.fspath(dev_sock),
-        },
-        stdin=subprocess.DEVNULL,
-        stdout=terminal,
-        stderr=terminal,
-        start_new_session=True,
-    )
-    os.close(terminal)
+    master_fd, terminal = os.openpty()
+    # A file object, so closing it again in the finally is harmless.
+    master = os.fdopen(master_fd, "rb", buffering=0)
+    try:
+        daemon = subprocess.Popen(
+            [
+                os.fspath(find_fac()),
+                "daemon",
+                "--run-dir",
+                os.fspath(run_dir),
+                "--rcon-port",
+                str(_free_port(socket.SOCK_STREAM)),
+                "--game-port",
+                str(_free_port(socket.SOCK_DGRAM)),
+                "--seed",
+                "3",
+            ],
+            env={
+                **os.environ,
+                "FACTOBOT_SOCKET": os.fspath(run_dir / "agent" / "fac.sock"),
+                "FACTOBOT_DEV_SOCKET": os.fspath(dev_sock),
+            },
+            stdin=subprocess.DEVNULL,
+            stdout=terminal,
+            stderr=terminal,
+            start_new_session=True,
+        )
+    except BaseException:
+        master.close()
+        raise
+    finally:
+        os.close(terminal)
     try:
         output = b""
         deadline = time.monotonic() + 120
         while b"daemon ready" not in output:
             assert time.monotonic() < deadline, output
             if select.select([master], [], [], 1.0)[0]:
-                output += os.read(master, 4096)
+                output += master.read(4096)
         dev = Client(dev_sock)
         dev.call("lua", {"code": CHEST})
         tick = int(dev.call("lua", {"code": "game.tick"}))
         dev.close()
         # The terminal goes away, then the kernel hangs up its processes.
-        os.close(master)
+        master.close()
         daemon.send_signal(signal.SIGHUP)
         assert daemon.wait(timeout=90) == 0
     finally:
+        master.close()
         if daemon.poll() is None:
             os.killpg(daemon.pid, signal.SIGKILL)
             daemon.wait()
