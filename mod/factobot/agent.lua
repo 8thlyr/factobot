@@ -16,7 +16,15 @@ local CHUNK = 32
 local CHART_CHUNK_RADIUS = 2 -- a player's character reveals 5x5 chunks
 local WAYPOINT_REACHED = 0.3
 local ARRIVED = 0.25 -- steps are 0.15 tiles, so steering always closes to this
+local PROGRESS = 0.05 -- getting this much nearer the waypoint is progress
 local STUCK_TICKS = 120
+-- The pathfinder can end a route on a tile centre the body can't quite
+-- stand on (probed: one beside a huge rock), and steering then circles it
+-- for ever. A waypoint this near that the body gets no nearer to for
+-- SETTLE_TICKS counts as reached.
+local NEAR_ENOUGH = 0.5
+local SETTLE_TICKS = 30
+local STUCK = "stuck: no progress for 2 seconds"
 local PATH_TIMEOUT_TICKS = 600 -- the pathfinder answers well within this for allowed walks
 local WALK_MAX_DISTANCE = 500
 local MAX_KEPT_JOBS = 100
@@ -320,6 +328,27 @@ local function line_progress(job)
   return text
 end
 
+-- End a place_line job once the walk beside the line has ended. With every
+-- building down it is done, and says how far short of the last one the body
+-- stopped if the walk didn't get beside it; otherwise it failed, saying why
+-- and how far it got.
+local function end_line(character, job, outcome)
+  stop_body(character)
+  if job.next_index <= job.tiles then
+    if outcome == "arrived" then
+      outcome = "the walk beside the line ended out of build reach of the next one"
+    end
+    finish(job, "failed", { error = string.format("%s; %s", outcome, line_progress(job)) })
+  elseif outcome == "arrived" then
+    finish(job, "done")
+  else
+    local away = distance(character.position, line_tile(job, job.tiles))
+    finish(job, "done", {
+      stopped_short = string.format("%s; you are %.1f tiles from the last one", outcome, away),
+    })
+  end
+end
+
 -- What a job looks like to the agent.
 local function describe(job)
   local view = {
@@ -341,6 +370,7 @@ local function describe(job)
   elseif job.kind == "craft" then
     view.recipe = job.recipe
     view.count = job.count
+    view.used = job.used
     if job.state == "running" then
       view.crafts_ahead, view.eta_tick = craft_progress(job)
     else
@@ -359,6 +389,7 @@ local function describe(job)
     end
     view.position = job.position
     view.distance_walked = round(job.walked)
+    view.stopped_short = job.stopped_short
   end
   return view
 end
@@ -437,7 +468,8 @@ local function walk(params)
 end
 
 -- Move the body one tick along the job's route. Returns nil while it is
--- still on the way, "arrived" at the end of the route, or why it stopped.
+-- still on the way, "arrived" within `within` of the target or at the end of
+-- the route, or why it stopped.
 local function steer(character, job)
   local path = job.path
   if not path then
@@ -452,26 +484,46 @@ local function steer(character, job)
   end
   job.last_position = { x = position.x, y = position.y }
   job.position = point(position)
-
-  if distance(position, job.progress_position) > 0.05 then
-    job.progress_position = { x = position.x, y = position.y }
-    job.progress_tick = game.tick
-  elseif game.tick - job.progress_tick > STUCK_TICKS then
+  if distance(position, job.target) <= job.within then
     stop_body(character)
-    return "stuck: no progress for 2 seconds"
+    return "arrived"
   end
 
   local waypoint = path[job.waypoint]
   local last = job.waypoint == #path
   while not last and distance(position, waypoint) < WAYPOINT_REACHED do
     job.waypoint = job.waypoint + 1
+    job.closest = nil
     waypoint = path[job.waypoint]
     last = job.waypoint == #path
   end
-  if last and distance(position, waypoint) < ARRIVED then
+  local away = distance(position, waypoint)
+  if last and away < ARRIVED then
     stop_body(character)
     return "arrived"
   end
+
+  -- Progress is getting nearer the waypoint, so walking round and round one
+  -- isn't progress.
+  if away < (job.closest or math.huge) - PROGRESS then
+    job.closest = away
+    job.progress_tick = game.tick
+  else
+    local held = game.tick - job.progress_tick
+    if away < NEAR_ENOUGH and held >= SETTLE_TICKS then
+      if last then
+        stop_body(character)
+        return "arrived"
+      end
+      job.waypoint = job.waypoint + 1
+      job.closest = nil
+      waypoint = path[job.waypoint]
+    elseif held > STUCK_TICKS then
+      stop_body(character)
+      return STUCK
+    end
+  end
+
   local direction = direction_towards(position, waypoint)
   if direction ~= job.direction then
     job.direction = direction
@@ -484,6 +536,9 @@ local function step_walk(character, job)
   local outcome = steer(character, job)
   if outcome == "arrived" then
     finish(job, "done")
+  elseif outcome == STUCK then
+    local away = distance(character.position, job.target)
+    finish(job, "failed", { error = string.format("%s, %.1f tiles from the target", STUCK, away) })
   elseif outcome then
     finish(job, "failed", { error = outcome })
   end
@@ -494,10 +549,14 @@ end
 -- would route the character, from the agent and from the target: those
 -- where the character fits standing at the tile's centre (probed: the
 -- pathfinder won't route between two inserters, poles or furnaces standing
--- side by side, though the character fits between them). A fill that runs
--- out of tiles before ENCLOSED_MAX_TILES is closed in.
+-- side by side, though the character fits between them), plus a diagonal
+-- step between two obstacles that meet at a corner where the character fits
+-- at the corner point (probed on 2.1.24: the pathfinder steps between walls,
+-- poles, inserters and pipes that way, not between iron chests). A fill that
+-- runs out of tiles before ENCLOSED_MAX_TILES is closed in.
 local ENCLOSED_MAX_TILES = 1600
 local NEIGHBOURS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+local DIAGONALS = { { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } }
 
 -- What stops the character standing at a point: an entity it collides
 -- with, "water" (any tile it can't walk on), or nil when it fits there.
@@ -556,29 +615,51 @@ local function room_around(character, layers, from)
   end
   local seen = { [start[1] .. "," .. start[2]] = true }
   local free = { [start[1] .. "," .. start[2]] = true }
+  local blocked = {}
   local stack, tiles, bounds = { start }, 0, {}
+  -- Look at a tile not seen yet; false when it is off the explored map.
+  local function visit(i, j)
+    local key = i .. "," .. j
+    seen[key] = true
+    local p = tile_centre(i, j)
+    if not on_map(p) then
+      return false
+    end
+    local what = in_the_way(character, layers, p)
+    if what then
+      blocked[key] = true
+      bounds[#bounds + 1] = { what = what, at = p }
+    else
+      free[key] = true
+      stack[#stack + 1] = { i, j }
+    end
+    return true
+  end
   while #stack > 0 do
     local cell = table.remove(stack)
     tiles = tiles + 1
     if tiles > ENCLOSED_MAX_TILES then
       return false
     end
+    local ci, cj = cell[1], cell[2]
     for _, step in ipairs(NEIGHBOURS) do
-      local i, j = cell[1] + step[1], cell[2] + step[2]
-      local key = i .. "," .. j
-      if not seen[key] then
-        seen[key] = true
-        local p = tile_centre(i, j)
-        if not on_map(p) then
-          return false
-        end
-        local what = in_the_way(character, layers, p)
-        if what then
-          bounds[#bounds + 1] = { what = what, at = p }
-        else
-          free[key] = true
-          stack[#stack + 1] = { i, j }
-        end
+      local i, j = ci + step[1], cj + step[2]
+      if not seen[i .. "," .. j] and not visit(i, j) then
+        return false
+      end
+    end
+    -- With either tile beside a diagonal step free, the steps above get
+    -- there; with both blocked only the corner point between them can.
+    for _, step in ipairs(DIAGONALS) do
+      local i, j = ci + step[1], cj + step[2]
+      if
+        not seen[i .. "," .. j]
+        and blocked[i .. "," .. cj]
+        and blocked[ci .. "," .. j]
+        and not in_the_way(character, layers, { x = math.max(i, ci), y = math.max(j, cj) })
+        and not visit(i, j)
+      then
+        return false
       end
     end
   end
@@ -649,13 +730,21 @@ local function water_touches(character, layers, from, free)
   return false
 end
 
--- `line` says the route is a place_line job's walk to beside the line's far
--- end, a point the mod picked: the advice is about the line, not the walk.
-local function no_path_reason(character, target, line)
+-- The collision layers the character walks into.
+local function walk_layers(character)
   local layers = {}
   for layer in pairs(character.prototype.collision_mask.layers) do
     layers[#layers + 1] = layer
   end
+  return layers
+end
+
+-- `line` says the route is a place_line job's walk to beside the line's far
+-- end, a point the mod picked, so the advice names that walk, not a target.
+-- `unfinished` says belts are still to come, so the advice may be about the
+-- line itself; once it is all down, changing the line no longer helps.
+local function no_path_reason(character, target, line, unfinished)
+  local layers = walk_layers(character)
   local here = character.position
   local closed, room, bounds, free = room_around(character, layers, here)
   -- What stands at the target shows only on the explored map, as on a
@@ -694,7 +783,7 @@ local function no_path_reason(character, target, line)
       )
     end
   end
-  if inside and line then
+  if inside and line and unfinished then
     return string.format(
       "no path: the walk beside the line ends in %s; clear it, or end the line short of it",
       obstacle(inside, target)
@@ -723,6 +812,75 @@ local function no_path_reason(character, target, line)
   return "no path: nothing walkable reaches that point"
 end
 
+-- Whether a building just placed may have cut the room around it in two:
+-- it stops the character, and the free tiles in the ring around its
+-- footprint aren't one unbroken arc, so it joins up obstacles. A path that
+-- crossed its footprint can go round it otherwise. Only then is the agent's
+-- room filled, which takes far longer (about 65 ms for 1600 tiles).
+local function may_cut_room(character, layers, entity)
+  local blocks = false
+  local walks_into = character.prototype.collision_mask.layers
+  for layer in pairs(entity.prototype.collision_mask.layers) do
+    blocks = blocks or walks_into[layer] ~= nil
+  end
+  if not blocks then
+    return false
+  end
+  local box = entity.bounding_box
+  local left, top = math.floor(box.left_top.x), math.floor(box.left_top.y)
+  local right, bottom = math.ceil(box.right_bottom.x) - 1, math.ceil(box.right_bottom.y) - 1
+  -- The ring of tiles around the footprint, clockwise from its top left.
+  local ring = {}
+  for i = left - 1, right + 1 do
+    ring[#ring + 1] = { i, top - 1 }
+  end
+  for j = top, bottom + 1 do
+    ring[#ring + 1] = { right + 1, j }
+  end
+  for i = right, left - 1, -1 do
+    ring[#ring + 1] = { i, bottom + 1 }
+  end
+  for j = bottom, top, -1 do
+    ring[#ring + 1] = { left - 1, j }
+  end
+  local free = {}
+  for k, cell in ipairs(ring) do
+    free[k] = not in_the_way(character, layers, tile_centre(cell[1], cell[2]))
+  end
+  local arcs = 0
+  for k = 1, #ring do
+    if free[k] and not free[k == 1 and #ring or k - 1] then
+      arcs = arcs + 1
+    end
+  end
+  return arcs > 1
+end
+
+-- Why the agent can't walk anywhere now that a building is down, if that
+-- building closed the room it stands in: the fill `walk` explains a missing
+-- route with (decision 51) finds no way out, and the building is one of
+-- the room's walls.
+local function enclosed_by(character, entity)
+  local layers = walk_layers(character)
+  if not may_cut_room(character, layers, entity) then
+    return nil
+  end
+  local closed, room, bounds = room_around(character, layers, character.position)
+  if not (closed and bounds) then
+    return nil
+  end
+  for _, bound in ipairs(bounds) do
+    if bound.what == entity then
+      return string.format(
+        "you are enclosed: no walkable route leaves your position now (about %d tiles of room); mine this %s, or another building around you, to get out",
+        room,
+        entity.name
+      )
+    end
+  end
+  return nil
+end
+
 function M.on_path(event)
   local s = state()
   local job
@@ -745,11 +903,13 @@ function M.on_path(event)
     return
   end
   if not event.path then
-    local reason = no_path_reason(character, job.target, job.kind == "place_line")
+    local line = job.kind == "place_line"
+    local reason = no_path_reason(character, job.target, line, line and job.next_index <= job.tiles)
     if job.kind == "place_line" then
-      reason = string.format("%s; %s", reason, line_progress(job))
+      end_line(character, job, reason)
+    else
+      finish(job, "failed", { error = reason })
     end
-    finish(job, "failed", { error = reason })
     return
   end
   local path = {}
@@ -758,7 +918,7 @@ function M.on_path(event)
   end
   job.path = path
   job.waypoint = 1
-  job.progress_position = { x = character.position.x, y = character.position.y }
+  job.closest = nil
   job.progress_tick = game.tick
 end
 
@@ -998,6 +1158,19 @@ local STATUS_NAMES = {}
 for name, value in pairs(defines.entity_status) do
   STATUS_NAMES[value] = name
 end
+-- An entity's status as the icon over it shows it, or nil. The engine says
+-- `no_power` both for a machine on a network whose generators can't run it
+-- and for one connected to no generator: in no pole's supply area, or on
+-- poles with no generator. Probed on 2.1.24, a player sees a red lightning
+-- icon over the first and a plug icon over the second, so the second gets
+-- the engine's name for a generator that isn't plugged in.
+local function status_name(entity)
+  local status = entity.status
+  if status == defines.entity_status.no_power and not entity.is_connected_to_electric_network() then
+    return "not_plugged_in_electric_network"
+  end
+  return status and STATUS_NAMES[status]
+end
 local SILO_STATUS_NAMES = {}
 for name, value in pairs(defines.rocket_silo_status) do
   SILO_STATUS_NAMES[value] = name
@@ -1175,7 +1348,7 @@ local function entity_view(entity)
     type = entity.type,
     position = point(entity.position),
     direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
-    status = entity.status and STATUS_NAMES[entity.status] or nil,
+    status = status_name(entity),
     inventories = inventories_of(entity),
   }
   if CRAFTERS[entity.type] then
@@ -1529,6 +1702,9 @@ local function place(params)
   ---@cast entity LuaEntity
   local view = entity_view(entity)
   view.already_there = already or nil
+  if not already then
+    view.enclosed = enclosed_by(character, entity)
+  end
   return view
 end
 
@@ -1542,7 +1718,7 @@ local LINE_LANE = 1.5
 local LINE_MAX_SPACING = 64
 
 -- Place the line's next buildings, in order, while each is in build reach.
--- Returns false once the job has ended.
+-- Returns false once the job has failed.
 local function build_along(character, job)
   local prototype = prototypes.entity[job.entity_name]
   while job.next_index <= job.tiles do
@@ -1569,25 +1745,21 @@ local function build_along(character, job)
     end
     job.next_index = job.next_index + 1
   end
-  stop_body(character)
-  finish(job, "done")
-  return false
+  return true
 end
 
+-- The body walks on beside the line after the last building is down, so the
+-- job ends at the far end, where the next line or building usually goes.
 local function step_line(character, job)
   if not build_along(character, job) then
     return
   end
   local outcome = steer(character, job)
-  if outcome == "arrived" then
-    if not build_along(character, job) then
-      return
-    end
-    outcome = "the walk beside the line ended out of build reach of the next one"
+  if outcome == "arrived" and not build_along(character, job) then
+    return
   end
   if outcome then
-    stop_body(character)
-    finish(job, "failed", { error = string.format("%s; %s", outcome, line_progress(job)) })
+    end_line(character, job, outcome)
   end
 end
 
@@ -1830,12 +2002,12 @@ end
 -- `take` that finds nothing, what it is making and when the next one is
 -- done, or the status that holds it up.
 local function activity(entity)
-  local status = entity.status
+  local status = status_name(entity)
   if not status then
     return ""
   end
   local recipe = CRAFTERS[entity.type] and entity.get_recipe()
-  if recipe and status == defines.entity_status.working then
+  if recipe and status == "working" then
     local product = recipe.products[1]
     local ticks = (1 - entity.crafting_progress) * recipe.energy * 60 / entity.crafting_speed
     return string.format(
@@ -1844,7 +2016,7 @@ local function activity(entity)
       math.ceil(ticks)
     )
   end
-  return "; its status is " .. STATUS_NAMES[status]
+  return "; its status is " .. status
 end
 
 local function take(params)
@@ -2397,6 +2569,23 @@ local function missing_ingredients(character, recipe)
   return table.concat(parts, ", ")
 end
 
+-- What left an inventory between two looks at its contents, as a sorted
+-- list of {name, count}.
+local function items_gone(before, after)
+  local left = {}
+  for _, entry in ipairs(item_list(after)) do
+    left[entry.name] = entry.count
+  end
+  local gone = {}
+  for _, entry in ipairs(item_list(before)) do
+    local fewer = entry.count - (left[entry.name] or 0)
+    if fewer > 0 then
+      gone[#gone + 1] = { name = entry.name, count = fewer }
+    end
+  end
+  return gone
+end
+
 local function craft(params)
   local character = body()
   if type(params.recipe) ~= "string" then
@@ -2438,6 +2627,11 @@ local function craft(params)
   end
 
   count_completed_crafts(character)
+  -- The engine takes the ingredients at once, intermediates the agent
+  -- carries before it queues crafts of more, so the job says what it took.
+  local inventory = character.get_main_inventory()
+  ---@cast inventory LuaInventory
+  local before = inventory.get_contents()
   local started = character.begin_crafting({ recipe = params.recipe, count = count })
   if started == 0 then
     reject(string.format("the game would not start crafting %s", params.recipe))
@@ -2447,6 +2641,7 @@ local function craft(params)
   local job = new_job("craft", {
     recipe = params.recipe,
     count = started,
+    used = items_gone(before, inventory.get_contents()),
     done_at = s.crafts.completed + total_crafts(s.crafts.queue),
   })
   s.craft_jobs[#s.craft_jobs + 1] = job.id
@@ -2649,7 +2844,7 @@ local function observe(params)
         type = entity.type,
         position = point(entity.position),
         direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
-        status = MACHINES[entity.type] and entity.status and STATUS_NAMES[entity.status] or nil,
+        status = MACHINES[entity.type] and status_name(entity) or nil,
         distance = distance(here, entity.position),
         -- An item on the ground is an `item-on-ground`; this says which item.
         item = entity.type == "item-entity" and entity.stack.name or nil,

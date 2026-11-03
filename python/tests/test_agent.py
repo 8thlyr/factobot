@@ -351,6 +351,24 @@ def test_a_walk_that_gets_boxed_in_fails_as_stuck(world: World) -> None:
     assert "stuck" in stuck["error"]
 
 
+def test_a_walk_ends_beside_a_route_end_it_cannot_stand_on(world: World) -> None:
+    # Seed 1's rocks there: the pathfinder ends this route on a tile centre
+    # the character can't quite stand on, beside the huge rock it was told to
+    # come within 2 tiles of. In the 1-hour speedrun test of 2026-11-03 the
+    # walk circled that point for 60 s and was still running.
+    for name, x, y in (("huge-rock", 40, -33.625), ("big-rock", 50.0625, -31.0625)):
+        world.lua(f'game.surfaces[1].create_entity{{name="{name}", position={{{x}, {y}}}}}')
+    world.lua("storage.agent.character.teleport{49.62, -2.42}")
+
+    walk = world.agent.call("walk", {"x": 40, "y": -33.63, "within": 2})
+    done = run_until_done(world, walk["id"], 600)
+
+    assert done["state"] == "done"
+    assert done["distance_walked"] < 40
+    # It ends beside the rock, close enough to mine it.
+    assert world.agent.call("mine", {"x": 40, "y": -33.63})["state"] == "running"
+
+
 def ore_with_agent_at(world: World, gap: float) -> None:
     """An iron ore tile at (20.5, 0.5), the agent east of it with `gap` tiles
     between them, measured to the tile's collision box as the engine does."""
@@ -455,6 +473,22 @@ def test_crafts_finish_in_queue_order_at_their_craft_time(world: World) -> None:
     assert belts_done["state"] == "done"
     assert all(abs(estimate - belts_done["ended_tick"]) <= 1 for estimate in estimates)
     assert world.lua("storage.agent.character.get_item_count('transport-belt')") == 2
+
+
+def test_a_craft_says_what_it_took_from_the_inventory(world: World) -> None:
+    # Two belt crafts need two gears: the carried one goes first, and one
+    # more is crafted from two plates, as a player's craft takes them.
+    give(world, "iron-gear-wheel", 1)
+    give(world, "iron-plate", 5)
+
+    belts = world.agent.call("craft", {"recipe": "transport-belt", "count": 2})
+
+    assert belts["used"] == [
+        {"name": "iron-gear-wheel", "count": 1},
+        {"name": "iron-plate", "count": 4},
+    ]
+    assert job(world, belts["id"])["used"] == belts["used"]
+    assert world.agent.call("inventory")["inventory"] == [{"name": "iron-plate", "count": 1}]
 
 
 def test_a_craft_finished_just_before_a_0_2_0_save_still_counts(
@@ -748,10 +782,14 @@ def test_a_dragged_belt_line_goes_down_as_the_agent_runs_beside_it(world: World)
     assert "next" not in done
     assert directions(world, "transport-belt") == {"4": 31}  # defines.direction.east
     assert count(world, "transport-belt") == 9
-    # It walked until the last belt came into build reach, at running speed.
-    assert done["distance_walked"] > 15
+    # It walked on beside the line to its far end, at running speed: the
+    # lane runs 1.5 tiles beside the belts' edge, on the side the agent
+    # started on.
+    assert done["distance_walked"] > 25
     assert done["ended_tick"] - started >= done["distance_walked"] / RUNNING_SPEED
-    assert done["position"]["x"] > 15
+    x, y = done["position"]["x"], done["position"]["y"]
+    assert ((x - 30.5) ** 2 + (y + 1.4) ** 2) ** 0.5 <= 1
+    assert "stopped_short" not in done
 
     # Dragging over the same line again keeps what is there and uses nothing.
     world.lua("storage.agent.character.teleport{0, 0}")
@@ -790,6 +828,52 @@ def test_a_line_stops_where_the_items_run_out_or_something_is_in_the_way(world: 
     assert "placed 21 of 31" in blocked["error"]
     assert (blocked["already_there"], blocked["placed"]) == (12, 9)
     assert count(world, "pipe") == 21
+
+
+def test_a_line_whose_far_end_cannot_be_reached_says_how_far_short_the_agent_stopped(
+    world: World,
+) -> None:
+    # Walls close in the lane beside the far end, where the job walks to.
+    for x in range(2, 7):
+        for y in (-4, -1):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    for y in (-3, -2):
+        for x in (2, 6):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    give(world, "transport-belt", 5)
+
+    line = world.agent.call(
+        "place_line", {"item": "transport-belt", "x": 0.5, "y": 0.5, "to_x": 4.5, "to_y": 0.5}
+    )
+    done = run_until_done(world, line["id"], 600)
+
+    assert done["state"] == "done", done
+    assert done["placed"] == 5
+    assert done["stopped_short"].startswith(
+        "no path: the end of the walk beside the line is enclosed; "
+        "nothing walkable reaches it, blocked by stone-wall"
+    ), done
+    assert done["stopped_short"].endswith("; you are 4.5 tiles from the last one")
+
+
+def test_a_finished_line_whose_walk_has_no_path_gives_no_line_advice(world: World) -> None:
+    # Every belt is in build reach from the start, so the line is down
+    # before the walk beside the far end, here inside a building, finds no path.
+    world.lua("storage.agent.character.teleport{0, -1}")
+    give(world, "transport-belt", 5)
+    put(world, "assembling-machine-1", 4.5, -1.5)
+
+    line = world.agent.call(
+        "place_line", {"item": "transport-belt", "x": 0.5, "y": 0.5, "to_x": 4.5, "to_y": 0.5}
+    )
+    done = run_until_done(world, line["id"], 600)
+
+    assert done["state"] == "done", done
+    assert done["placed"] == 5
+    assert done["stopped_short"].startswith(
+        "no path: the target is in assembling-machine-1 at 4.5, -1.5; "
+    ), done
+    assert "end the line short" not in done["stopped_short"]
 
 
 def test_a_line_whose_walk_has_no_path_says_how_to_change_the_line(world: World) -> None:
@@ -879,6 +963,35 @@ def test_placing_a_building_overlapping_its_twin_is_blocked(world: World) -> Non
     assert "blocked by assembling-machine-1" in error
     assert count(world, "assembling-machine-1") == 1
     assert world.lua("game.surfaces[1].count_entities_filtered{name='assembling-machine-1'}") == 1
+
+
+def test_placing_a_building_that_shuts_the_agent_in_says_so(world: World) -> None:
+    # A one-tile corridor along y 0, between two rows of walls from x -5 to
+    # 4, closed by a wall at its west end and open at its east end.
+    for x in range(-5, 5):
+        for y in (-1, 1):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    put(world, "stone-wall", -4.5, 0.5)
+    world.lua("storage.agent.character.teleport{0.5, 0.5}")
+    give(world, "small-electric-pole", 2)
+
+    # A pole just past the corridor's end leaves a diagonal step between it
+    # and each row's last wall, which the pathfinder takes.
+    past_the_end = world.agent.call("place", {"item": "small-electric-pole", "x": 5.5, "y": 0.5})
+    assert "enclosed" not in past_the_end
+    out = run_until_done(world, world.agent.call("walk", {"x": 10.5, "y": 0.5})["id"], 600)
+    assert out["state"] == "done"
+
+    # A pole across the corridor, as in the speedrun test of 2026-11-03.
+    world.lua("storage.agent.character.teleport{0.5, 0.5}")
+    across = world.agent.call("place", {"item": "small-electric-pole", "x": 3.5, "y": 0.5})
+
+    assert across["enclosed"] == (
+        "you are enclosed: no walkable route leaves your position now (about 7 tiles of room); "
+        "mine this small-electric-pole, or another building around you, to get out"
+    )
+    shut_in = run_until_done(world, world.agent.call("walk", {"x": 10.5, "y": 0.5})["id"], 600)
+    assert "you are enclosed" in shut_in["error"]
 
 
 def test_a_furnace_smelts_what_the_agent_puts_in(world: World) -> None:
@@ -1333,6 +1446,45 @@ def test_a_pole_shows_what_its_network_asks_for_and_can_give(world: World) -> No
     assert machine["power"] == power
     # A pole with nothing on it: no demand, so no share of it met.
     assert lone["power"] == {"demand_kw": 0, "capacity_kw": 0}
+
+
+def test_a_machine_no_generator_reaches_shows_it_is_unplugged(world: World) -> None:
+    # The assembler east of the pole is in its supply area; the one west of
+    # it is 0.3 tiles outside, as the speedrun test's inserter was.
+    put(world, "small-electric-pole", 2.5, 0.5)
+    put(world, "assembling-machine-1", 5.5, 0.5)
+    put(world, "assembling-machine-1", -1.5, 0.5)
+    world.lua(
+        "for _, m in pairs(game.surfaces[1].find_entities_filtered{name = 'assembling-machine-1'}) "
+        "do m.set_recipe('iron-gear-wheel') end"
+    )
+
+    def statuses() -> dict[float, str]:
+        return {
+            e["position"]["x"]: e["status"]
+            for e in world.agent.call("observe")["entities"]
+            if e["name"] == "assembling-machine-1"
+        }
+
+    # With no generator on the pole, a player sees the plug icon over both.
+    world.run_ticks(60)
+    unplugged = "not_plugged_in_electric_network"
+    assert statuses() == {5.5: unplugged, -1.5: unplugged}
+
+    # A steam engine with no steam joins the pole's network: the machine on
+    # it now shows the lightning icon, the one outside still the plug.
+    put(world, "steam-engine", 2.5, -5.5)
+    put(world, "small-electric-pole", 2.5, -2.5)
+    world.run_ticks(60)
+
+    assert statuses() == {5.5: "no_power", -1.5: unplugged}
+    inside = world.agent.call("inspect", {"x": 5.5, "y": 0.5})
+    assert inside["status"] == "no_power"
+    assert inside["power"]["capacity_kw"] == 0
+    outside = world.agent.call("inspect", {"x": -1.5, "y": 0.5})
+    assert outside["status"] == unplugged
+    assert "power" not in outside
+    assert f"its status is {unplugged}" in rejected(world, "take", {"x": -1.5, "y": 0.5})
 
 
 def test_inspect_sees_32_tiles(world: World) -> None:
