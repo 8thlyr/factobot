@@ -110,6 +110,22 @@ def test_other_processes_are_invisible(world: World, tmp_path: Path) -> None:
     assert out.split() == ["0"]
 
 
+def test_agent_cannot_read_the_runners_stdin(world: World, tmp_path: Path) -> None:
+    # Run from a shell, the runner's stdin is the operator's terminal.
+    read, write = os.pipe()
+    os.write(write, b"operator input\n")
+    os.close(write)
+    saved = os.dup(0)
+    os.dup2(read, 0)
+    os.close(read)
+    try:
+        out = in_sandbox(world, tmp_path, "cat; echo end")
+    finally:
+        os.dup2(saved, 0)
+        os.close(saved)
+    assert out.split() == ["end"]
+
+
 @pytest.fixture
 def host_listeners() -> Iterator[tuple[str, int]]:
     """An abstract Unix socket and a localhost TCP port on the host, each answering 'host'."""

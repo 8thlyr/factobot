@@ -213,8 +213,14 @@ def start(
             block_fd=block_r,
             resolv_fd=resolv_r,
         )
+        # stdin is /dev/null: the agent must not read the operator's terminal.
         process = subprocess.Popen(
-            args, env=env, stdout=stdout, stderr=stderr, pass_fds=(info_w, block_r, resolv_r)
+            args,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=stdout,
+            stderr=stderr,
+            pass_fds=(info_w, block_r, resolv_r),
         )
         try:
             for fd in (info_w, block_r, resolv_r):
