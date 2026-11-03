@@ -1,5 +1,6 @@
 """The playtest harness stops the agent and cleans up its sandbox home even when
-a harness call fails mid-run, and takes back only a genuine login refresh."""
+a harness call fails mid-run, never starts it on a milestone already reached,
+and takes back only a genuine login refresh."""
 
 from __future__ import annotations
 
@@ -97,6 +98,55 @@ def test_agent_is_stopped_and_home_removed_when_harness_call_raises(
 
     assert processes_named(agent_name) == []
     assert list(homes.iterdir()) == []
+
+
+class ReachedWorld:
+    """A world, say from a save, that reached red science before this run."""
+
+    game_port = 0
+
+    def __init__(self, socket: Path) -> None:
+        self.agent_socket = socket
+
+    def milestones(self) -> dict[str, Any]:
+        return {
+            "tick": 90000,
+            "packs": [{"name": "automation-science-pack", "first_automated_research": 54321}],
+        }
+
+    def calls(self) -> list[dict[str, Any]]:
+        return []
+
+
+def test_until_refuses_a_milestone_the_world_already_reached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = tmp_path / "agent-started"
+    agent = tmp_path / "agent"
+    agent.write_text(f"#!/bin/sh\ntouch {started}\n")
+    agent.chmod(0o755)
+    monkeypatch.setattr(playtest, "find_fac", lambda: tmp_path / "fac")
+
+    @contextmanager
+    def start_world(**_: Any) -> Iterator[ReachedWorld]:
+        yield ReachedWorld(tmp_path / "agent.sock")
+
+    monkeypatch.setattr(playtest, "start_world", start_world)
+
+    with pytest.raises(ValueError, match="already reached automation-science-pack at tick 54321"):
+        playtest.run_playtest(
+            "task",
+            tmp_path / "out",
+            command=[os.fspath(agent), "{prompt}"],
+            seed=1,
+            camera=False,
+            timeout=5,
+            until="automation-science-pack",
+            save=tmp_path / "save.zip",
+        )
+
+    assert not started.exists()
+    assert not (tmp_path / "out" / "summary.json").exists()
 
 
 GIVEN = {
