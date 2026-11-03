@@ -310,6 +310,46 @@ def test_a_stop_ends_the_run_without_a_resume(
     assert json.loads((out / "summary.json").read_text())["stopped"] is True
 
 
+def test_a_stop_while_the_resumed_agent_starts_keeps_the_earlier_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rocket_world: Path
+) -> None:
+    out = rocket_world
+    monkeypatch.setattr(RocketWorld, "launch_at_run", None)
+    agent = fake_agent(tmp_path, "quitter", play_from=99)
+    stop = threading.Event()
+    real_start = playtest.sandbox.start
+    starts = 0
+
+    # The stop signal reaches the sandbox as it starts the resumed agent, which
+    # makes the start fail.
+    def start(*args: Any, **kwargs: Any) -> Any:
+        nonlocal starts
+        starts += 1
+        if starts == 2:
+            stop.set()
+            raise RuntimeError("bwrap failed: killed")
+        return real_start(*args, **kwargs)
+
+    monkeypatch.setattr(playtest.sandbox, "start", start)
+    summary = playtest.run_playtest(
+        "Launch a rocket.",
+        out,
+        command=[os.fspath(agent), "{prompt}"],
+        seed=1,
+        camera=False,
+        timeout=120,
+        until="rocket",
+        stop=stop,
+    )
+
+    assert summary["stopped"] is True
+    assert len(summary["resumes"]) == 1
+    assert summary["fac_calls"] == 3
+    assert summary["fac_errors"] == 1
+    assert summary["methods"] == ["observe", "walk"]
+    assert summary["response_bytes"]["total"] == 89
+
+
 def test_a_claude_login_refreshed_during_the_run_goes_back_to_the_host(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rocket_world: Path
 ) -> None:

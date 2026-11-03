@@ -606,6 +606,9 @@ def _run(
                     harness.finish()
                 except Exception as err:
                     print(f"harness cleanup failed: {err}", file=sys.stderr, flush=True)
+                # Also when the loop raised, as a stop during a resumed agent's
+                # sandbox start does: the agents before it made calls.
+                agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
             try:
                 milestones = progress.poll()
             except (OSError, FactobotError):
@@ -615,7 +618,6 @@ def _run(
                     raise
                 stopped = True
                 milestones = progress.milestones
-            agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
     except (OSError, FactobotError, RuntimeError):
         # systemctl stop and Ctrl-C signal the daemon and the sandbox too, so a stop
         # can make start_world (RuntimeError: the daemon exited before it was
