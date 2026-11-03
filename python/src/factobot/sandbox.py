@@ -10,25 +10,39 @@ rules have to hold it. Inside it the agent finds:
 - `/opt/agent/bin/`: the harness binary;
 - `/home/agent`: a throwaway home holding only what the harness needs to
   authenticate, with the empty working directory `/home/agent/work`;
-- `/usr` and `/etc` read-only, a private `/tmp`, `/dev` and `/proc`, and the
-  host's network, so the harness can reach its model API.
+- `/usr` and `/etc` read-only, a private `/tmp`, `/dev` and `/proc`, and a
+  network of its own that slirp4netns connects to the internet, so the
+  harness can reach its model API.
 
 Everything else is absent: the repository and its worktrees, the run
 directory with the config, call log and dev socket, `/run/user`, the rest of
 `$HOME`, and the host's processes (`--unshare-pid` gives the sandbox its own
-`/proc`, so the server's command line is not visible).
+`/proc`, so the server's command line is not visible). The sandbox's own
+network namespace hides the host's abstract Unix sockets (an X server's among
+them), and slirp4netns's `--disable-host-loopback` keeps the host's
+localhost services out of reach.
 """
 
 from __future__ import annotations
 
+import fcntl
+import json
 import os
 import shlex
 import shutil
 import subprocess
-from collections.abc import Sequence
+import tempfile
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
+from typing import IO, Any
 
 BWRAP = "/usr/bin/bwrap"
+SLIRP4NETNS = "/usr/bin/slirp4netns"
+# slirp4netns forwards DNS sent to this address to the host's resolver.
+RESOLV_CONF = "nameserver 10.0.2.3\n"
+# ioctl on a namespace fd that returns an fd for the user namespace owning it.
+NS_GET_USERNS = 0xB701
 HOME = "/home/agent"
 WORKDIR = f"{HOME}/work"
 SOCKET_DIR = "/run/factobot"
@@ -87,6 +101,9 @@ def bwrap_command(
     wrapper_dir: Path,
     binaries: dict[str, Path],
     expose: Sequence[Path] = (),
+    info_fd: int,
+    block_fd: int,
+    resolv_fd: int,
 ) -> list[str]:
     """The bwrap invocation that runs `command` in the sandbox.
 
@@ -94,14 +111,19 @@ def bwrap_command(
     socket only) read-only at SOCKET_DIR, `wrapper_dir` at FAC_BIN, the real
     `fac` at FAC_REAL, and each of `binaries` at AGENT_BIN/<name>. `expose`
     adds host paths read-only at the same path, for a custom harness that needs
-    more than one file.
+    more than one file. bwrap writes the sandbox's pid to `info_fd`, waits for
+    a byte on `block_fd` before it runs `command`, and reads the sandbox's
+    resolv.conf from `resolv_fd`; `start` drives all three.
     """
     args = [
         BWRAP,
         "--unshare-all",
-        "--share-net",
         "--die-with-parent",
         "--new-session",
+        "--info-fd",
+        str(info_fd),
+        "--block-fd",
+        str(block_fd),
         "--ro-bind",
         "/usr",
         "/usr",
@@ -127,10 +149,10 @@ def bwrap_command(
         "/var/tmp",
         "--tmpfs",
         "/run",
-        # systemd-resolved's stub resolv.conf lives here; /etc/resolv.conf links to it.
-        "--ro-bind-try",
-        "/run/systemd/resolve",
-        "/run/systemd/resolve",
+        # /etc/resolv.conf may link into /run (systemd-resolved's stub); bind at its target.
+        "--ro-bind-data",
+        str(resolv_fd),
+        os.path.realpath("/etc/resolv.conf"),
         "--ro-bind",
         os.fspath(socket_dir),
         SOCKET_DIR,
@@ -147,6 +169,145 @@ def bwrap_command(
         args += ["--ro-bind", os.fspath(path), os.fspath(path)]
     args += ["--bind", os.fspath(home), HOME, "--chdir", WORKDIR, "--", *command]
     return args
+
+
+@contextmanager
+def start(
+    command: list[str],
+    *,
+    env: dict[str, str],
+    stdout: int | IO[Any] | None,
+    stderr: int | IO[Any] | None = subprocess.STDOUT,
+    home: Path,
+    socket_dir: Path,
+    fac: Path,
+    wrapper_dir: Path,
+    binaries: dict[str, Path],
+    expose: Sequence[Path] = (),
+) -> Iterator[subprocess.Popen[bytes]]:
+    """Run `command` in the sandbox with a network of its own; yields the bwrap process.
+
+    The sandbox gets its own network namespace, so the host's abstract Unix
+    sockets and loopback stay out of reach; slirp4netns gives it outbound
+    internet with `--disable-host-loopback`. The command runs only once the
+    network is up, and the bwrap process is killed if it is still running
+    when the block exits.
+    """
+    if not Path(SLIRP4NETNS).exists():
+        raise SystemExit(f"the sandbox's network needs slirp4netns; install it ({SLIRP4NETNS})")
+    with _Pipes() as pipes, tempfile.TemporaryFile() as log:
+        info_r, info_w = pipes.pipe()
+        block_r, block_w = pipes.pipe()
+        resolv_r, resolv_w = pipes.pipe()
+        os.write(resolv_w, RESOLV_CONF.encode())
+        pipes.close(resolv_w)
+        args = bwrap_command(
+            command,
+            home=home,
+            socket_dir=socket_dir,
+            fac=fac,
+            wrapper_dir=wrapper_dir,
+            binaries=binaries,
+            expose=expose,
+            info_fd=info_w,
+            block_fd=block_r,
+            resolv_fd=resolv_r,
+        )
+        process = subprocess.Popen(
+            args, env=env, stdout=stdout, stderr=stderr, pass_fds=(info_w, block_r, resolv_r)
+        )
+        try:
+            for fd in (info_w, block_r, resolv_r):
+                pipes.close(fd)
+            text = pipes.read_all(info_r)
+            if not text:
+                raise RuntimeError(f"bwrap failed to start the sandbox (exit {process.wait()})")
+            child = json.loads(text)["child-pid"]
+            # bwrap soon moves the child into a nested user namespace with no
+            # capabilities, so join the one that owns the network namespace.
+            netns = pipes.add(os.open(f"/proc/{child}/ns/net", os.O_RDONLY))
+            userns = pipes.add(fcntl.ioctl(netns, NS_GET_USERNS))
+            exit_r, exit_w = pipes.pipe()
+            ready_r, ready_w = pipes.pipe()
+            slirp = subprocess.Popen(
+                [
+                    SLIRP4NETNS,
+                    "--configure",
+                    "--mtu=65520",
+                    "--disable-host-loopback",
+                    "--netns-type=path",
+                    "--userns-path",
+                    f"/proc/self/fd/{userns}",
+                    "--exit-fd",
+                    str(exit_r),
+                    "--ready-fd",
+                    str(ready_w),
+                    f"/proc/self/fd/{netns}",
+                    "tap0",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                pass_fds=(exit_r, ready_w, netns, userns),
+            )
+            try:
+                for fd in (exit_r, ready_w, netns, userns):
+                    pipes.close(fd)
+                if os.read(ready_r, 1) != b"1":
+                    slirp.wait()
+                    log.seek(0)
+                    raise RuntimeError(
+                        "slirp4netns could not give the sandbox a network: "
+                        + log.read().decode(errors="replace").strip()
+                    )
+                os.write(block_w, b"1")
+                pipes.close(block_w)
+                yield process
+            finally:
+                # Closing the exit fd stops slirp4netns.
+                pipes.close(exit_w)
+                try:
+                    slirp.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    slirp.kill()
+                    slirp.wait()
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+
+
+class _Pipes:
+    """File descriptors `start` still holds; each is closed once, at the latest on exit."""
+
+    def __init__(self) -> None:
+        self.open: set[int] = set()
+
+    def add(self, fd: int) -> int:
+        self.open.add(fd)
+        return fd
+
+    def pipe(self) -> tuple[int, int]:
+        read, write = os.pipe()
+        self.open |= {read, write}
+        return read, write
+
+    def close(self, fd: int) -> None:
+        if fd in self.open:
+            self.open.remove(fd)
+            os.close(fd)
+
+    def read_all(self, fd: int) -> str:
+        self.open.remove(fd)
+        with os.fdopen(fd) as stream:
+            return stream.read()
+
+    def __enter__(self) -> _Pipes:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        for fd in list(self.open):
+            self.close(fd)
 
 
 def base_env() -> dict[str, str]:

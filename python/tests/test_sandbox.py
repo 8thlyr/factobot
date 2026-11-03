@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
+import socket
 import subprocess
 import tempfile
+import threading
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -35,19 +39,20 @@ def in_sandbox(world: World, tmp_path: Path, script: str) -> str:
     home = tmp_path / "home"
     (home / "work").mkdir(parents=True)
     sandbox.write_wrapper(tmp_path / "bin")
-    command = sandbox.bwrap_command(
+    with sandbox.start(
         ["/bin/sh", "-c", script],
+        env=sandbox.base_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         home=home,
         socket_dir=world.agent_socket.parent,
         fac=find_fac().absolute(),
         wrapper_dir=tmp_path / "bin",
         binaries={},
-    )
-    done = subprocess.run(
-        command, env=sandbox.base_env(), capture_output=True, text=True, timeout=60
-    )
-    assert done.returncode == 0, done.stderr
-    return done.stdout
+    ) as process:
+        stdout, stderr = process.communicate(timeout=60)
+    assert process.returncode == 0, stderr.decode()
+    return stdout.decode()
 
 
 def test_agent_reaches_the_game_through_fac(world: World, tmp_path: Path) -> None:
@@ -101,3 +106,64 @@ def test_other_processes_are_invisible(world: World, tmp_path: Path) -> None:
     )
     assert "daemon visible" not in out
     assert out.split() == ["0"]
+
+
+@pytest.fixture
+def host_listeners() -> Iterator[tuple[str, int]]:
+    """An abstract Unix socket and a localhost TCP port on the host, each answering 'host'."""
+    abstract = f"factobot-probe-{uuid.uuid4().hex}"
+    unix = socket.socket(socket.AF_UNIX)
+    unix.bind(b"\0" + abstract.encode())
+    tcp = socket.socket()
+    tcp.bind(("127.0.0.1", 0))
+    listeners = [unix, tcp]
+
+    def serve(listener: socket.socket) -> None:
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            with conn:
+                conn.sendall(b"host")
+
+    for listener in listeners:
+        listener.listen()
+        threading.Thread(target=serve, args=(listener,), daemon=True).start()
+    try:
+        yield abstract, tcp.getsockname()[1]
+    finally:
+        for listener in listeners:
+            listener.close()
+
+
+def test_host_sockets_and_localhost_are_unreachable(
+    world: World, tmp_path: Path, host_listeners: tuple[str, int]
+) -> None:
+    # An X server (the camera's Xvfb) and other local services listen on these.
+    abstract, port = host_listeners
+    probe = (
+        "import socket\n"
+        f"for family, address in ((socket.AF_UNIX, b'\\0{abstract}'),"
+        f" (socket.AF_INET, ('127.0.0.1', {port})), (socket.AF_INET, ('10.0.2.2', {port}))):\n"
+        "    s = socket.socket(family)\n"
+        "    s.settimeout(5)\n"
+        "    try:\n"
+        "        s.connect(address)\n"
+        "        print('reached', address, s.recv(16))\n"
+        "    except OSError:\n"
+        "        print('refused')\n"
+    )
+    out = in_sandbox(world, tmp_path, f"python3 -c {shlex.quote(probe)}")
+    assert out.split() == ["refused"] * 3
+
+
+def test_agent_reaches_the_internet(world: World, tmp_path: Path) -> None:
+    # The harness needs DNS and outbound HTTPS for its model API.
+    out = in_sandbox(
+        world,
+        tmp_path,
+        "python3 -c \"import socket; socket.create_connection(('api.anthropic.com', 443), 10); "
+        "print('connected')\"",
+    )
+    assert out.split() == ["connected"]

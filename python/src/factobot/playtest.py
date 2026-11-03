@@ -243,25 +243,23 @@ def _run(
     ) as world:
         if listen is not None:
             print(f"watch with: fac watch {listen}:{world.game_port}", file=sys.stderr, flush=True)
-        command = sandbox.bwrap_command(
-            harness.command,
-            home=state / "home",
-            socket_dir=world.agent_socket.parent,
-            fac=find_fac().absolute(),
-            wrapper_dir=state / "bin",
-            binaries=harness.binaries,
-            expose=harness.expose,
-        )
         if until is not None:
             _milestone_tick(world.milestones(), until)  # fail now on an unknown pack
         reached: int | None = None
-        with transcript.open("w") as out:
-            agent = subprocess.Popen(
-                command,
+        with (
+            transcript.open("w") as out,
+            sandbox.start(
+                harness.command,
                 env={**sandbox.base_env(), **harness.env},
                 stdout=out,
-                stderr=subprocess.STDOUT,
-            )
+                home=state / "home",
+                socket_dir=world.agent_socket.parent,
+                fac=find_fac().absolute(),
+                wrapper_dir=state / "bin",
+                binaries=harness.binaries,
+                expose=harness.expose,
+            ) as agent,
+        ):
             # --timeout limits the agent's own run, so world boot and setup don't count.
             deadline = time.monotonic() + timeout
             # Stop the agent however the loop ends, including when a harness call raises,
