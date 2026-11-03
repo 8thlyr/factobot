@@ -736,23 +736,28 @@ def _harness_report(
 ) -> tuple[int | None, float | None, str | None]:
     """Turns, dollar cost and final answer, as far as the harness itself reports them.
 
-    Claude Code's `result` event carries all three, once per process: a run
-    with resumes adds up its turns and cost (a process that was stopped wrote
-    no result, so its share is missing). omp's last assistant message is its
-    answer; its turns and cost stay unknown rather than estimated, and so does
-    everything for a harness this does not know.
+    Claude Code's `result` event carries all three, once per process. A run
+    with resumes adds up the turns, which each result counts for its own
+    process only, but not the cost: a resumed session's `total_cost_usd`
+    already includes its earlier spend, so the last result of each session
+    holds that session's total. A process that was stopped wrote no result,
+    so its turns and its spend since the session's previous result are
+    missing. omp's last assistant message is its answer; its turns and cost
+    stay unknown rather than estimated, and so does everything for a harness
+    this does not know.
     """
     if name == "claude":
         results = [event for event in events if event.get("type") == "result"]
         if not results:
             return None, None, None
         turns = [r["num_turns"] for r in results if isinstance(r.get("num_turns"), int)]
-        costs = [
-            r["total_cost_usd"] for r in results if isinstance(r.get("total_cost_usd"), int | float)
-        ]
+        session_costs: dict[Any, float] = {}
+        for r in results:
+            if isinstance(r.get("total_cost_usd"), int | float):
+                session_costs[r.get("session_id")] = r["total_cost_usd"]
         return (
             sum(turns) if turns else None,
-            sum(costs) if costs else None,
+            sum(session_costs.values()) if session_costs else None,
             results[-1].get("result"),
         )
     if name == "omp":

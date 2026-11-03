@@ -493,3 +493,15 @@ def test_agent_cannot_plant_a_login_on_the_host(
 ) -> None:
     host = return_login(tmp_path, sandbox_login, link=link)
     assert host == {"claudeAiOauth": GIVEN, "other": 1}
+
+
+def test_resumed_claude_session_cost_is_not_counted_twice() -> None:
+    # Claude Code's total_cost_usd after --resume includes the session's
+    # earlier spend; num_turns counts the resumed process only.
+    events = [
+        {"type": "result", "session_id": "s", "num_turns": 3, "total_cost_usd": 1.0},
+        {"type": "result", "session_id": "s", "num_turns": 2, "total_cost_usd": 1.5},
+        {"type": "result", "session_id": "t", "num_turns": 1, "total_cost_usd": 0.25},
+    ]
+    turns, cost, _ = playtest._harness_report("claude", events)
+    assert (turns, cost) == (6, 1.75)
