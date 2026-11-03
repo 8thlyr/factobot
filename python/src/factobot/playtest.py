@@ -85,6 +85,7 @@ def run_playtest(
     setup: str | None = None,
     listen: str | None = None,
     until: str | None = None,
+    save: Path | None = None,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     # The agent works in an empty directory outside any project, so neither
@@ -99,7 +100,12 @@ def run_playtest(
         transcript = out_dir / "transcript.jsonl"
         started = time.monotonic()
         with start_world(
-            seed=seed, camera=camera, setup=setup, run_dir=out_dir / "world", listen=listen
+            seed=None if save else seed,
+            save=save,
+            camera=camera,
+            setup=setup,
+            run_dir=out_dir / "world",
+            listen=listen,
         ) as world:
             if listen is not None:
                 print(
@@ -116,7 +122,15 @@ def run_playtest(
                 raise FileNotFoundError("claude (Claude Code) is not on PATH")
             command = [claude, "-p", PREAMBLE + task, "--model", model, *CLAUDE_FLAGS]
             if until is not None:
-                _milestone_tick(world.milestones(), until)  # fail now on an unknown pack
+                # Fails now on an unknown pack. A save keeps its milestone ticks, so one
+                # that already reached the milestone would stop the agent on the first
+                # poll and report a success this run never earned.
+                already = _milestone_tick(world.milestones(), until)
+                if already is not None:
+                    raise ValueError(
+                        f"the world already reached {until} at tick {already}; "
+                        "--until needs a milestone the run has yet to reach"
+                    )
             reached: int | None = None
             with transcript.open("w") as out:
                 agent = subprocess.Popen(
@@ -164,7 +178,9 @@ def run_playtest(
     summary = {
         "task": task.strip().splitlines()[0] if task.strip() else "",
         "model": model,
-        "seed": seed,
+        # A save brings its own map; --seed generated nothing in that run.
+        "seed": None if save else seed,
+        "save": os.fspath(save.absolute()) if save else None,
         "exit_code": exit_code,
         "timed_out": exit_code is None and reached is None,
         "wall_seconds": round(time.monotonic() - started, 1),
@@ -210,11 +226,14 @@ def _json_or_none(line: str) -> dict[str, Any] | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m factobot.playtest",
-        description="Run Claude Code against a fresh world with only the fac CLI.",
+        description="Run Claude Code against a fresh world, or a copy of a save, with only "
+        "the fac CLI.",
         epilog="Examples:\n"
         "  python -m factobot.playtest playtests/smoke.md --model sonnet\n"
         "  python -m factobot.playtest playtests/red-science.md --model opus \\\n"
-        "      --until automation-science-pack --timeout 36000 --listen $(tailscale ip -4)",
+        "      --until automation-science-pack --timeout 36000 --listen $(tailscale ip -4)\n"
+        "  python -m factobot.playtest playtests/keep-going.md --model opus \\\n"
+        "      --save target/playtests/red-science-20261102-230056/world/save.zip",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
@@ -247,7 +266,14 @@ def main(argv: list[str] | None = None) -> int:
         "--until",
         metavar="PACK",
         help="stop the agent once labs research with a machine-made PACK, "
-        "e.g. automation-science-pack; success then means the harness saw it",
+        "e.g. automation-science-pack; success then means the harness saw it. Refused when "
+        "the world (say a --save) has already reached it",
+    )
+    parser.add_argument(
+        "--save",
+        type=Path,
+        help="start from a copy of this save instead of a new map from --seed, e.g. the "
+        "world/save.zip a finished run leaves behind",
     )
     args = parser.parse_args(argv)
 
@@ -265,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
         setup=setup_file.read_text() if setup_file.exists() else None,
         listen=args.listen,
         until=args.until,
+        save=args.save,
     )
     print(json.dumps(summary, indent=2))
     if args.until is not None:
