@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -99,14 +100,13 @@ def claude_harness(prompt: str, model: str, home: Path) -> Harness:
     login = json.loads(host_file.read_text()).get("claudeAiOauth") if host_file.exists() else None
     if not login:
         raise SystemExit(f"Claude Code has no login in {host_file}; run `claude` and log in")
-    sandbox_file = home / ".claude" / ".credentials.json"
-    _write_private(sandbox_file, {"claudeAiOauth": login})
+    _write_private(home / ".claude" / ".credentials.json", {"claudeAiOauth": login})
     return Harness(
         name="claude",
         command=[f"{sandbox.AGENT_BIN}/claude", "-p", prompt, "--model", model, *CLAUDE_FLAGS],
         binaries={"claude": sandbox.resolve_binary("claude")},
         env={"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
-        finish=lambda: _return_refreshed_login(host_file, login, sandbox_file),
+        finish=lambda: _return_refreshed_login(host_file, login, home),
     )
 
 
@@ -360,19 +360,52 @@ def _write_private(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value))
 
 
-def _return_refreshed_login(host_file: Path, given: dict[str, Any], sandbox_file: Path) -> None:
+# What a refresh changes in Claude Code's `claudeAiOauth` login, and the type each must have.
+REFRESHED_FIELDS = {
+    "accessToken": str,
+    "refreshToken": str,
+    "expiresAt": int,
+    "refreshTokenExpiresAt": int,
+}
+
+
+def _return_refreshed_login(host_file: Path, given: dict[str, Any], home: Path) -> None:
     """Hand a login Claude Code refreshed inside the sandbox back to the host.
 
     A long run outlives the access token (about 8 hours), and refreshing it
     may retire the refresh token the host still holds. If the host's login is
     still the one the sandbox got, the refreshed one replaces it; if the host
     refreshed meanwhile, the host's stays.
+
+    The agent can write anything in its home, so the file is read without
+    following symlinks, and only the token fields a refresh changes come back,
+    each with its expected type, and only when the access token expires later
+    than the one given. Every other field stays the host's.
     """
+    text = _read_without_symlinks(home, ".claude", ".credentials.json")
     try:
-        refreshed = json.loads(sandbox_file.read_text()).get("claudeAiOauth")
-    except (OSError, json.JSONDecodeError):
+        stored = json.loads(text) if text is not None else None
+    except json.JSONDecodeError:
+        stored = None
+    refreshed = stored.get("claudeAiOauth") if isinstance(stored, dict) else None
+    if not isinstance(refreshed, dict) or refreshed == given:
         return
-    if not refreshed or refreshed == given:
+    tokens = {
+        key: refreshed[key]
+        for key, kind in REFRESHED_FIELDS.items()
+        if type(refreshed.get(key)) is kind and refreshed[key]
+    }
+    expires = given.get("expiresAt")
+    if (
+        not {"accessToken", "refreshToken", "expiresAt"} <= tokens.keys()
+        or not isinstance(expires, int)
+        or tokens["expiresAt"] <= expires
+    ):
+        print(
+            f"Claude Code's login in the sandbox is not a refresh of the one it got; "
+            f"kept {host_file}",
+            file=sys.stderr,
+        )
         return
     host = json.loads(host_file.read_text())
     if host.get("claudeAiOauth") != given:
@@ -382,10 +415,34 @@ def _return_refreshed_login(host_file: Path, given: dict[str, Any], sandbox_file
             file=sys.stderr,
         )
         return
-    host["claudeAiOauth"] = refreshed
+    host["claudeAiOauth"] = {**given, **tokens}
     staged = host_file.with_name(host_file.name + ".factobot")
     _write_private(staged, host)
     os.replace(staged, host_file)
+
+
+def _read_without_symlinks(root: Path, *parts: str, limit: int = 1 << 20) -> str | None:
+    """The text of the regular file `root/parts...`, or None if any part is a symlink or missing."""
+    # O_NONBLOCK so a FIFO in place of the file cannot hang the harness.
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    fd = os.open(root, flags | os.O_DIRECTORY)
+    try:
+        for i, part in enumerate(parts):
+            last = i == len(parts) - 1
+            try:
+                child = os.open(part, flags | (0 if last else os.O_DIRECTORY), dir_fd=fd)
+            except OSError:
+                return None
+            os.close(fd)
+            fd = child
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        data = os.read(fd, limit + 1)
+    finally:
+        os.close(fd)
+    if len(data) > limit:
+        return None
+    return data.decode(errors="replace")
 
 
 def _milestone_tick(milestones: dict[str, Any], pack: str) -> int | None:

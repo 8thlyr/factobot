@@ -1,8 +1,9 @@
 """The playtest harness stops the agent and cleans up its sandbox home even when
-a harness call fails mid-run."""
+a harness call fails mid-run, and takes back only a genuine login refresh."""
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import time
@@ -96,3 +97,67 @@ def test_agent_is_stopped_and_home_removed_when_harness_call_raises(
 
     assert processes_named(agent_name) == []
     assert list(homes.iterdir()) == []
+
+
+GIVEN = {
+    "accessToken": "a1",
+    "refreshToken": "r1",
+    "expiresAt": 1000,
+    "scopes": ["user:inference"],
+    "subscriptionType": "max",
+}
+
+
+def return_login(tmp_path: Path, sandbox_login: Any, *, link: bool = False) -> dict[str, Any]:
+    """The host's credentials file after the agent left `sandbox_login` in its home."""
+    host_file = tmp_path / "host" / ".credentials.json"
+    host_file.parent.mkdir()
+    host_file.write_text(json.dumps({"claudeAiOauth": GIVEN, "other": 1}))
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    sandbox_file = home / ".claude" / ".credentials.json"
+    if link:
+        # The agent points its credentials at a host file it hopes holds another login.
+        target = tmp_path / "elsewhere.json"
+        target.write_text(json.dumps({"claudeAiOauth": sandbox_login}))
+        sandbox_file.symlink_to(target)
+    else:
+        sandbox_file.write_text(json.dumps({"claudeAiOauth": sandbox_login}))
+    playtest._return_refreshed_login(host_file, GIVEN, home)
+    return json.loads(host_file.read_text())
+
+
+def test_refreshed_login_returns_its_tokens_only(tmp_path: Path) -> None:
+    refreshed = {
+        **GIVEN,
+        "accessToken": "a2",
+        "refreshToken": "r2",
+        "expiresAt": 2000,
+        "subscriptionType": "free",
+    }
+    host = return_login(tmp_path, refreshed)
+    assert host == {
+        "claudeAiOauth": {**GIVEN, "accessToken": "a2", "refreshToken": "r2", "expiresAt": 2000},
+        "other": 1,
+    }
+
+
+REFRESH = {**GIVEN, "accessToken": "a2", "refreshToken": "r2", "expiresAt": 2000}
+
+
+@pytest.mark.parametrize(
+    ("sandbox_login", "link"),
+    [
+        ("garbage-from-agent", False),
+        ({**REFRESH, "accessToken": 5}, False),
+        ({**REFRESH, "refreshToken": ""}, False),
+        ({**REFRESH, "expiresAt": 1000}, False),
+        (REFRESH, True),
+    ],
+    ids=["not-a-login", "wrong-type", "empty-token", "not-newer", "symlink"],
+)
+def test_agent_cannot_plant_a_login_on_the_host(
+    tmp_path: Path, sandbox_login: Any, link: bool
+) -> None:
+    host = return_login(tmp_path, sandbox_login, link=link)
+    assert host == {"claudeAiOauth": GIVEN, "other": 1}
