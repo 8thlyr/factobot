@@ -219,7 +219,12 @@ def test_host_lan_and_tailnet_addresses_are_unreachable(world: World, tmp_path: 
     assert out.split() == ["refused"] * len(addresses)
 
 
-@pytest.mark.parametrize("cidr", sandbox.BLOCKED_RANGES)
+# Listed here rather than read from sandbox.BLOCKED_RANGES, so a range dropped
+# there still has its case here, and fails.
+@pytest.mark.parametrize(
+    "cidr",
+    ["10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"],
+)
 def test_each_blocked_range_is_unreachable(world: World, tmp_path: Path, cidr: str) -> None:
     # An address in the range that is not the host's, which a route of its own
     # blocks anyway. Without the range's route slirp4netns would forward the
