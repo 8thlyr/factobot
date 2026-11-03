@@ -1025,6 +1025,19 @@ local STATUS_NAMES = {}
 for name, value in pairs(defines.entity_status) do
   STATUS_NAMES[value] = name
 end
+-- An entity's status as the icon over it shows it, or nil. The engine says
+-- `no_power` both for a machine on a network whose generators can't run it
+-- and for one connected to no generator: in no pole's supply area, or on
+-- poles with no generator. Probed on 2.1.24, a player sees a red lightning
+-- icon over the first and a plug icon over the second, so the second gets
+-- the engine's name for a generator that isn't plugged in.
+local function status_name(entity)
+  local status = entity.status
+  if status == defines.entity_status.no_power and not entity.is_connected_to_electric_network() then
+    return "not_plugged_in_electric_network"
+  end
+  return status and STATUS_NAMES[status]
+end
 local SILO_STATUS_NAMES = {}
 for name, value in pairs(defines.rocket_silo_status) do
   SILO_STATUS_NAMES[value] = name
@@ -1156,7 +1169,7 @@ local function entity_view(entity)
     type = entity.type,
     position = point(entity.position),
     direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
-    status = entity.status and STATUS_NAMES[entity.status] or nil,
+    status = status_name(entity),
     inventories = inventories_of(entity),
   }
   if CRAFTERS[entity.type] then
@@ -1786,12 +1799,12 @@ end
 -- `take` that finds nothing, what it is making and when the next one is
 -- done, or the status that holds it up.
 local function activity(entity)
-  local status = entity.status
+  local status = status_name(entity)
   if not status then
     return ""
   end
   local recipe = CRAFTERS[entity.type] and entity.get_recipe()
-  if recipe and status == defines.entity_status.working then
+  if recipe and status == "working" then
     local product = recipe.products[1]
     local ticks = (1 - entity.crafting_progress) * recipe.energy * 60 / entity.crafting_speed
     return string.format(
@@ -1800,7 +1813,7 @@ local function activity(entity)
       math.ceil(ticks)
     )
   end
-  return "; its status is " .. STATUS_NAMES[status]
+  return "; its status is " .. status
 end
 
 local function take(params)
@@ -2569,7 +2582,7 @@ local function observe(params)
         type = entity.type,
         position = point(entity.position),
         direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
-        status = MACHINES[entity.type] and entity.status and STATUS_NAMES[entity.status] or nil,
+        status = MACHINES[entity.type] and status_name(entity) or nil,
         distance = distance(here, entity.position),
         -- An item on the ground is an `item-on-ground`; this says which item.
         item = entity.type == "item-entity" and entity.stack.name or nil,

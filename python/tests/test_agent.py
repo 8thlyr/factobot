@@ -1172,6 +1172,45 @@ def test_a_pole_shows_what_its_network_asks_for_and_can_give(world: World) -> No
     assert lone["power"] == {"demand_kw": 0, "capacity_kw": 0}
 
 
+def test_a_machine_no_generator_reaches_shows_it_is_unplugged(world: World) -> None:
+    # The assembler east of the pole is in its supply area; the one west of
+    # it is 0.3 tiles outside, as the speedrun test's inserter was.
+    put(world, "small-electric-pole", 2.5, 0.5)
+    put(world, "assembling-machine-1", 5.5, 0.5)
+    put(world, "assembling-machine-1", -1.5, 0.5)
+    world.lua(
+        "for _, m in pairs(game.surfaces[1].find_entities_filtered{name = 'assembling-machine-1'}) "
+        "do m.set_recipe('iron-gear-wheel') end"
+    )
+
+    def statuses() -> dict[float, str]:
+        return {
+            e["position"]["x"]: e["status"]
+            for e in world.agent.call("observe")["entities"]
+            if e["name"] == "assembling-machine-1"
+        }
+
+    # With no generator on the pole, a player sees the plug icon over both.
+    world.run_ticks(60)
+    unplugged = "not_plugged_in_electric_network"
+    assert statuses() == {5.5: unplugged, -1.5: unplugged}
+
+    # A steam engine with no steam joins the pole's network: the machine on
+    # it now shows the lightning icon, the one outside still the plug.
+    put(world, "steam-engine", 2.5, -5.5)
+    put(world, "small-electric-pole", 2.5, -2.5)
+    world.run_ticks(60)
+
+    assert statuses() == {5.5: "no_power", -1.5: unplugged}
+    inside = world.agent.call("inspect", {"x": 5.5, "y": 0.5})
+    assert inside["status"] == "no_power"
+    assert inside["power"]["capacity_kw"] == 0
+    outside = world.agent.call("inspect", {"x": -1.5, "y": 0.5})
+    assert outside["status"] == unplugged
+    assert "power" not in outside
+    assert f"its status is {unplugged}" in rejected(world, "take", {"x": -1.5, "y": 0.5})
+
+
 def test_inspect_sees_32_tiles(world: World) -> None:
     put(world, "wooden-chest", 31.5, 0.5)
     put(world, "wooden-chest", 32.5, 0.5)

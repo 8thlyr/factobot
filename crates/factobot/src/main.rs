@@ -44,8 +44,10 @@ enum Command {
     /// crafting queue, running jobs, the nearest 50 things (fish in the
     /// water among them), resources and water. Machines show the status
     /// their icon shows (working, no_fuel, no_power, no_ingredients,
-    /// full_output, ...); a straight belt run is one entry from its first
-    /// tile to its last.
+    /// full_output, ...): not_plugged_in_electric_network means it is in no
+    /// pole's supply area or its poles have no generator, and no_power that
+    /// the generators can't run it.
+    /// A straight belt run is one entry from its first tile to its last.
     #[command(
         after_help = "Examples:\n  fac observe\n  fac observe --radius 24\n\nFor just your items, `fac inventory` is shorter."
     )]
