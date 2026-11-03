@@ -334,7 +334,7 @@ Oil products are shown as fluid amounts. "Crude eq." solves oil for that item al
 | **All (joint oil solve)** | **247,591** | **188,862** | **19,667** | **19,092** | **531,581** | **696,803** |
 | Plus fuel `[INFERENCE]` | | | | +20k furnace coal (steel furnaces), +58.5k boiler coal | | +7.8M water as steam |
 
-Intermediate counts for the whole path: 247,491 iron plates, 188,862 copper plates, 22,550 steel, 142,236 cables, 76,035 green circuits, 14,092 advanced circuits, 1,867 processing units, 19,092 plastic, 18,521 gears, 8,000 rails, 7,867 pipes, 3,883 engines, 533 electric engines, 2,000 LDS, 1,000 rocket fuel (10,000 solid fuel), 667 batteries, 333 robot frames, 533 electric furnaces and 533 productivity modules (both eaten by purple packs), 5,833 bricks, 100 concrete crafts (1,000 concrete).
+Intermediate counts for the whole path: 247,491 iron plates, 188,862 copper plates, 22,550 steel, 284,472 cables (142,236 crafts), 76,035 green circuits, 14,092 advanced circuits, 1,867 processing units, 38,184 plastic bars (19,092 crafts), 18,521 gears, 16,000 rails (8,000 crafts), 7,867 pipes, 3,883 engines, 533 electric engines, 2,000 LDS, 1,000 rocket fuel (10,000 solid fuel), 667 batteries, 333 robot frames, 533 electric furnaces and 533 productivity modules (both eaten by purple packs), 5,833 bricks, 100 concrete crafts (1,000 concrete).
 
 Machine-seconds for the whole path at real machine speeds: AM2 621,766; steel furnace 887,899; electric drill 1,107,481 (ore plus furnace and boiler coal); chemical plant 56,086; refinery 26,579; pumpjack 53,158 (at 10/s); lab 224,425; silo 300. **Total W ≈ 2.98M machine-seconds.**
 
