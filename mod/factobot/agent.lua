@@ -2420,7 +2420,8 @@ end
 local RESEARCH_QUEUE_MAX = 7
 
 -- With no technology named, what is being researched and what can be.
--- Naming one adds it to the end of the research queue, as clicking it does;
+-- Naming one adds it to the end of the research queue, as clicking it does,
+-- behind any prerequisites not yet researched or queued;
 -- `cancel` takes it out of the queue, and the engine drops with it the
 -- technologies queued behind it (probed); `show` describes it without
 -- touching the queue. Changing the queue returns the queue alone.
@@ -2470,23 +2471,48 @@ local function research(params)
       )
     )
   end
-  local missing = missing_prerequisites(tech, queued)
-  if #missing > 0 then
-    reject(
-      string.format("%s needs %s researched or queued first", name, table.concat(missing, ", "))
-    )
+  -- Like the tech screen, queue the missing prerequisites first, each after
+  -- its own, then the technology; all of them or none.
+  local order = still_needed(tech, queued)
+  for _, needed in ipairs(order) do
+    local needed_trigger = force.technologies[needed].prototype.research_trigger
+    if needed_trigger then
+      reject(
+        string.format(
+          "%s needs %s, which is not researched in labs; it unlocks when you %s",
+          name,
+          needed,
+          trigger_text(needed_trigger)
+        )
+      )
+    end
   end
-  if #(force.research_queue or {}) >= RESEARCH_QUEUE_MAX then
+  order[#order + 1] = name
+  local free = RESEARCH_QUEUE_MAX - #(force.research_queue or {})
+  if #order > free then
     reject(
       string.format(
-        "the research queue holds at most %d technologies and is full; queue %s once one finishes",
+        "queueing %s takes %d slot%s (%s) but the research queue holds at most %d technologies and has %d free; nothing was queued",
+        name,
+        #order,
+        #order == 1 and "" or "s",
+        table.concat(order, ", "),
         RESEARCH_QUEUE_MAX,
-        name
+        free
       )
     )
   end
-  if not force.add_research(tech) then
-    reject("the research queue would not take " .. name)
+  -- The engine can still refuse one, a disabled technology for one; put the
+  -- queue back as it was so a refusal queues nothing.
+  local before = {}
+  for _, queued_tech in pairs(force.research_queue or {}) do
+    before[#before + 1] = queued_tech.name
+  end
+  for _, needed in ipairs(order) do
+    if not force.add_research(needed) then
+      force.research_queue = before
+      reject("the research queue would not take " .. needed .. "; nothing was queued")
+    end
   end
   return queue_view(force)
 end
