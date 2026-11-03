@@ -122,7 +122,15 @@ def run_playtest(
                 raise FileNotFoundError("claude (Claude Code) is not on PATH")
             command = [claude, "-p", PREAMBLE + task, "--model", model, *CLAUDE_FLAGS]
             if until is not None:
-                _milestone_tick(world.milestones(), until)  # fail now on an unknown pack
+                # Fails now on an unknown pack. A save keeps its milestone ticks, so one
+                # that already reached the milestone would stop the agent on the first
+                # poll and report a success this run never earned.
+                already = _milestone_tick(world.milestones(), until)
+                if already is not None:
+                    raise ValueError(
+                        f"the world already reached {until} at tick {already}; "
+                        "--until needs a milestone the run has yet to reach"
+                    )
             reached: int | None = None
             with transcript.open("w") as out:
                 agent = subprocess.Popen(
@@ -258,7 +266,8 @@ def main(argv: list[str] | None = None) -> int:
         "--until",
         metavar="PACK",
         help="stop the agent once labs research with a machine-made PACK, "
-        "e.g. automation-science-pack; success then means the harness saw it",
+        "e.g. automation-science-pack; success then means the harness saw it. Refused when "
+        "the world (say a --save) has already reached it",
     )
     parser.add_argument(
         "--save",
