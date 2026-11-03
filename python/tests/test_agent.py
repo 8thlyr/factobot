@@ -194,6 +194,36 @@ def test_a_walk_into_a_building_in_the_agents_own_room_names_the_building(
     assert "enclosed" not in failed["error"]
 
 
+def test_a_walk_into_water_in_the_agents_own_room_names_the_water(world: World) -> None:
+    for d in range(-3, 4):
+        for x, y in ((d, -3), (d, 3), (-3, d), (3, d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    world.lua(
+        "local t = {} for x = 1, 2 do for y = 1, 2 do "
+        "t[#t + 1] = {name = 'water', position = {x, y}} end end "
+        "for x = 10, 11 do for y = 0, 1 do "
+        "t[#t + 1] = {name = 'water', position = {x, y}} end end "
+        "game.surfaces[1].set_tiles(t)"
+    )
+
+    # Tile 2, 2 touches no free tile of the room, only the pond's other tiles.
+    walk = world.agent.call("walk", {"x": 2.5, "y": 2.5, "within": 0})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert failed["error"] == (
+        "no path: the target is in water at 2.5, 2.5; walk to a point beside it, "
+        "or walk with a larger within"
+    )
+
+    # Water outside the walls is still beyond the room.
+    walk = world.agent.call("walk", {"x": 10.5, "y": 0.5, "within": 0})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert "you are enclosed" in failed["error"]
+
+
 def test_a_walk_into_a_building_says_so(world: World) -> None:
     put(world, "assembling-machine-1", 10.5, 0.5)
 

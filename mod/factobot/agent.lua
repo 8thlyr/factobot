@@ -549,6 +549,36 @@ local function nearest_bound(bounds, to)
   return best
 end
 
+-- Whether the water at a tile is one body with water bounding a room: the
+-- fill runs through water from the tile until it meets the room's free
+-- tiles, or gives up past ENCLOSED_MAX_TILES.
+local function water_touches(character, layers, from, free)
+  local start = { math.floor(from.x), math.floor(from.y) }
+  local seen = { [start[1] .. "," .. start[2]] = true }
+  local stack, tiles = { start }, 0
+  while #stack > 0 do
+    local cell = table.remove(stack)
+    tiles = tiles + 1
+    if tiles > ENCLOSED_MAX_TILES then
+      return false
+    end
+    for _, step in ipairs(NEIGHBOURS) do
+      local i, j = cell[1] + step[1], cell[2] + step[2]
+      local key = i .. "," .. j
+      if free[key] then
+        return true
+      end
+      if not seen[key] then
+        seen[key] = true
+        if in_the_way(character, layers, tile_centre(i, j)) == "water" then
+          stack[#stack + 1] = { i, j }
+        end
+      end
+    end
+  end
+  return false
+end
+
 local function no_path_reason(character, target)
   local layers = {}
   for layer in pairs(character.prototype.collision_mask.layers) do
@@ -565,7 +595,9 @@ local function no_path_reason(character, target)
     -- A target in the agent's own room, or in something bounding it, needs
     -- no way out.
     local reachable = free and free[math.floor(target.x) .. "," .. math.floor(target.y)]
-    if inside and inside ~= "water" and not reachable then
+    if inside == "water" and not reachable then
+      reachable = water_touches(character, layers, target, free)
+    elseif inside and not reachable then
       for _, bound in ipairs(bounds or {}) do
         if bound.what == inside then
           reachable = true
