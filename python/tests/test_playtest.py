@@ -596,22 +596,38 @@ GIVEN = {
 }
 
 
-def return_login(tmp_path: Path, sandbox_login: Any, *, how: str = "file") -> dict[str, Any]:
-    """The host's credentials file after the agent left `sandbox_login` in its home,
-    written there as `how` says."""
+def return_login(
+    tmp_path: Path, sandbox_login: Any, *, how: str = "file", host_login: Any = GIVEN
+) -> dict[str, Any]:
+    """The host's credentials file, which holds `host_login` when the run ends, after
+    the agent left `sandbox_login` in its home, written there as `how` says."""
     host_file = tmp_path / "host" / ".credentials.json"
     host_file.parent.mkdir()
-    host_file.write_text(json.dumps({"claudeAiOauth": GIVEN, "other": 1}))
+    host_file.write_text(json.dumps({"claudeAiOauth": host_login, "other": 1}))
     home = tmp_path / "home"
-    (home / ".claude").mkdir(parents=True)
+    home.mkdir()
+    text = json.dumps({"claudeAiOauth": sandbox_login})
+    if how == "symlinked-dir":
+        # The agent points its .claude directory at one elsewhere on the host.
+        (tmp_path / "elsewhere").mkdir()
+        (home / ".claude").symlink_to(tmp_path / "elsewhere")
+    else:
+        (home / ".claude").mkdir()
     sandbox_file = home / ".claude" / ".credentials.json"
     if how == "symlink":
         # The agent points its credentials at a host file it hopes holds another login.
         target = tmp_path / "elsewhere.json"
-        target.write_text(json.dumps({"claudeAiOauth": sandbox_login}))
+        target.write_text(text)
         sandbox_file.symlink_to(target)
+    elif how == "fifo":
+        # Read without O_NONBLOCK, a FIFO would hang the runner.
+        os.mkfifo(sandbox_file)
+    elif how == "too-big":
+        sandbox_file.write_text(text + " " * (1 << 20))
+    elif how == "unparseable":
+        sandbox_file.write_text(text[:-1])
     else:
-        sandbox_file.write_text(json.dumps({"claudeAiOauth": sandbox_login}))
+        sandbox_file.write_text(text)
     if how == "unreadable-home":
         home.chmod(0)
     try:
@@ -647,15 +663,39 @@ REFRESH = {**GIVEN, "accessToken": "a2", "refreshToken": "r2", "expiresAt": 2000
         ({**REFRESH, "refreshToken": ""}, "file"),
         ({**REFRESH, "expiresAt": 1000}, "file"),
         (REFRESH, "symlink"),
+        (REFRESH, "symlinked-dir"),
+        (REFRESH, "fifo"),
+        (REFRESH, "too-big"),
+        (REFRESH, "unparseable"),
         (REFRESH, "unreadable-home"),
     ],
-    ids=["not-a-login", "wrong-type", "empty-token", "not-newer", "symlink", "unreadable-home"],
+    ids=[
+        "not-a-login",
+        "wrong-type",
+        "empty-token",
+        "not-newer",
+        "symlink",
+        "symlinked-dir",
+        "fifo",
+        "too-big",
+        "unparseable",
+        "unreadable-home",
+    ],
 )
 def test_agent_cannot_plant_a_login_on_the_host(
     tmp_path: Path, sandbox_login: Any, how: str
 ) -> None:
     host = return_login(tmp_path, sandbox_login, how=how)
     assert host == {"claudeAiOauth": GIVEN, "other": 1}
+
+
+def test_a_login_the_host_refreshed_meanwhile_is_kept(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    host_refresh = {**GIVEN, "accessToken": "a3", "refreshToken": "r3", "expiresAt": 3000}
+    host = return_login(tmp_path, REFRESH, host_login=host_refresh)
+    assert host == {"claudeAiOauth": host_refresh, "other": 1}
+    assert "kept the host's" in capsys.readouterr().err
 
 
 def test_resumed_claude_session_cost_is_not_counted_twice() -> None:
