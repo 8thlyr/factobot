@@ -177,6 +177,8 @@ def run_playtest(
     if not Path(sandbox.BWRAP).exists():
         raise SystemExit(f"playtests run agents in bubblewrap; install it ({sandbox.BWRAP})")
     out_dir.mkdir(parents=True, exist_ok=True)
+    # agentview orders runs by this file's mtime: when the run started.
+    (out_dir / "started").touch()
     # The agent's home and its `fac` wrapper live outside the run directory,
     # which the agent must not see, and are deleted afterwards because the
     # home holds a copy of the harness's login.

@@ -206,14 +206,16 @@ class View:
 
 
 def newest_run(root: Path) -> Path:
-    # A run directory exists from the moment the playtest starts, while the
-    # world is still booting; its transcript appears only once the agent
-    # starts. Pick the newest directory, not the newest transcript, so a run
-    # that is still booting is not passed over for the previous one.
-    runs = sorted(
-        (path for path in root.glob("*/") if path.is_dir()),
-        key=lambda path: path.stat().st_mtime,
-    )
+    # The run that started last. playtest.py touches `started` as a run
+    # begins and never again, so its mtime is the start time; the directory's
+    # own mtime moves whenever a file appears in it (the transcript, the
+    # summary), so it cannot order runs that overlap or were cut short.
+    # Directories from before the marker existed fall back to their mtime.
+    def started(path: Path) -> float:
+        marker = path / "started"
+        return (marker if marker.exists() else path).stat().st_mtime
+
+    runs = sorted((path for path in root.glob("*/") if path.is_dir()), key=started)
     if not runs:
         raise SystemExit(f"no playtest runs under {root}")
     return runs[-1]
@@ -243,7 +245,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     run = args.run or newest_run(Path("target/playtests"))
-    if not run.is_dir():
+    # playtest.py makes world/ as the run starts and transcript.jsonl once the
+    # agent starts; a directory with neither is not a run and never will be.
+    if not run.is_dir() or not ((run / "world").is_dir() or (run / "transcript.jsonl").exists()):
         raise SystemExit(f"{run} is not a playtest run directory")
     if args.no_follow and not (run / "transcript.jsonl").exists():
         raise SystemExit(f"{run} has no transcript.jsonl")
