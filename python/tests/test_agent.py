@@ -1029,9 +1029,14 @@ def test_take_picks_items_off_a_belt_in_reach(world: World) -> None:
     east(world, "transport-belt", 3.5, 0.5)
     east(world, "underground-belt", 4.5, 0.5, ", type='input'")
     east(world, "transport-belt", 11.5, 0.5)
+    east(world, "splitter", 3.5, 3)
     on_lane(world, "transport-belt", 3.5, 0.5, 1, "iron-plate", 3)
     on_lane(world, "transport-belt", 3.5, 0.5, 2, "copper-plate", 2)
     on_lane(world, "underground-belt", 4.5, 0.5, 1, "coal", 1)
+    on_lane(world, "underground-belt", 4.5, 0.5, 3, "coal", 1)
+    # A splitter has eight lines; items on its later ones are taken too.
+    on_lane(world, "splitter", 3.5, 3, 4, "copper-plate", 1)
+    on_lane(world, "splitter", 3.5, 3, 8, "iron-plate", 1)
     on_lane(world, "transport-belt", 11.5, 0.5, 1, "iron-plate", 2)
 
     # A full inventory takes nothing and leaves the plates on the belt.
@@ -1061,7 +1066,15 @@ def test_take_picks_items_off_a_belt_in_reach(world: World) -> None:
     assert count(world, "copper-plate") == 2
     assert "transport-belt has nothing on it" in rejected(world, "take", {"x": 3.5, "y": 0.5})
     assert "has no coal on it" in rejected(world, "take", {"x": 3.5, "y": 0.5, "item": "coal"})
-    assert world.agent.call("take", {"x": 4.5, "y": 0.5})["taken"] == [{"name": "coal", "count": 1}]
+    assert world.agent.call("take", {"x": 4.5, "y": 0.5})["taken"] == [{"name": "coal", "count": 2}]
+    took = world.agent.call("take", {"x": 3.5, "y": 3})
+    assert took["taken"] == [
+        {"name": "copper-plate", "count": 1},
+        {"name": "iron-plate", "count": 1},
+    ]
+    assert took["entity"]["lanes"] == {"left": [], "right": []}
+    assert count(world, "iron-plate") == 4
+    assert count(world, "copper-plate") == 3
 
     # Out of reach: its box edge is over 10 tiles away. The plates stay.
     assert "you can reach 10.0" in rejected(world, "take", {"x": 11.5, "y": 0.5})
@@ -1070,7 +1083,7 @@ def test_take_picks_items_off_a_belt_in_reach(world: World) -> None:
         ".get_transport_line(1).get_item_count('iron-plate')"
     )
     assert plates == 2
-    assert count(world, "iron-plate") == 3
+    assert count(world, "iron-plate") == 4
 
 
 def test_a_drill_feeds_the_furnace_it_faces(world: World) -> None:
