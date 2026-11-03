@@ -120,7 +120,7 @@ Burner counts by guide:
 
 Applying the opening to the agent:
 - **Rocks first.** A huge rock takes 6 s to hand-mine (3 s / speed 0.5) and yields 24 to 50 stone plus 24 to 50 coal. A big rock takes 4 s for 20 stone (`fd:decorative/decoratives.lua`, character `mining_speed = 0.5` in `fd:entity/entities.lua`). Two or three huge rocks supply the whole burner phase's stone and early coal for about 10 actions. Ore takes 2 s per unit by hand, trees 1.1 s for 4 wood.
-- **Far fewer burners.** Each burner drill is 4 actions: place drill, place furnace, fuel the drill, fuel the furnace. 44 burners would be 150+ actions, 38 min at `t_a` = 15 s. Runners refuel by dragging the cursor; the agent pays one action per refuel. Use 6 to 8 burner pairs on iron, 2 on copper and one self-feeding pair on coal. Get electricity and electric drills fast instead `[INFERENCE]`.
+- **Far fewer burners.** Each burner drill is 4 actions: place drill, place furnace, fuel the drill, fuel the furnace. 44 burners would be about 176 actions, 44 min at `t_a` = 15 s. Runners refuel by dragging the cursor; the agent pays one action per refuel. Use 6 to 8 burner pairs on iron, 2 on copper and one self-feeding pair on coal. Get electricity and electric drills fast instead `[INFERENCE]`.
 - **Copy Zaspar's 2.x layout trick.** Put assemblers and labs right next to the furnace column. Inserters then pull plates out of furnaces and feed packs into labs, with no belts.
 - **Hand-craft only 10 red packs** for Automation (10 × 10 s). Later packs should come from assemblers (milestone rule, §Summary 11).
 
