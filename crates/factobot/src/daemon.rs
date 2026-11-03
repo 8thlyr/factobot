@@ -229,7 +229,12 @@ pub async fn run(config: ServerConfig, viewers: Viewers, sockets: Sockets) -> Re
 
     remove_sockets();
     if outcome.is_ok() {
-        eprintln!("factobot daemon stopping: saving the world");
+        // Not `eprintln!`: on a hung-up terminal the write fails with EIO,
+        // and the panic would skip the save and kill the server.
+        let _ = writeln!(
+            std::io::stderr(),
+            "factobot daemon stopping: saving the world"
+        );
     }
     state.game.lock().await.stop().await?;
     outcome
