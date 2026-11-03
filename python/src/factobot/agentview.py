@@ -232,7 +232,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m factobot.agentview",
         description="Follow a playtest agent: its messages, the fac commands it runs and "
-        "their results, each line prefixed with the game tick. Ctrl+C stops watching; "
+        "their results, each line prefixed with the game tick and cut to the terminal's "
+        "width (not cut when stdout is not a terminal). Ctrl+C stops watching; "
         "the run goes on.",
         epilog="Example: python -m factobot.agentview target/playtests/red-science-20261102-230056",
     )
@@ -263,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     view = View(
         sys.stdout,
         color=sys.stdout.isatty() and "NO_COLOR" not in os.environ,
-        width=shutil.get_terminal_size().columns,
+        width=shutil.get_terminal_size().columns if sys.stdout.isatty() else sys.maxsize,
         result_lines=args.result_lines,
     )
     view.line(BOLD, f"watching {run}")
