@@ -67,7 +67,10 @@ c.teleport{0, 0}
 c.clear_items_inside()
 local f = game.forces.player
 f.research_queue = {}
-for _, tech in pairs(f.technologies) do tech.researched = false end
+for _, tech in pairs(f.technologies) do
+  tech.researched = false
+  tech.enabled = tech.prototype.enabled
+end
 f.reset_technology_effects()
 f.get_item_production_statistics(game.surfaces[1]).clear()
 storage.milestones = nil
