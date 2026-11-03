@@ -41,9 +41,14 @@ enum Command {
     #[command(after_help = "Examples:\n  fac status\n  fac status | jq .result.game.tick")]
     Status,
     /// What the agent sees around itself: position, reach, inventory,
-    /// crafting queue, running jobs, nearby entities (fish in the water
-    /// among them), resources and water.
-    #[command(after_help = "Examples:\n  fac observe\n  fac observe --radius 24")]
+    /// crafting queue, running jobs, the nearest 50 things (fish in the
+    /// water among them), resources and water. Machines show the status
+    /// their icon shows (working, no_fuel, no_power, no_ingredients,
+    /// full_output, ...); a straight belt run is one entry from its first
+    /// tile to its last.
+    #[command(
+        after_help = "Examples:\n  fac observe\n  fac observe --radius 24\n\nFor just your items, `fac inventory` is shorter."
+    )]
     Observe {
         /// How far to look, in tiles (1 to 32).
         #[arg(long, default_value_t = 10.0, value_parser = parse_finite)]
@@ -82,9 +87,10 @@ enum Command {
     /// water (5 raw-fish), one of your buildings (it comes back to your
     /// inventory with what it holds), or an item on the ground. It must be
     /// in reach: see `reach` in `fac observe`. Resources, trees and rocks
-    /// need `mine` reach; fish, buildings and items `interact` reach.
+    /// need `mine` reach (2.7 tiles to their edge), so walk up to them with
+    /// `--within 2` first; fish, buildings and items need `interact` reach.
     #[command(
-        after_help = "Examples:\n  fac mine -74.5,-6.5 --count 10 --wait\n  fac mine 11.3,-58.6            # a tree: mines it down\n  fac mine 58.1,1.8 --wait        # a fish from `fac observe`\n  fac mine 3,4 --wait             # pick up your stone furnace\n\nA new walk or mine replaces the running one."
+        after_help = "Examples:\n  fac walk 11.3,-58.6 --within 2 --wait\n  fac mine 11.3,-58.6            # a tree: mines it down\n  fac mine -74.5,-6.5 --count 10 --wait\n  fac mine 58.1,1.8 --wait        # a fish from `fac observe`\n  fac mine 3,4 --wait             # pick up your stone furnace\n\nA new walk or mine replaces the running one."
     )]
     Mine {
         /// Position as X,Y.
@@ -98,8 +104,9 @@ enum Command {
         wait: WaitArg,
     },
     /// Hand-craft items. Ingredients leave the inventory at once; missing
-    /// intermediates are crafted first. Crafting runs alongside walking
-    /// and mining.
+    /// intermediates are crafted first. The job's `eta_tick` says when it
+    /// should be done. Crafting runs alongside walking and mining, so you
+    /// can walk and build while it runs instead of waiting for it.
     #[command(
         after_help = "Examples:\n  fac craft iron-gear-wheel --count 4\n  fac craft stone-furnace --wait"
     )]
@@ -125,7 +132,9 @@ enum Command {
     #[command(after_help = "Examples:\n  fac cancel 3")]
     Cancel { id: u64 },
     /// Place a building from your inventory, within build reach. It snaps to
-    /// the tile grid; the result shows where it went.
+    /// the tile grid; the result shows where it went. If the same building
+    /// already stands there facing the same way, nothing is used up and the
+    /// result says `already_there`; facing another way, rotate it instead.
     #[command(
         after_help = "Examples:\n  fac place stone-furnace 3,4\n  fac place burner-mining-drill -70,-6 --direction south\n  fac place transport-belt 5.5,0.5 --direction east\n  fac place underground-belt 6.5,0.5 --direction east                     # entrance\n  fac place underground-belt 10.5,0.5 --direction east --belt-type output # exit\n\nUnderground belts: give the entrance and the exit the same --direction, the\nway items travel (both east above, for items moving east), and put the exit\nfurther along that way with at most 4 tiles between them (underground-belt;\nfast and express go further). The result shows `underground` (input or\noutput) and, once the pair joins, `paired_with`: the other end. Don't rotate\nan end to make an exit: rotating turns it into the other kind facing the\nopposite way, which doesn't join the entrance."
     )]
@@ -152,7 +161,7 @@ enum Command {
     /// parts' ingredients and a rocket's payload into a rocket silo. The
     /// building takes only what it can use.
     #[command(
-        after_help = "Examples:\n  fac insert 3,4 coal --count 5\n  fac insert 3,4 iron-ore        # all you carry\n  fac insert 12.5,0.5 productivity-module --count 4\n  fac insert 12.5,0.5 raw-fish --count 1   # the rocket's payload"
+        after_help = "Examples:\n  fac insert 3,4 coal 5\n  fac insert 3,4 coal --count 5   # the same\n  fac insert 3,4 iron-ore         # all you carry\n  fac insert 12.5,0.5 productivity-module 4\n  fac insert 12.5,0.5 raw-fish 1  # the rocket's payload"
     )]
     Insert {
         /// Position as X,Y.
@@ -160,15 +169,19 @@ enum Command {
         at: (f64, f64),
         /// Item name, e.g. coal.
         item: String,
+        /// How many (default: all you carry); the same as --count.
+        #[arg(value_name = "COUNT", conflicts_with = "count")]
+        how_many: Option<u32>,
         /// How many (default: all you carry).
         #[arg(long)]
         count: Option<u32>,
     },
     /// Take items out of a building in reach. With no item, takes what it
     /// made: a furnace's or assembler's output, a chest's contents, or a
-    /// burnt fuel's leftovers.
+    /// burnt fuel's leftovers. If there is nothing, the error says what the
+    /// machine is doing: when its next item is done, or what it lacks.
     #[command(
-        after_help = "Examples:\n  fac take 3,4                    # the plates a furnace made\n  fac take 3,4 coal --count 2     # any item, from any slot"
+        after_help = "Examples:\n  fac take 3,4                    # the plates a furnace made\n  fac take 3,4 coal 2             # any item, from any slot\n  fac take 3,4 coal --count 2     # the same"
     )]
     Take {
         /// Position as X,Y.
@@ -176,6 +189,9 @@ enum Command {
         at: (f64, f64),
         /// Item name (default: everything in its output).
         item: Option<String>,
+        /// At most this many; the same as --count. Needs an item before it.
+        #[arg(value_name = "COUNT", conflicts_with = "count")]
+        how_many: Option<u32>,
         /// At most this many.
         #[arg(long)]
         count: Option<u32>,
@@ -499,17 +515,19 @@ async fn main() -> ExitCode {
         Command::Insert {
             at: (x, y),
             item,
+            how_many,
             count,
         } => {
-            let params = json!({ "x": x, "y": y, "item": item, "count": count });
+            let params = json!({ "x": x, "y": y, "item": item, "count": count.or(how_many) });
             agent_call(&cli.socket, "insert", params).await
         }
         Command::Take {
             at: (x, y),
             item,
+            how_many,
             count,
         } => {
-            let params = json!({ "x": x, "y": y, "item": item, "count": count });
+            let params = json!({ "x": x, "y": y, "item": item, "count": count.or(how_many) });
             agent_call(&cli.socket, "take", params).await
         }
         Command::Rotate { at: (x, y) } => {

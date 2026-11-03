@@ -246,6 +246,57 @@ local function release_body(character, reason)
   stop_body(character)
 end
 
+-- The queue as a list of {recipe, count}, head first.
+local function queue_snapshot(character)
+  local list = {}
+  for _, entry in pairs(character.crafting_queue or {}) do
+    list[#list + 1] = { recipe = entry.recipe, count = entry.count }
+  end
+  return list
+end
+
+local function total_crafts(queue)
+  local total = 0
+  for _, entry in ipairs(queue) do
+    total = total + entry.count
+  end
+  return total
+end
+
+-- How many crafts a running craft job still waits for, its own included,
+-- and the tick it should be done on: what is left of the craft in hand
+-- plus the craft time of every craft queued up to its own at the
+-- character's crafting speed, with the tick the engine leaves between
+-- crafts and the tick on which the job sees the last one finish. Crafts
+-- that finished since on_tick last counted are left out.
+local function craft_progress(job)
+  local s = state()
+  local character = s.character
+  local ahead = job.done_at - s.crafts.completed
+  if not (character and character.valid) then
+    return math.max(ahead, 0), nil
+  end
+  local queue = queue_snapshot(character)
+  ahead = math.max(ahead - (total_crafts(s.crafts.queue) - total_crafts(queue)), 0)
+  local speed = 1
+    + character.character_crafting_speed_modifier
+    + character.force.manual_crafting_speed_modifier
+  local ticks, left = 0, ahead
+  for index, entry in ipairs(queue) do
+    if left == 0 then
+      break
+    end
+    local crafts = math.min(entry.count, left)
+    local each = prototypes.recipe[entry.recipe].energy * 60 / speed
+    ticks = ticks + crafts * (each + 1)
+    if index == 1 then
+      ticks = ticks - character.crafting_queue_progress * each
+    end
+    left = left - crafts
+  end
+  return ahead, game.tick + math.ceil(ticks) + 1
+end
+
 -- What a job looks like to the agent.
 local function describe(job)
   local view = {
@@ -267,8 +318,11 @@ local function describe(job)
   elseif job.kind == "craft" then
     view.recipe = job.recipe
     view.count = job.count
-    local remaining = job.done_at - state().crafts.completed
-    view.crafts_ahead = job.state == "running" and math.max(remaining, 0) or 0
+    if job.state == "running" then
+      view.crafts_ahead, view.eta_tick = craft_progress(job)
+    else
+      view.crafts_ahead = 0
+    end
   end
   return view
 end
@@ -919,10 +973,6 @@ local function place(params)
     reject(item_name .. " is not a building; only buildings can be placed")
   end
   ---@cast prototype LuaEntityPrototype
-  local have = character.get_item_count(item_name)
-  if have == 0 then
-    reject("you have no " .. item_name)
-  end
   local direction_name = optional_string_param(params, "direction") or "north"
   local direction = DIRECTIONS[direction_name]
   if not direction then
@@ -961,6 +1011,39 @@ local function place(params)
     )
   end
   local surface = character.surface
+  -- The same building already standing there, as a player sees when the
+  -- cursor's ghost lines up with it: nothing to do and nothing used up, so
+  -- a chain of commands can run again. Facing another way, it needs
+  -- turning or replacing, not placing.
+  local existing = surface.find_entity(prototype.name, position)
+  if existing and is_own(character, existing) then
+    local underground = prototype.type == "underground-belt"
+    local same_end = not underground or existing.belt_to_ground_type == (belt_type or "input")
+    if same_end and (not existing.supports_direction or existing.direction == direction) then
+      local view = entity_view(existing)
+      view.already_there = true
+      return view
+    end
+    reject(
+      string.format(
+        "%s already stands at %s, %s%s facing %s; %s",
+        item_name,
+        position.x,
+        position.y,
+        underground and (" as an " .. existing.belt_to_ground_type) or "",
+        DIRECTION_NAMES[existing.direction],
+        underground and "mine it and place it again to change it"
+          or string.format(
+            "turn it with `fac rotate %s,%s` (a quarter turn clockwise each time)",
+            position.x,
+            position.y
+          )
+      )
+    )
+  end
+  if character.get_item_count(item_name) == 0 then
+    reject("you have no " .. item_name)
+  end
   local spec = {
     name = prototype.name,
     position = position,
@@ -1113,6 +1196,27 @@ local function insert(params)
   return { inserted = inserted, entity = entity_view(entity) }
 end
 
+-- What a machine is doing, as its status icon and progress bar show: for a
+-- `take` that finds nothing, what it is making and when the next one is
+-- done, or the status that holds it up.
+local function activity(entity)
+  local status = entity.status
+  if not status then
+    return ""
+  end
+  local recipe = CRAFTERS[entity.type] and entity.get_recipe()
+  if recipe and status == defines.entity_status.working then
+    local product = recipe.products[1]
+    local ticks = (1 - entity.crafting_progress) * recipe.energy * 60 / entity.crafting_speed
+    return string.format(
+      "; it is making %s, the next one in about %d ticks",
+      product and product.name or recipe.name,
+      math.ceil(ticks)
+    )
+  end
+  return "; its status is " .. STATUS_NAMES[status]
+end
+
 local function take(params)
   local character = body()
   local entity = reachable_entity(character, params)
@@ -1155,8 +1259,10 @@ local function take(params)
       reject("your inventory is full")
     end
     reject(
-      item and string.format("%s has no %s", entity.name, item)
+      (
+        item and string.format("%s has no %s", entity.name, item)
         or (entity.name .. " has nothing in its output")
+      ) .. activity(entity)
     )
   end
   return { taken = list, inventory_full = full, entity = entity_view(entity) }
@@ -1369,13 +1475,16 @@ local function tech_view(tech)
   if prototype.research_trigger then
     view.trigger = trigger_text(prototype.research_trigger)
   else
+    -- Science packs per unit by name: every base-game technology takes one
+    -- of each (checked on 2.1.24), so a count shows only when it isn't 1.
     local packs = {}
     for _, ingredient in pairs(tech.research_unit_ingredients) do
-      packs[#packs + 1] = { name = ingredient.name, count = ingredient.amount }
+      packs[#packs + 1] = ingredient.amount == 1 and ingredient.name
+        or string.format("%d %s", ingredient.amount, ingredient.name)
     end
     view.cost = {
       units = tech.research_unit_count,
-      packs_per_unit = packs,
+      packs = packs,
       seconds_per_unit = round(tech.research_unit_energy / 60),
     }
   end
@@ -1549,23 +1658,6 @@ local function research(params)
 end
 
 -- Crafting -------------------------------------------------------------------
-
--- The queue as a list of {recipe, count}, head first.
-local function queue_snapshot(character)
-  local list = {}
-  for _, entry in pairs(character.crafting_queue or {}) do
-    list[#list + 1] = { recipe = entry.recipe, count = entry.count }
-  end
-  return list
-end
-
-local function total_crafts(queue)
-  local total = 0
-  for _, entry in ipairs(queue) do
-    total = total + entry.count
-  end
-  return total
-end
 
 -- The engine counts a player's hand-crafts in the force's production
 -- statistics, and craft-item research triggers (craft a lab) fire from
@@ -1768,13 +1860,100 @@ local function running_jobs()
   return list
 end
 
+-- Left out of `observe`: what is left of trees and buildings (stumps,
+-- remnants) is scenery and blocks nothing.
+local SCENERY = { corpse = true, ["rail-remnants"] = true }
+-- Machines whose status a player sees as an icon over them (no fuel, no
+-- power, output full); `observe` shows it for these.
+local MACHINES = {
+  ["assembling-machine"] = true,
+  furnace = true,
+  ["rocket-silo"] = true,
+  ["mining-drill"] = true,
+  inserter = true,
+  lab = true,
+  boiler = true,
+  generator = true,
+  ["burner-generator"] = true,
+  ["offshore-pump"] = true,
+  pump = true,
+  radar = true,
+  beacon = true,
+  reactor = true,
+}
+-- One tile along each direction a belt can face.
+local STEPS = {
+  [defines.direction.north] = { x = 0, y = -1 },
+  [defines.direction.east] = { x = 1, y = 0 },
+  [defines.direction.south] = { x = 0, y = 1 },
+  [defines.direction.west] = { x = -1, y = 0 },
+}
+
+-- Straight belt runs as one entry each: belts of one name facing one way,
+-- each feeding the next tile along that way. A single belt stays an
+-- ordinary entry; a run of two or more gives its first and last tile in
+-- the direction items travel, and how many tiles it has.
+local function belt_runs(belts, here)
+  local at = {}
+  for _, belt in ipairs(belts) do
+    at[belt.position.x .. "," .. belt.position.y] = belt
+  end
+  local function next_of(belt, sign)
+    local step = STEPS[belt.direction]
+    local other = step
+      and at[(belt.position.x + sign * step.x) .. "," .. (belt.position.y + sign * step.y)]
+    if other and other.name == belt.name and other.direction == belt.direction then
+      return other
+    end
+  end
+  local entries, used = {}, {}
+  local function run_from(first)
+    local run, belt = {}, first
+    while belt and not used[belt] do
+      used[belt] = true
+      run[#run + 1] = belt
+      belt = next_of(belt, 1)
+    end
+    local nearest = math.huge
+    for _, tile in ipairs(run) do
+      nearest = math.min(nearest, distance(here, tile.position))
+    end
+    local entry = {
+      name = first.name,
+      type = first.type,
+      direction = DIRECTION_NAMES[first.direction],
+      distance = nearest,
+    }
+    if #run == 1 then
+      entry.position = point(first.position)
+    else
+      entry.from = point(first.position)
+      entry.to = point(run[#run].position)
+      entry.tiles = #run
+    end
+    entries[#entries + 1] = entry
+  end
+  -- Runs start at a belt nothing of the run feeds; what is left over is a loop.
+  for _, belt in ipairs(belts) do
+    if not next_of(belt, -1) then
+      run_from(belt)
+    end
+  end
+  for _, belt in ipairs(belts) do
+    if not used[belt] then
+      run_from(belt)
+    end
+  end
+  return entries
+end
+
 local function observe(params)
   local character = body()
   local radius = number_param(params, "radius", OBSERVE_RADIUS, 1, OBSERVE_MAX_RADIUS)
   local here = character.position
   local surface = character.surface
 
-  local entities = {}
+  local entities, belts = {}, {}
   local found = surface.find_entities_filtered({ position = here, radius = radius })
   local resources = {}
   for _, entity in pairs(found) do
@@ -1791,11 +1970,20 @@ local function observe(params)
         summary.distance = away
         summary.nearest = point(entity.position)
       end
-    elseif entity ~= character then
+    elseif entity.type == "transport-belt" then
+      belts[#belts + 1] = {
+        name = entity.name,
+        type = entity.type,
+        position = entity.position,
+        direction = entity.direction,
+      }
+    elseif entity ~= character and not SCENERY[entity.type] then
       local entry = {
         name = entity.name,
         type = entity.type,
         position = point(entity.position),
+        direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
+        status = MACHINES[entity.type] and entity.status and STATUS_NAMES[entity.status] or nil,
         distance = distance(here, entity.position),
         -- An item on the ground is an `item-on-ground`; this says which item.
         item = entity.type == "item-entity" and entity.stack.name or nil,
@@ -1806,13 +1994,16 @@ local function observe(params)
       entities[#entities + 1] = entry
     end
   end
+  for _, run in ipairs(belt_runs(belts, here)) do
+    entities[#entities + 1] = run
+  end
   table.sort(entities, function(a, b)
     return a.distance < b.distance
   end)
   local shown = {}
   for i = 1, math.min(#entities, OBSERVE_MAX_ENTITIES) do
     local entity = entities[i]
-    entity.distance = round(entity.distance)
+    entity.distance = nil -- the list is nearest first
     shown[i] = entity
   end
   local resource_list = {}

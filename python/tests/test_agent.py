@@ -248,13 +248,22 @@ def test_crafts_finish_in_queue_order_at_their_craft_time(world: World) -> None:
     # Each 0.5 s craft takes 30 ticks plus one between crafts, and a job
     # sees its last craft finish on the next tick.
     gears_done = started + 2 * (TICKS_PER_GEAR + 1) + 1
+    # Each job estimates its end from the crafts queued up to its own.
+    assert gears["eta_tick"] == gears_done
+    estimates = [belts["eta_tick"]]
+    world.run_to_tick(started + 40)
+    estimates.append(job(world, belts["id"])["eta_tick"])
+    assert job(world, gears["id"])["eta_tick"] == gears_done
     world.run_to_tick(gears_done - 1)
     assert job(world, gears["id"])["state"] == "running"
     world.run_to_tick(gears_done)
     assert job(world, gears["id"])["state"] == "done"
+    assert "eta_tick" not in job(world, gears["id"])
     assert job(world, belts["id"])["state"] == "running"
     world.run_to_tick(started + 4 * (TICKS_PER_GEAR + 1) + 2)
-    assert job(world, belts["id"])["state"] == "done"
+    belts_done = job(world, belts["id"])
+    assert belts_done["state"] == "done"
+    assert all(abs(estimate - belts_done["ended_tick"]) <= 1 for estimate in estimates)
     assert world.lua("storage.agent.character.get_item_count('transport-belt')") == 2
 
 
@@ -450,6 +459,30 @@ def test_placement_follows_the_game_rules(world: World) -> None:
     assert count(world, "wooden-chest") == 2
 
 
+def test_placing_what_already_stands_there_uses_nothing(world: World) -> None:
+    give(world, "transport-belt", 3)
+    give(world, "underground-belt", 2)
+    belt = {"item": "transport-belt", "x": 3.5, "y": 0.5, "direction": "east"}
+    tunnel = {"item": "underground-belt", "x": 5.5, "y": 0.5, "direction": "east"}
+    first = world.agent.call("place", belt)
+    world.agent.call("place", {**tunnel, "belt_type": "output"})
+    assert "already_there" not in first
+
+    again = world.agent.call("place", belt)
+    tunnel_again = world.agent.call("place", {**tunnel, "belt_type": "output"})
+
+    assert again["already_there"] is True
+    assert again["position"] == first["position"]
+    assert tunnel_again["already_there"] is True
+    assert count(world, "transport-belt") == 2
+    assert count(world, "underground-belt") == 1
+    assert "rotate" in rejected(world, "place", {**belt, "direction": "north"})
+    assert "already stands" in rejected(world, "place", {**tunnel, "belt_type": "input"})
+    assert count(world, "transport-belt") == 2
+    assert count(world, "underground-belt") == 1
+    assert world.lua("game.surfaces[1].count_entities_filtered{name='transport-belt'}") == 1
+
+
 def test_a_furnace_smelts_what_the_agent_puts_in(world: World) -> None:
     give(world, "stone-furnace", 1)
     give(world, "coal", 2)
@@ -471,6 +504,56 @@ def test_a_furnace_smelts_what_the_agent_puts_in(world: World) -> None:
     assert took["taken"] == [{"name": "iron-plate", "count": 2}]
     assert inventory(took["entity"], "fuel") == [{"name": "coal", "count": 1}]
     assert count(world, "iron-plate") == 3
+    # With nothing in the output, the rejection says when the next plate is done.
+    message = rejected(world, "take", {"x": 3, "y": 0})
+    assert "iron-plate" in message
+    [ticks] = [int(word) for word in message.split() if word.isdigit()]
+    assert 0 < ticks <= TICKS_PER_PLATE
+    world.run_ticks(ticks + 1)
+    assert world.agent.call("take", {"x": 3, "y": 0})["taken"] == [
+        {"name": "iron-plate", "count": 1}
+    ]
+
+
+def test_observe_shows_belt_runs_machine_status_and_no_scenery(world: World) -> None:
+    # Six runs of ten belts carrying items east, and one belt on its own.
+    for y in range(-7, -1):
+        for x in range(-5, 5):
+            put(world, "transport-belt", x + 0.5, y + 0.5, ", direction=defines.direction.east")
+    put(world, "transport-belt", 0.5, 5.5, ", direction=defines.direction.north")
+    put(world, "stone-furnace", 4, 3)
+    put(world, "stone-furnace", -4, 3)
+    world.lua("game.surfaces[1].find_entity('stone-furnace', {-4, 3}).insert{name='coal', count=1}")
+    put(world, "burner-inserter", 6.5, 5.5, ", direction=defines.direction.west")
+    put(world, "tree-08-stump", -2.5, 6.5)
+
+    entities = world.agent.call("observe")["entities"]
+
+    runs = [e for e in entities if e["type"] == "transport-belt" and "from" in e]
+    assert len(runs) == 6
+    assert {
+        "name": "transport-belt",
+        "type": "transport-belt",
+        "direction": "east",
+        "from": {"x": -4.5, "y": -1.5},
+        "to": {"x": 4.5, "y": -1.5},
+        "tiles": 10,
+    } in runs
+    assert {
+        "name": "transport-belt",
+        "type": "transport-belt",
+        "direction": "north",
+        "position": {"x": 0.5, "y": 5.5},
+    } in entities
+    status = {(e["position"]["x"], e["name"]): e.get("status") for e in entities if "position" in e}
+    assert status[(4, "stone-furnace")] == "no_fuel"
+    assert status[(-4, "stone-furnace")] == "no_ingredients"
+    assert next(e for e in entities if e["name"] == "burner-inserter")["direction"] == "west"
+    assert all(e["type"] != "corpse" for e in entities)
+    assert all("distance" not in e for e in entities)
+    # 60 belt tiles count as 6 entries against the cap of 50.
+    assert len(entities) == 10
+    assert world.agent.call("observe")["entities_not_shown"] == 0
 
 
 def test_a_drill_feeds_the_furnace_it_faces(world: World) -> None:
@@ -1039,6 +1122,18 @@ def cli(world: World, *args: str) -> dict[str, Any]:
         [os.environ["FACTOBOT_FAC"], *args], env=env, capture_output=True, text=True, timeout=60
     )
     return json.loads(ran.stdout)
+
+
+def test_insert_and_take_take_the_count_after_the_item(world: World) -> None:
+    put(world, "wooden-chest", 2.5, 0.5)
+    give(world, "coal", 10)
+
+    inserted = cli(world, "insert", "2.5,0.5", "coal", "4")["result"]
+    taken = cli(world, "take", "2.5,0.5", "coal", "3")["result"]
+
+    assert inserted["inserted"] == 4
+    assert taken["taken"] == [{"name": "coal", "count": 3}]
+    assert count(world, "coal") == 9
 
 
 def test_inventory_lists_what_the_agent_carries(world: World) -> None:
