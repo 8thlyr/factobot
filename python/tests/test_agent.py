@@ -1768,6 +1768,15 @@ def test_modules_go_into_module_slots_the_machine_allows(world: World) -> None:
     assert "assembling-machine-1 has no module slots" in rejected(
         world, "insert", {"x": 0.5, "y": -4.5, "item": "productivity-module"}
     )
+    # A chest takes modules like anything else, so a full one just has no room.
+    put(world, "wooden-chest", 2.5, 2.5)
+    world.lua(
+        "game.surfaces[1].find_entity('wooden-chest', {2.5, 2.5})"
+        ".insert{name = 'iron-plate', count = 1600}"
+    )
+    assert "wooden-chest doesn't take productivity-module, or has no room for it" in rejected(
+        world, "insert", {"x": 2.5, "y": 2.5, "item": "productivity-module"}
+    )
     assert count(world, "productivity-module") == 1
 
 

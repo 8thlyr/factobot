@@ -1672,6 +1672,20 @@ local function move_items(stack, target, count)
   return moved
 end
 
+-- Inventories that hold any item, modules included: a full one is all that
+-- stops an insert.
+local STORAGE = { chest = true, car_trunk = true, cargo_wagon = true, spider_trunk = true }
+
+local function has_storage(entity)
+  for index = 1, entity.get_max_inventory_index() do
+    local inventory = index --[[@as defines.inventory]]
+    if entity.get_inventory(inventory) and STORAGE[entity.get_inventory_name(inventory)] then
+      return true
+    end
+  end
+  return false
+end
+
 -- Why a building won't take an item, as near as the mod can tell. The game
 -- does the routing and the refusing (probed: it puts modules in module slots
 -- only where the machine and its recipe allow every effect they have, and a
@@ -1682,6 +1696,9 @@ local function insert_problem(entity, item)
   if prototype.type == "module" then
     local slots = entity.get_module_inventory()
     if not slots or #slots == 0 then
+      if has_storage(entity) then
+        return refused
+      end
       return string.format("%s has no module slots", entity.name)
     end
     local allowed = entity.prototype.allowed_effects or {}
