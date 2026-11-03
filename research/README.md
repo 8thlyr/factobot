@@ -2,7 +2,7 @@
 
 Side project, separate from the scored benchmark: how fast can an agent launch a rocket through `fac` when it is given as much Factorio knowledge as we can compile? Everything here targets Factorio 2.1.24, base game, freeplay, peaceful with no enemy bases, and the agent's real limits: one `place` per entity, no blueprints or ghosts, reach and walking enforced, and 5 to 30 s of game time lost per command while the model thinks.
 
-This folder is briefing material for an "assisted" agent profile. Scored benchmark runs give the model the `fac` tool and nothing else (decision 44); keep this out of their prompts. The agent-facing version is the skill [`skills/factorio-speedrun/`](../skills/factorio-speedrun/SKILL.md), which `playtests/speedrun.md` uses; its `references/seed-1.md` holds the seed 1 map measured with the harness.
+This folder is briefing material for an "assisted" agent profile. Scored benchmark runs get no skill and none of this research (decisions 46 and 48); keep this out of their prompts. The agent-facing version is the skill [`skills/factorio-speedrun/`](../skills/factorio-speedrun/SKILL.md), which `playtests/speedrun.md` uses; its `references/seed-1.md` holds the seed 1 map measured with the harness.
 
 Research date 2026-11-02. Game numbers are pinned to wube/factorio-data commit `acf5a34` (tag 2.1.24). Tags in the files: `[INFERENCE]` is a derivation, `UNVERIFIED` a claim nobody checked, `UNVERIFIED-2.x` a 1.1-era claim not confirmed for 2.x.
 
@@ -51,7 +51,7 @@ Scanned in factobot test worlds on 2026-11-02 with factobot's own map settings. 
 | 2, 3 | (-65, 16), 66 | (4, 41), 41 | (-54, 3), 53 | (-27, 29), 39 |
 | 4, 5 | (34, -33), 47 | (11, -24), 26 | (34, -62), 70 | (-64, -18), 65 |
 
-- **Crude oil.** This scan found none within 320 tiles on any of the five seeds, but a harness scan of seed 1 on 2026-11-03 (chunks generated with `request_to_generate_chunks` out to about 1,000 tiles, then read through `fac map`) found an 11-well field of 1,604% total yield centered at (278, -69), 278 tiles from spawn, and a `walk` from spawn reaches it in one call. Treat the "no oil" result as wrong for seed 1 and unchecked for seeds 2 to 5; [the skill's seed 1 notes](../skills/factorio-speedrun/references/seed-1.md) list the nearest fields. `walk` covers 500 tiles per call at about 8.9 tiles/s.
+- **Crude oil.** This scan found none within 320 tiles on any of the five seeds, but a harness scan of seed 1 on 2026-11-03 (chunks generated with `request_to_generate_chunks` out to about 1,000 tiles, then read through `fac map`) found an 11-well field of 1,604% total yield centered at (278, -69), about 286 tiles from spawn (nearest well 278), and a `walk` from spawn reaches it in one call. Treat the "no oil" result as wrong for seed 1 and unchecked for seeds 2 to 5; [the skill's seed 1 notes](../skills/factorio-speedrun/references/seed-1.md) list the nearest fields. `walk` covers 500 tiles per call at about 8.9 tiles/s.
 
 [early-game.md §4](early-game.md) has the same census for ten more seeds.
 

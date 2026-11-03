@@ -36,7 +36,7 @@ Patch edges, for lining up drills:
 
 Nearest fields, yield = amount / 3,000 in percent (100% is 10 crude/s per pumpjack at first):
 
-| Field center | Distance | Wells | Total yield | Wells (position: yield) |
+| Field center | Nearest well distance | Wells | Total yield | Wells (position: yield) |
 |---|---|---|---|---|
 | (278, -69) | 278 | 11 | 1,604% | (268.5, -73.5): 91, (271.5, -62.5): 75, (275.5, -62.5): 116, (274.5, -69.5): 146, (278.5, -64.5): 176, (275.5, -77.5): 119, (281.5, -61.5): 157, (279.5, -70.5): 211, (284.5, -64.5): 223, (281.5, -77.5): 173, (288.5, -76.5): 117 |
 | (197, 285) | 338 | 7 | 996% | |
