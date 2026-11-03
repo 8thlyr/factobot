@@ -159,11 +159,15 @@ def test_a_walk_to_an_enclosed_target_names_nothing_on_unexplored_map(world: Wor
     assert world.lua("storage.agent.explored['0,2'] ~= nil") is True
     world.lua("storage.agent.explored['0,1'] = nil")
 
-    walk = world.agent.call("walk", {"x": 12.5, "y": 65.5, "within": 0})
-    failed = run_until_done(world, walk["id"], 600)
+    try:
+        walk = world.agent.call("walk", {"x": 12.5, "y": 65.5, "within": 0})
+        failed = run_until_done(world, walk["id"], 600)
 
-    assert failed["state"] == "failed"
-    assert failed["error"] == "no path: nothing walkable reaches that point"
+        assert failed["state"] == "failed"
+        assert failed["error"] == "no path: nothing walkable reaches that point"
+    finally:
+        # Explored again as the start area left it, for the tests after this one.
+        world.lua("storage.agent.explored['0,1'] = {x = 0, y = 1}")
 
 
 def test_a_walk_from_inside_walls_says_the_agent_is_enclosed(world: World) -> None:
@@ -178,6 +182,44 @@ def test_a_walk_from_inside_walls_says_the_agent_is_enclosed(world: World) -> No
     assert "you are enclosed" in failed["error"]
     # It names a wall to mine on the way out, the one nearest the target.
     assert "stone-wall at 3.5, 0.5" in failed["error"]
+
+
+def test_a_walk_from_inside_walls_and_water_names_a_wall_to_mine(world: World) -> None:
+    # Walls on three sides, a pond two tiles wide on the side facing the target.
+    for d in range(-3, 4):
+        for x, y in ((d - 1, -3), (d - 1, 3), (-3, d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    world.lua(
+        "local t = {} for x = 3, 4 do for y = -3, 3 do "
+        "t[#t + 1] = {name = 'water', position = {x, y}} end end game.surfaces[1].set_tiles(t)"
+    )
+
+    walk = world.agent.call("walk", {"x": 20.5, "y": 2.5})
+    failed = run_until_done(world, walk["id"], 600)
+
+    # The water is nearer the target, but only the wall can be mined.
+    assert failed["state"] == "failed"
+    assert "you are enclosed" in failed["error"]
+    assert failed["error"].endswith("Mine a way out, such as the stone-wall at 2.5, 3.5")
+
+    # Closed in by water alone, there is nothing to mine. The ring is two
+    # tiles wide: the character crosses a strip of water one tile wide.
+    world.lua(
+        "for _, e in pairs(game.surfaces[1].find_entities_filtered{name = 'stone-wall'}) do "
+        "e.destroy() end "
+        "local t = {} for x = -4, 4 do for y = -4, 4 do "
+        "if math.max(math.abs(x), math.abs(y)) >= 3 then "
+        "t[#t + 1] = {name = 'water', position = {x, y}} end end end "
+        "game.surfaces[1].set_tiles(t)"
+    )
+    walk = world.agent.call("walk", {"x": 20.5, "y": 2.5})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert "Mine a way out" not in failed["error"]
+    assert failed["error"].endswith(
+        "closed in by things you can't mine, such as the water at 3.5, 2.5"
+    )
 
 
 def test_a_walk_from_inside_walls_to_a_building_outside_says_the_agent_is_enclosed(
@@ -748,6 +790,40 @@ def test_a_line_stops_where_the_items_run_out_or_something_is_in_the_way(world: 
     assert "placed 21 of 31" in blocked["error"]
     assert (blocked["already_there"], blocked["placed"]) == (12, 9)
     assert count(world, "pipe") == 21
+
+
+def test_a_line_whose_walk_has_no_path_says_how_to_change_the_line(world: World) -> None:
+    # Off the line: a belt under the agent carries it along.
+    world.lua("storage.agent.character.teleport{0, -1}")
+    give(world, "transport-belt", 40)
+    belts = {"item": "transport-belt", "x": 0.5, "y": 0.5, "to_x": 30.5, "to_y": 0.5}
+    # The walk goes to a lane point 2 tiles beside the last belt, on the
+    # agent's side (north), here inside a building.
+    put(world, "assembling-machine-1", 30.5, -1.5)
+
+    failed = run_until_done(world, world.agent.call("place_line", belts)["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert failed["error"] == (
+        "no path: the walk beside the line ends in assembling-machine-1 at 30.5, -1.5; "
+        "clear it, or end the line short of it; placed 10 of 31; the next goes at 10.5, 0.5"
+    )
+    assert (failed["placed"], failed["next"]) == (10, {"x": 10.5, "y": 0.5})
+
+    # Walls all round the lane point.
+    world.lua("game.surfaces[1].find_entity('assembling-machine-1', {30.5, -1.5}).destroy()")
+    for x in range(29, 32):
+        for y in range(-3, 0):
+            if (x, y) != (30, -2):
+                put(world, "stone-wall", x + 0.5, y + 0.5)
+
+    failed = run_until_done(world, world.agent.call("place_line", belts)["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert failed["error"] == (
+        "no path: the end of the walk beside the line is enclosed; nothing walkable reaches it, "
+        "blocked by stone-wall at 29.5, -1.5; placed 10 of 31; the next goes at 10.5, 0.5"
+    )
 
 
 def test_poles_go_down_with_a_spacing_up_to_the_far_end(world: World) -> None:
@@ -1458,6 +1534,21 @@ def test_research_shows_where_technologies_lead_without_queueing(world: World) -
     assert needs[-1] in ("advanced-circuit", "sulfur-processing")
     assert chemical["cost"]["units"] > 0
 
+    def show(tech: str) -> dict[str, Any]:
+        return world.agent.call("research", {"tech": tech, "show": True})
+
+    assert show("electronics")["state"] == "researched"
+    assert show("oil-processing")["state"] == "available"
+    world.agent.call("research", {"tech": "automation"})
+    world.agent.call("research", {"tech": "logistics"})
+    assert show("automation")["state"] == "current"
+    assert show("logistics")["state"] == "queued"
+    # A queued prerequisite is not still needed.
+    logistics_2 = show("logistics-2")
+    assert "logistics" in logistics_2["prerequisites"]
+    assert "logistics" not in logistics_2["needs"]
+    assert "logistic-science-pack" in logistics_2["needs"]
+
 
 def test_queueing_research_returns_the_queue_and_names_the_cap(world: World) -> None:
     research(world, "electronics", "steam-power", "automation-science-pack")
@@ -1796,6 +1887,15 @@ def test_modules_go_into_module_slots_the_machine_allows(world: World) -> None:
     assert "assembling-machine-1 has no module slots" in rejected(
         world, "insert", {"x": 0.5, "y": -4.5, "item": "productivity-module"}
     )
+    # A chest takes modules like anything else, so a full one just has no room.
+    put(world, "wooden-chest", 2.5, 2.5)
+    world.lua(
+        "game.surfaces[1].find_entity('wooden-chest', {2.5, 2.5})"
+        ".insert{name = 'iron-plate', count = 1600}"
+    )
+    assert "wooden-chest doesn't take productivity-module, or has no room for it" in rejected(
+        world, "insert", {"x": 2.5, "y": 2.5, "item": "productivity-module"}
+    )
     assert count(world, "productivity-module") == 1
 
 
@@ -1844,9 +1944,16 @@ def test_a_rocket_launches_only_when_built_ready_and_loaded(world: World) -> Non
         assert "the rocket already carries 1 raw-fish" in rejected(
             world, "insert", {"x": 13.5, "y": 0.5, "item": "satellite"}
         )
-        world.lua("storage.agent.character.teleport{-12, 0}")
-        assert "you can reach" in rejected(world, "launch", {"x": 13.5, "y": 0.5})
+        # The clicked point is close enough to pick the silo, the silo too far to use.
+        world.lua("storage.agent.character.teleport{-2, 0}")
+        assert "rocket-silo is 11.30 tiles away; you can reach 10.0 tiles" in rejected(
+            world, "launch", {"x": 13.5, "y": 0.5}
+        )
         world.lua("storage.agent.character.teleport{0, 0}")
+        put(world, "wooden-chest", -2.5, 2.5)
+        assert "wooden-chest is not a rocket silo; rockets launch from a rocket-silo" in rejected(
+            world, "launch", {"x": -2.5, "y": 2.5}
+        )
 
         launched_on = world.tick()
         launch = cli(world, "launch", "13.5,0.5")["result"]
