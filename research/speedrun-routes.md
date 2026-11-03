@@ -259,7 +259,7 @@ Lab techs, units × seconds:
 | automobilism (car) | 100 rg × 30 s | Zaspar, Phredward | **Skip** | `fac` has no driving command; walking is 9 tiles/s (`running_speed = 0.15` tiles/tick) |
 | circuit-network | 100 rg × 15 s | Zaspar (purple alarm) | Skip | Speaker and logic only |
 
-How it applies to the agent: queue the whole research plan in a few early actions. `fac research` rejects a tech whose prerequisites are neither researched nor queued, so queue in dependency order (protocol.md `research`). An idle lab is lost research floor.
+How it applies to the agent: queue the whole research plan in a few early actions. `fac research` queues a tech's missing prerequisites ahead of it, as the tech screen does, but queues nothing when they don't all fit in the 7-slot queue or one is an unfinished trigger tech (protocol.md `research`, decision 63). An idle lab is lost research floor.
 
 ---
 
