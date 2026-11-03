@@ -100,7 +100,7 @@ At the belt end: inserters from the belt straight into the consumers, the gear a
 | lab | (9.5, 3.5) | |
 | small-electric-pole | (3.5, 1.5), (7.5, 1.5) | |
 
-11 placements, 2 `fac recipe`, 2 chest fills. 0.1 red/s. Add a second red assembler under the gear machine: inserter (1.5, 5.5) north, assembler at (1.5, 7.5), its copper chest and inserter on its west side.
+11 placements, 2 `fac recipe`, 2 chest fills. 0.1 red/s. For more red, build a second cell rather than squeezing an assembler into this one: seed-1.md's belt-fed strip has a tested second cell 8 tiles east of the first.
 
 Past the milestone, replace the two chests with belts: an iron belt along the north side of the cell and a copper belt along the south side, with the assemblers between them taking from each through an inserter, since an inserter takes only what its machine uses. A long-handed inserter (unlocked by `automation`) picks up 2 tiles away and drops 2 tiles away on the other side, so it passes packs over a belt into a lab beyond it. seed-1.md has this strip tested with coordinates.
 
