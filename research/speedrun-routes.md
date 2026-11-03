@@ -11,7 +11,7 @@ Throughout, "action" means one `fac` command. The task brief puts each action at
 1. **Size the factory to the action budget, not to a human's.** Runners place 2,000+ entities, and bots print most of them. At `t_a` = 15 s, 1,000 placements cost about 4 game hours. The whole run needs roughly 240k iron plates, 180k copper plates and 20k+ steel (§10). How fast those must arrive depends on how long the run is. The best build is therefore much smaller than a runner base. A lean base of about 60 drills, 50 furnaces, 50 assemblers and 20 labs puts the rocket around 6 to 8 h, against a 50 h average human reference `[INFERENCE]` (§10c, §11).
 2. **Direct insertion everywhere, and almost no belts.** A belt costs one action per tile. The alternatives cost one action per machine: drill→furnace, furnace→inserter→assembler, assembler→inserter→lab, lab→inserter→lab. Zaspar's 2.x opening already places assemblers beside burner-furnace columns and pulls plates straight out of the furnaces (Zaspar WR VOD frames 9:02 to 10:32, §4). Where a line is unavoidable, underground belt pairs cover 6 tiles in 2 actions (`max_distance = 5`, `fd:entity/transport-belts.lua`). Pipe-to-ground pairs cover 11 tiles in 2 actions (`max_underground_distance = 10`). Big poles cover 32 tiles per action (`fd:entity/entities.lua`).
 3. **Keep the hand-craft queue full and batch it.** In the early game, the only way to save time is to reach a permanently busy craft queue sooner ([lhaxq's Steelaxe% guide](https://www.speedrun.com/factorio/guides/kczn3)). For the agent, one `craft --count N` is one action for minutes of crafting, and it runs during walking and mining. So the agent should hand-craft nearly every building and skip the runner "mall" (§8).
-4. **Four productivity-3 modules in the silo.** Productivity 3 is +10% each (`fd:item.lua`), so 4 give +40%, and only 71.4 rocket-part crafts are needed instead of 100. That saves about 286 each of processing units, low density structures and rocket fuel. In raw terms it saves about 9.7k iron, 17.1k copper, 2.6k plastic and 31k light oil, for an input cost of 6.6k copper and 3.6k iron `[INFERENCE: recipe.lua arithmetic, §10]`. The productivity-module-3 tech is a rocket-silo prerequisite anyway, so the bonus needs no extra research. Every runner does this (Zaspar guide "Prod3s into rocket silo"; Nefrums guide same).
+4. **Four productivity-3 modules in the silo.** Productivity 3 is +10% each (`fd:item.lua`), so 4 give +40%, and only 72 rocket-part crafts are needed instead of 100 (100 / 1.4 = 71.4, rounded up). That saves 280 each of processing units, low density structures and rocket fuel. In raw terms it saves about 9.5k iron, 16.8k copper, 2.5k plastic and 30.8k light oil, for an input cost of 6.6k copper and 3.6k iron `[INFERENCE: recipe.lua arithmetic, §10]`. The productivity-module-3 tech is a rocket-silo prerequisite anyway, so the bonus needs no extra research. Every runner does this (Zaspar guide "Prod3s into rocket silo"; Nefrums guide same).
 5. **Research has a floor, so get enough labs.** The mandatory tech closure is 62.3 lab-hours at speed 1 ([human-baselines.md §3c](../docs/human-baselines.md)). The rocket-silo tech alone is 1000 units × 60 s. Each lab feeds the next through 1 inserter, so it costs about 2 actions. With research speed 1 and 2 (+50% total, 2.5 lab-h to research, `fd:technology.lua`), the silo tech takes 33 min on 20 labs and 67 min on 10 labs `[INFERENCE]`. Runners use 32 labs, then 64 at purple (Zaspar guide).
 6. **Pre-stage the rocket inputs in chests before the silo's research finishes, and feed the silo by inserter.** Runners do not belt into the silo. Zaspar: "Pick up rocket parts and put them in the silo manually". The split data shows how short the gap is: "silo researched" to launch takes 1:48 (JeHor Any%), 2:35 (JeHor DS) and 6:17 (Krul87). Stack sizes are 100 processing units, 50 LDS and 20 rocket fuel (`fd:item.lua`). With prod3, 720 of each (72 crafts of 10, since 100 / 1.4 = 71.4 rounds up) fits in about 59 inventory slots (8 + 15 + 36) `[INFERENCE]`, but a factobot test world shows the silo's input holds at most 104 processing units, 54 LDS and 24 rocket fuel at a time, so what the agent carries goes in over about 36 rocket fuel inserts across the 9-minute build, not in a few trips; feed the silo from chests by inserter instead.
 7. **Fuel in full stacks and avoid refuel loops.** At 150 kW, 50 coal lasts 22 min in a burner drill. At 90 kW it lasts 37 min in a stone or steel furnace. A boiler at full 1.8 MW burns it in 111 s (`fd:entity/entities.lua`, `fd:entity/mining-drill.lua`, coal 4 MJ in `fd:item.lua`). Two burner drills on coal that face each other refuel each other forever ([wiki Burner mining drill](https://wiki.factorio.com/Burner_mining_drill)). A chest plus inserter holds 1,600 coal, which feeds a furnace for about 20 h and a boiler at full load for about 1 h `[INFERENCE]`.
@@ -295,15 +295,15 @@ Silo researched → launch took 1:48 (JeHor Any%), 2:35 (JeHor DS), 3:24 (Nefrum
 ### 7c. Silo throughput (2.1.24 numbers, `[INFERENCE]` arithmetic)
 
 - Silo `crafting_speed` 1, rocket-part 3 s, 4 module slots (`fd:entity/entities.lua`).
-- With 4 prod3 (speed −15% each), speed is 0.4, so 7.5 s per craft. 71.4 crafts take 536 s (8.9 min).
+- With 4 prod3 (speed −15% each), speed is 0.4, so 7.5 s per craft. 72 crafts take 540 s (9 min).
 
 ### 7d. Beacons at the silo (optional; `[INFERENCE]` arithmetic)
 
 - A beacon has `distribution_effectivity` 1.5 and a per-beacon `profile` of 1/√n. Speed 1 is +0.2 per module (`fd:entity/entities.lua`, `fd:item.lua`).
-- With 4 beacons of 2 speed1 each, the silo runs at 1.6 speed (1.875 s per part), so 134 s for 71.4 crafts.
+- With 4 beacons of 2 speed1 each, the silo runs at 1.6 speed (1.875 s per craft), so 135 s for 72 crafts.
 - With 20 beacons it runs at about 3.1 speed, so about 70 s.
 
-For the agent, 4 beacons plus 8 modules is about 12 actions (3 min at `t_a` = 15 s) and saves about 6.7 min. It also needs effect-transmission (75 × 30 s, rgbp) and 4 × (20 green + 20 red circuits + 10 steel) per beacon. It is worth it only if purple is plentiful. 20 beacons are not worth it.
+For the agent, 4 beacons plus 8 modules is about 12 actions (3 min at `t_a` = 15 s) and saves about 6.75 min. It also needs effect-transmission (75 × 30 s, rgbp) and 4 × (20 green + 20 red circuits + 10 steel) per beacon. It is worth it only if purple is plentiful. 20 beacons are not worth it.
 
 ---
 
@@ -390,10 +390,10 @@ How it applies to the agent: we can't reroll, so treat the seed as a route probl
 | Science for the silo closure (5960 r, 5785 g, 3350 b, 1600 p, 1000 y) | 200.9k | 120.3k | 28.4k plastic, 18.7k stone, 16.7k acid, 5k lubricant; ~19.4k steel inside the iron figure (rails and electric furnaces for purple, engines for blue) |
 | Rocket silo building | 12.1k | 8.6k | 1000 concrete, 800 plastic, 3k lubricant |
 | 100 rocket parts, no productivity | 34.0k | 60.0k | 110k light oil, 9k plastic |
-| 71.4 parts with 4 prod3 | 24.3k | 42.9k | 78.6k light oil, 6.4k plastic |
+| 72 crafts with 4 prod3 | 24.5k | 43.2k | 79.2k light oil, 6.5k plastic |
 | The 4 prod3 modules | 3.6k | 6.6k | 1.2k plastic |
 
-Total with prod3 is about 241k iron plates, 178k copper plates and about 21k steel.
+Total with prod3 is about 241k iron plates, 179k copper plates and about 21k steel.
 
 The largest machine load is steel. It takes 310k furnace-seconds at speed 1 for science alone, i.e. 43 steel-furnace-hours. Purple is the big consumer: 30 rails per 3 packs, and each electric furnace needs 10 steel.
 

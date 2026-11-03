@@ -188,7 +188,7 @@ Fuel values (item.lua): wood 2 MJ, coal 4 MJ, solid fuel 12 MJ, rocket fuel 100 
 | Productivity 1 | +4% productivity, −5% speed, +40% energy |
 | Productivity 3 | +10% productivity, −15% speed, +80% energy |
 
-- **Skip beacons.** `effect-transmission` is off the rocket-silo closure. A beacon costs 20 green circuits, 20 advanced circuits, 10 steel and 10 cables. Each beacon also means 1 place plus 2 module inserts, for a few percent on a few machines. Zaspar beacons only the silo; the silo crafts for 300 s at most, so that saves under 5 minutes.
+- **Skip beacons.** `effect-transmission` is off the rocket-silo closure. A beacon costs 20 green circuits, 20 advanced circuits, 10 steel and 10 cables. Each beacon also means 1 place plus 2 module inserts, for a few percent on a few machines. Zaspar beacons only the silo; the silo crafts for 540 s with prod 3s (300 s without), so even 20 beacons save under 8 minutes.
 - **Skip productivity 1 in ordinary assemblers.** AM2 has 2 slots, so +8% output for 2 actions per machine plus a module that costs 5 AC + 5 EC. Worth it only on the few long-running high-value machines.
 - **Do use 4 × productivity 3 in the silo** (§1 item 4). The techs are mandatory either way.
 - **Speed modules in pumpjacks** only if total oil yield is low. Zaspar: "If your total yield is less than about 1800%, you may need to come back and add speed modules to the pumpjacks later."

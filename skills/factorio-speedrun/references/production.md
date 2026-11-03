@@ -123,7 +123,7 @@ Delivery, not mining, limits the red and green stage. In a test run the first ho
 
 ## Rocket
 
-- Put 4 productivity module 3 in the silo: +40% productivity, so 72 crafts make 100 parts instead of 100 crafts. That saves about 280 each of processing units, LDS and rocket fuel. The silo then takes 7.5 s per part, 9 min in total.
+- Put 4 productivity module 3 in the silo: +40% productivity, so 72 crafts make 100 parts instead of 100 crafts. That saves about 280 each of processing units, LDS and rocket fuel. The silo then takes 7.5 s per craft, 9 min in total.
 - With prod 3s you need about 720 each of processing units, LDS and rocket fuel. 720 rocket fuel is 36 slots.
 - 4 prod 3 = 16 prod 2 = 64 prod 1, plus 420 advanced circuits, 100 processing units and 320 circuits in total.
 - The silo recipe is a hand-craft: stage 1000 steel, 1000 concrete (100 concrete crafts from 500 bricks and 100 iron ore in an AM2 with water), 100 pipes, 200 processing units and 200 electric engines in chests ahead of time.
