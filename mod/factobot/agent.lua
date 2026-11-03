@@ -370,6 +370,7 @@ local function describe(job)
   elseif job.kind == "craft" then
     view.recipe = job.recipe
     view.count = job.count
+    view.used = job.used
     if job.state == "running" then
       view.crafts_ahead, view.eta_tick = craft_progress(job)
     else
@@ -2336,6 +2337,23 @@ local function missing_ingredients(character, recipe)
   return table.concat(parts, ", ")
 end
 
+-- What left an inventory between two looks at its contents, as a sorted
+-- list of {name, count}.
+local function items_gone(before, after)
+  local left = {}
+  for _, entry in ipairs(item_list(after)) do
+    left[entry.name] = entry.count
+  end
+  local gone = {}
+  for _, entry in ipairs(item_list(before)) do
+    local fewer = entry.count - (left[entry.name] or 0)
+    if fewer > 0 then
+      gone[#gone + 1] = { name = entry.name, count = fewer }
+    end
+  end
+  return gone
+end
+
 local function craft(params)
   local character = body()
   if type(params.recipe) ~= "string" then
@@ -2377,6 +2395,11 @@ local function craft(params)
   end
 
   count_completed_crafts(character)
+  -- The engine takes the ingredients at once, intermediates the agent
+  -- carries before it queues crafts of more, so the job says what it took.
+  local inventory = character.get_main_inventory()
+  ---@cast inventory LuaInventory
+  local before = inventory.get_contents()
   local started = character.begin_crafting({ recipe = params.recipe, count = count })
   if started == 0 then
     reject(string.format("the game would not start crafting %s", params.recipe))
@@ -2386,6 +2409,7 @@ local function craft(params)
   local job = new_job("craft", {
     recipe = params.recipe,
     count = started,
+    used = items_gone(before, inventory.get_contents()),
     done_at = s.crafts.completed + total_crafts(s.crafts.queue),
   })
   s.craft_jobs[#s.craft_jobs + 1] = job.id

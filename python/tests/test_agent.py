@@ -433,6 +433,22 @@ def test_crafts_finish_in_queue_order_at_their_craft_time(world: World) -> None:
     assert world.lua("storage.agent.character.get_item_count('transport-belt')") == 2
 
 
+def test_a_craft_says_what_it_took_from_the_inventory(world: World) -> None:
+    # Two belt crafts need two gears: the carried one goes first, and one
+    # more is crafted from two plates, as a player's craft takes them.
+    give(world, "iron-gear-wheel", 1)
+    give(world, "iron-plate", 5)
+
+    belts = world.agent.call("craft", {"recipe": "transport-belt", "count": 2})
+
+    assert belts["used"] == [
+        {"name": "iron-gear-wheel", "count": 1},
+        {"name": "iron-plate", "count": 4},
+    ]
+    assert job(world, belts["id"])["used"] == belts["used"]
+    assert world.agent.call("inventory")["inventory"] == [{"name": "iron-plate", "count": 1}]
+
+
 def test_a_craft_finished_just_before_a_0_2_0_save_still_counts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

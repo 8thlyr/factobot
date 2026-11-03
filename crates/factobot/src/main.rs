@@ -111,9 +111,11 @@ enum Command {
         wait: WaitArg,
     },
     /// Hand-craft items. Ingredients leave the inventory at once; missing
-    /// intermediates are crafted first. The job's `eta_tick` says when it
-    /// should be done. Crafting runs alongside walking and mining, so you
-    /// can walk and build while it runs instead of waiting for it.
+    /// intermediates are crafted first, and carried ones (gears, circuits)
+    /// are used before any are crafted: the job's `used` lists what it
+    /// took. The job's `eta_tick` says when it should be done. Crafting runs
+    /// alongside walking and mining, so you can walk and build while it
+    /// runs instead of waiting for it.
     #[command(
         after_help = "Examples:\n  fac craft iron-gear-wheel --count 4\n  fac craft stone-furnace --wait"
     )]
