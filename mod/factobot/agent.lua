@@ -2110,7 +2110,8 @@ local function research_status(force, list_researched)
 end
 
 -- Prerequisites, all the way back, that are neither researched nor queued,
--- each after its own prerequisites: the order to queue them in.
+-- each after its own prerequisites: the order to queue them in. It can
+-- include trigger technologies, which unlock by an action, not by queueing.
 local function still_needed(tech, queued)
   local order, seen = {}, {}
   local function visit(current)
