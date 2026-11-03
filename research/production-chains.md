@@ -192,7 +192,7 @@ Fuel values (item.lua): wood 2 MJ, coal 4 MJ, solid fuel 12 MJ, rocket fuel 100 
 - **Skip productivity 1 in ordinary assemblers.** AM2 has 2 slots, so +8% output for 2 actions per machine plus a module that costs 5 AC + 5 EC. Worth it only on the few long-running high-value machines.
 - **Do use 4 × productivity 3 in the silo** (§1 item 4). The techs are mandatory either way.
 - **Speed modules in pumpjacks** only if total oil yield is low. Zaspar: "If your total yield is less than about 1800%, you may need to come back and add speed modules to the pumpjacks later."
-- **Construction robots are useless here** (no ghosts), so skip robot-frame production beyond the 333 frames that yellow packs consume.
+- **Construction robots are useless here** (no ghosts), so skip robot-frame production beyond the 334 frames that yellow packs consume.
 
 ### Belts, inserters, poles, pipes
 
@@ -334,7 +334,7 @@ Oil products are shown as fluid amounts. "Crude eq." solves oil for that item al
 | **All (joint oil solve)** | **247,591** | **188,862** | **19,667** | **19,092** | **531,581** | **696,803** |
 | Plus fuel `[INFERENCE]` | | | | +20k furnace coal (steel furnaces), +58.5k boiler coal | | +7.8M water as steam |
 
-Intermediate counts for the whole path: 247,491 iron plates, 188,862 copper plates, 22,550 steel, 284,472 cables (142,236 crafts), 76,035 green circuits, 14,092 advanced circuits, 1,867 processing units, 38,184 plastic bars (19,092 crafts), 18,521 gears, 16,000 rails (8,000 crafts), 7,867 pipes, 3,883 engines, 533 electric engines, 2,000 LDS, 1,000 rocket fuel (10,000 solid fuel), 667 batteries, 333 robot frames, 533 electric furnaces and 533 productivity modules (both eaten by purple packs), 5,833 bricks, 100 concrete crafts (1,000 concrete).
+Intermediate counts for the whole path: 247,491 iron plates, 188,862 copper plates, 22,550 steel, 284,472 cables (142,236 crafts), 76,035 green circuits, 14,092 advanced circuits, 1,867 processing units, 38,184 plastic bars (19,092 crafts), 18,521 gears, 16,000 rails (8,000 crafts), 7,867 pipes, 3,883 engines, 534 electric engines, 2,000 LDS, 1,000 rocket fuel (10,000 solid fuel), 668 batteries, 334 robot frames (1000 / 3 yellow crafts, rounded up), 534 electric furnaces and 534 productivity modules (both eaten by purple packs, 1600 / 3 crafts rounded up), 5,833 bricks, 100 concrete crafts (1,000 concrete).
 
 Machine-seconds for the whole path at real machine speeds: AM2 621,766; steel furnace 887,899; electric drill 1,107,481 (ore plus furnace and boiler coal); chemical plant 56,086; refinery 26,579; pumpjack 53,158 (at 10/s); lab 224,425; silo 300. **Total W ≈ 2.98M machine-seconds.**
 

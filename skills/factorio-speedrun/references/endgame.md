@@ -20,7 +20,7 @@ Three packs per craft from 1 electric furnace, 1 productivity module 1 and 30 ra
 
 ## Yellow (utility science)
 
-Three packs per craft from 3 LDS, 2 processing units and 1 flying robot frame, 21 s. Frames need electric engines (lubricant from heavy oil) and batteries (acid). Hand-feeding frames into the yellow assemblers is fine: 333 frames cover all the yellow research.
+Three packs per craft from 3 LDS, 2 processing units and 1 flying robot frame, 21 s. Frames need electric engines (lubricant from heavy oil) and batteries (acid). Hand-feeding frames into the yellow assemblers is fine: 334 frames (1000 / 3 crafts, rounded up) cover all the yellow research.
 
 ## Rocket inputs, built while `rocket-silo` researches
 
