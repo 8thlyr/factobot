@@ -388,6 +388,9 @@ def run_playtest(
     """
     if not Path(sandbox.BWRAP).exists():
         raise SystemExit(f"playtests run agents in bubblewrap; install it ({sandbox.BWRAP})")
+    for tool in (sandbox.SLIRP4NETNS, sandbox.NSENTER, sandbox.IP):
+        if not Path(tool).exists():
+            raise SystemExit(f"the sandbox's network needs {tool}; install it")
     if command and skills:
         raise SystemExit("--skill installs skills for the claude and omp presets only")
     # The agent's home lives outside the run directory, which the agent must
@@ -409,6 +412,12 @@ def run_playtest(
             harness = omp_harness(prompt, model or DEFAULT_MODEL, home, skills)
         else:
             raise SystemExit(f"no agent preset named {agent!r}; give a command after -- instead")
+        # The host addresses the sandbox may reach (omp's auth broker) are let
+        # through with nftables; fail now, before the world boots.
+        if harness.allow and not Path(sandbox.NFT).exists():
+            raise SystemExit(
+                f"{harness.name} needs nftables in the sandbox; install it ({sandbox.NFT})"
+            )
         # After the harness, so a missing login leaves no run directory behind.
         out_dir.mkdir(parents=True, exist_ok=True)
         # agentview orders runs by this file's mtime: when the run started.

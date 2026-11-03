@@ -81,7 +81,7 @@ Clients load in about 5 s from a shared sprite atlas cache, kept in `atlas-cache
 
 `fac ... --wait` can block for up to 600 s, so each preset's shell is set to let it: Claude Code gets `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS` of 660000 (by default it moves a Bash call to the background after 120 s), and omp gets `bash.autoBackground.enabled: false` in its `~/.omp/agent/config.yml` (by default it moves a call to a background job after 60 s). omp's own per-call timeout of 300 s is not a setting; the model can ask for a longer one on each call.
 
-Every harness runs in the same bubblewrap sandbox (`python/src/factobot/sandbox.py`, decision 46), so no harness's own permission rules have to hold it, and each gets its own shell in it. Inside, the agent sees `/usr` and `/etc` read-only, a private `/tmp`, `/dev` and `/proc`, a network of its own that slirp4netns (`/usr/bin/slirp4netns`, a playtest requirement like bubblewrap) connects to the internet, and:
+Every harness runs in the same bubblewrap sandbox (`python/src/factobot/sandbox.py`, decision 46), so no harness's own permission rules have to hold it, and each gets its own shell in it. Playtests need `bwrap`, `slirp4netns`, `nsenter` and `ip` in `/usr/bin`, and `nft` for omp, and check for them before the world boots. Inside, the agent sees `/usr` and `/etc` read-only, a private `/tmp`, `/dev` and `/proc`, a network of its own that slirp4netns connects to the internet, and:
 
 - `/opt/factobot/bin/fac`, the agent's build of `fac` (`target/debug/fac-agent`, decision 64), which has no `dev`, `daemon`, `watch` or `--dev-socket`; the harness's `fac` is not in the sandbox;
 - `/run/factobot/fac.sock`, the world's agent socket, alone in its directory, with `FACTOBOT_SOCKET` pointing at it;
