@@ -34,6 +34,7 @@ One `inspect` per key entity, not per entity:
 | A fluid disappeared | a pipe's `fluids` shows the wrong fluid | Two fluids touched and mixed. Keep one empty tile, or an underground pipe, between fluid lines. |
 | Lab idle | `no_research_in_progress` or `missing_science_packs` | Queue research (`fac research`), or feed packs. Each lab needs every pack type the current technology uses; in a lab chain, packs enter at the first lab and pass down the chain, so green fed into the middle never reaches the labs before it. |
 | Research progress hasn't moved between two checks | `fac research` shows the same `progress` | Labs are starved: the science assemblers lack an ingredient (`fac observe` near them shows `no_ingredients` or `item_ingredient_shortage`), or power is `low_power`. Fix the feed before building anything else. |
+| Research slower than the science assemblers make packs | every lab `working`; green or red assemblers `full_output` | Too few labs, not too few packs: 0.3 packs/s on a 30 s technology needs 9 labs at speed 1 (research.md). A test run read six busy labs as a red shortage and ran at 12 packs/min for 20 minutes. |
 | Items stop at an underground belt | both pieces are entrances | Place the exit with the underground belt flag in SKILL.md. |
 | `mine` job failed early | the job's result says the inventory is full | Empty into a chest; 80 slots hold 4,000 ore. |
 | `mine` job vanished | `fac jobs` is empty | A new `walk` cancels a running `mine`. Do in-reach work while mining; walk afterwards. |

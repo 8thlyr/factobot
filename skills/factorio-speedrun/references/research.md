@@ -38,6 +38,8 @@ Issue each batch as one burst of calls when its condition holds, then top up as 
 
 The queue is first in, first out, and labs work only on its head. A red-only technology at the head holds back every green technology behind it, and labs starved of red stall the whole queue. So `logistic-science-pack` comes right after `electric-mining-drill`: its recipe gates every green assembler you place. `radar` is needed only by `rocket-silo`, so it waits for Q3. `fast-inserter` (opt) goes in whenever a slot is free and one inserter has to move more than 0.86 items/s. In a test run with the older order (`logistics` and `steel-processing` ahead of `logistic-science-pack`, then `radar` and `fast-inserter` ahead of `automation-2`), the two red techs took 13 minutes on a starved red supply before `logistic-science-pack` started, and the labs then spent 5 more minutes on radar and fast inserter while green packs waited. A second run with the same order repeated it: `logistic-science-pack` started only at 23:32, and 52 green packs sat in chests from 31:16 to 35:41 behind `radar` and `fast-inserter`.
 
+Keep Q2's order: `electric-energy-distribution-1` (3,600 lab-s) goes after `oil-gathering`. In a test run `fluid-handling` and `oil-gathering` were rejected because `engine` wasn't queued yet; re-added a minute later, they landed behind `electric-energy-distribution-1`, which took 10 minutes on six labs, and `oil-gathering` was still at 95% at 60:00. After any rejection, `fac research` shows the order; `--cancel` the technology that jumped ahead and queue it again at the end.
+
 If `oil-processing` fires while the tail of Q3 (`railway`, `concrete`, `solar-energy`) still has more than about 10 minutes left and green packs are short, cancel those three, queue Q4, and re-queue them in Q5.
 
 Required total: 44 technologies, 224,425 lab-seconds at lab speed 1. Packs: red 5,960, green 5,785, blue 3,350, purple 1,600, yellow 1,000. `rocket-silo` alone is 1,000 units of 60 s with all five packs.
@@ -53,8 +55,11 @@ Labs needed to keep up with a pack supply of R units per second: `L = R × T / S
 | Stage | Unit time T | Labs for 0.25 / 0.5 / 1 unit per second (S = 1.5) |
 |---|---|---|
 | Red (S = 1) | 5 to 15 s | 4 / 8 / 15 |
+| Green before research speed (S = 1) | 15 to 30 s | 8 / 15 / 30 |
 | Green after research speed 2 | 30 s | 5 / 10 / 20 |
 | Blue | 30 to 45 s | 8 / 15 / 30 |
 | Purple, yellow, silo | 60 s | 10 / 20 / 40 |
 
 Build toward the largest T in the stage. A lab costs a lab plus one inserter; chain labs lab to inserter to lab so one feed point serves the row. Labs past `L` sit idle, so raise pack supply before adding labs. Plan 16 to 24 labs for the silo technology.
+
+Labs, not packs, limit research once 30 s technologies start, unless you build them ahead. A test run with two AM2 red cells (0.3/s) and six labs ran `electric-energy-distribution-1` and `oil-gathering` at 12 units/min (0.2/s) while its green assemblers sat at `full_output`. It read that as a red shortage ("red is the bottleneck", 45:52) and spent the next 12 minutes on a second red and green row.
