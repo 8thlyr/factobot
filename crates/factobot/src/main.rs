@@ -297,7 +297,8 @@ enum Command {
         at: (f64, f64),
     },
     /// Run the daemon in the foreground: start a headless server, then serve
-    /// agent commands until SIGINT or SIGTERM. Harness use only.
+    /// agent commands until SIGINT, SIGTERM or SIGHUP, which save the world
+    /// and stop the server. Harness use only.
     #[command(
         hide = true,
         after_help = "Examples:\n  fac daemon\n  fac daemon --seed 42 --camera\n  fac daemon --seed 42 --viewer          # watch in a window on $DISPLAY\n  fac daemon --listen 100.89.40.47        # let `fac watch` join from that network\n  fac daemon --save tests/worlds/start.zip\n  fac daemon --run-dir /tmp/fb-1 --rcon-port 27016 --game-port 34198 --socket /tmp/fb-1/fac.sock"
