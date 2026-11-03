@@ -1803,6 +1803,10 @@ def test_a_rocket_launches_only_when_built_ready_and_loaded(world: World) -> Non
             world, "launch", {"x": 13.5, "y": 0.5}
         )
         world.lua("storage.agent.character.teleport{0, 0}")
+        put(world, "wooden-chest", -2.5, 2.5)
+        assert "wooden-chest is not a rocket silo; rockets launch from a rocket-silo" in rejected(
+            world, "launch", {"x": -2.5, "y": 2.5}
+        )
 
         launched_on = world.tick()
         launch = cli(world, "launch", "13.5,0.5")["result"]
