@@ -159,11 +159,15 @@ def test_a_walk_to_an_enclosed_target_names_nothing_on_unexplored_map(world: Wor
     assert world.lua("storage.agent.explored['0,2'] ~= nil") is True
     world.lua("storage.agent.explored['0,1'] = nil")
 
-    walk = world.agent.call("walk", {"x": 12.5, "y": 65.5, "within": 0})
-    failed = run_until_done(world, walk["id"], 600)
+    try:
+        walk = world.agent.call("walk", {"x": 12.5, "y": 65.5, "within": 0})
+        failed = run_until_done(world, walk["id"], 600)
 
-    assert failed["state"] == "failed"
-    assert failed["error"] == "no path: nothing walkable reaches that point"
+        assert failed["state"] == "failed"
+        assert failed["error"] == "no path: nothing walkable reaches that point"
+    finally:
+        # Explored again as the start area left it, for the tests after this one.
+        world.lua("storage.agent.explored['0,1'] = {x = 0, y = 1}")
 
 
 def test_a_walk_from_inside_walls_says_the_agent_is_enclosed(world: World) -> None:
