@@ -82,6 +82,8 @@ def run_playtest(
     setup: str | None = None,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
+    # agentview orders runs by this file's mtime: when the run started.
+    (out_dir / "started").touch()
     # The agent works in an empty directory outside any project, so neither
     # it nor the tools it runs pick up repository files or configuration.
     workspace = Path(tempfile.mkdtemp(prefix="factobot-playtest-"))
