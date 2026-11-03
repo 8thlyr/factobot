@@ -408,7 +408,7 @@ Let the work be K machine-hours, so a run of D hours needs about N = K/D machine
 - Rough K from §10b: about 230 drill-h, 240 furnace-h (iron, copper, steel), about 150 assembler-h and 42 lab-h (speed 1.5). That is about 700 machine-hours.
 - Machines are idle until their tier starts, so the effective K roughly doubles.
 - D then satisfies D ≈ C + N × a × t_a, where C is the unavoidable waiting time (research floor, oil trip, silo), about 2 h.
-- That gives D ≈ 4 to 6 h at `t_a` = 15 s and 5 to 8 h at `t_a` = 30 s.
+- With K ≈ 1,400 machine-hours, a = 2.5 and C = 2 h, that is D = 2 + 14.6 / D at `t_a` = 15 s, so D ≈ 5 h, and D ≈ 6.5 h at `t_a` = 30 s. The route in §11 lands near 7 h at 15 s because its stages run one after another and each waits on its own pack supply, while the model treats the whole factory as one pool.
 - The optimum has N falling with √t_a. A slower agent should build fewer, better-fed machines and wait longer, not attempt runner-sized blocks.
 
 ---
