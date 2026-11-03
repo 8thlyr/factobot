@@ -23,7 +23,7 @@ Observe the game; never infer its state from your own code. `docs/development.md
 ## Invariants
 
 - **Fair play.** Agent-facing commands enforce what a player faces: reach, walking time, mining and crafting time, inventory cost, fog of war. A shortcut that lets an agent act at a distance or instantly is a benchmark bug, however convenient.
-- **Real time.** The world never pauses for the agent. The harness pauses only for model API outages (decision 19); test worlds pause to make assertions exact.
+- **Real time.** The world never pauses for the agent. Pausing for model API outages (decision 19) exists only in the shelved Inspect path (decisions 45, 46); playtest harnesses never pause. The assisted speedrun track's autosaves briefly stall the game (decision 48), so its times are not benchmark scores. Test worlds pause to make assertions exact.
 - **One protocol.** `docs/protocol.md`, `crates/factobot/src/protocol.rs` and `python/src/factobot/client.py` change together. Breaking changes bump `PROTOCOL_VERSION`.
 - **Mod calls.** The daemon reaches the game only through the mod's `/factobot` and `/factobot-dev` commands, which return one JSON line. Keep `/c` and `/sc` for manual debugging.
 - **Agent sandbox.** Agents get the `fac` binary and the agent socket, nothing else: no dev socket, no RCON password, no harness source, no `fac daemon`. Playtests hold every harness to this with bubblewrap (`python/src/factobot/sandbox.py`, checked by `python/tests/test_sandbox.py`), not with the harness's own permission rules.
