@@ -281,8 +281,8 @@ def test_a_stop_ends_the_run_without_a_resume(
 ) -> None:
     out = rocket_world
     monkeypatch.setattr(RocketWorld, "launch_at_run", None)
-    # Quits 2 s after it starts; the signal comes while it is still running.
-    agent = fake_agent(tmp_path, "quitter", play_from=99, quit_after=2)
+    # Plays on (sleeps) until the signal stops it.
+    agent = fake_agent(tmp_path, "player", play_from=1)
     stop = threading.Event()
 
     def signal_once_started() -> None:
@@ -304,6 +304,7 @@ def test_a_stop_ends_the_run_without_a_resume(
 
     assert summary["stopped"] is True
     assert not summary["timed_out"]
+    assert summary["exit_code"] is None
     assert summary["resumes"] == []
     assert len(fake_runs(out)) == 1
     assert json.loads((out / "summary.json").read_text())["stopped"] is True
