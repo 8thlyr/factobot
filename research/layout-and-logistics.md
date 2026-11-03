@@ -549,7 +549,7 @@ dy\dx  -2 -1  0  1  2  3  4  5  6  7  8
 - **Power:** pole (3.5, 3.5) covers both refineries (supply x 1..6, y 1..6). Pole (6.5, -8.5) covers the plant and both its inserters. Each needs a chain to the grid (7-tile steps).
 - **Numbers:**
   - 2 refineries take 40 crude/s (400% total pumpjack yield) and make 18 petroleum/s, which is 0.9 of one plastic plant (20/s) at 1.8 plastic/s `[INFERENCE: FD recipes]`. That needs fast inserters for coal in (0.9/s) and plastic out (1.8/s); yellow ones (0.86/s) cap the plant at about 0.86 plastic/s.
-  - Power: 2 x 420 kW + 210 kW + pumpjacks at 90 kW each, about 1.2 MW, so one boiler is not enough `[INFERENCE]`.
+  - Power: 2 x 420 kW + 210 kW = 1.05 MW, plus at least 4 pumpjacks at 90 kW each for 400% yield, about 1.4 MW, within one boiler's 1.8 MW `[INFERENCE]`.
 - About 2 refineries + 1 plant + 2 fast inserters + 2 chests + 2 poles + about 20 pipes, roughly 29 placements before the pumpjack pipeline.
 - Use underground pipes (9-tile gaps) on the long run from the pumpjacks to cut placements by up to 5x `[INFERENCE: 2 pieces per 11 tiles instead of 11 pipes]`.
 - Agent note: after `set_recipe`, `inspect` each refinery and the plant. `pipes_to` should list the header pipes, and `status` should not be `fluid_ingredient_shortage`. Fix the stub tile before extending the pipe.
