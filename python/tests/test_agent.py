@@ -1797,8 +1797,11 @@ def test_a_rocket_launches_only_when_built_ready_and_loaded(world: World) -> Non
         assert "the rocket already carries 1 raw-fish" in rejected(
             world, "insert", {"x": 13.5, "y": 0.5, "item": "satellite"}
         )
-        world.lua("storage.agent.character.teleport{-12, 0}")
-        assert "you can reach" in rejected(world, "launch", {"x": 13.5, "y": 0.5})
+        # The clicked point is close enough to pick the silo, the silo too far to use.
+        world.lua("storage.agent.character.teleport{-2, 0}")
+        assert "rocket-silo is 11.30 tiles away; you can reach 10.0 tiles" in rejected(
+            world, "launch", {"x": 13.5, "y": 0.5}
+        )
         world.lua("storage.agent.character.teleport{0, 0}")
 
         launched_on = world.tick()
