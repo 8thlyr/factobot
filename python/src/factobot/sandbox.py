@@ -20,7 +20,9 @@ directory with the config, call log and dev socket, `/run/user`, the rest of
 `/proc`, so the server's command line is not visible). The sandbox's own
 network namespace hides the host's abstract Unix sockets (an X server's among
 them), and slirp4netns's `--disable-host-loopback` keeps the host's
-localhost services out of reach.
+localhost services out of reach. Unreachable routes in that namespace keep
+out the host's other addresses and the private, tailnet and link-local
+ranges, where `--listen` puts a game port and other hosts run worlds.
 """
 
 from __future__ import annotations
@@ -39,6 +41,19 @@ from typing import IO, Any
 
 BWRAP = "/usr/bin/bwrap"
 SLIRP4NETNS = "/usr/bin/slirp4netns"
+NSENTER = "/usr/bin/nsenter"
+IP = "/usr/bin/ip"
+# Ranges the sandbox may not reach, besides the host's own addresses: private
+# LANs, the shared range Tailscale and carrier NAT use, and link-local. The
+# slirp4netns network 10.0.2.0/24 stays reachable through its more specific
+# route, for DNS at 10.0.2.3.
+BLOCKED_RANGES = (
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+)
 # slirp4netns forwards DNS sent to this address to the host's resolver.
 RESOLV_CONF = "nameserver 10.0.2.3\n"
 # ioctl on a namespace fd that returns an fd for the user namespace owning it.
@@ -189,9 +204,10 @@ def start(
 
     The sandbox gets its own network namespace, so the host's abstract Unix
     sockets and loopback stay out of reach; slirp4netns gives it outbound
-    internet with `--disable-host-loopback`. The command runs only once the
-    network is up, and the bwrap process is killed if it is still running
-    when the block exits.
+    internet with `--disable-host-loopback`, and unreachable routes keep the
+    host's other addresses and the LAN and tailnet ranges out. The command
+    runs only once the network is up, and the bwrap process is killed if it
+    is still running when the block exits.
     """
     if not Path(SLIRP4NETNS).exists():
         raise SystemExit(f"the sandbox's network needs slirp4netns; install it ({SLIRP4NETNS})")
@@ -233,6 +249,7 @@ def start(
             # capabilities, so join the one that owns the network namespace.
             netns = pipes.add(os.open(f"/proc/{child}/ns/net", os.O_RDONLY))
             userns = pipes.add(fcntl.ioctl(netns, NS_GET_USERNS))
+            _block_local_networks(netns, userns)
             exit_r, exit_w = pipes.pipe()
             ready_r, ready_w = pipes.pipe()
             slirp = subprocess.Popen(
@@ -281,6 +298,47 @@ def start(
             if process.poll() is None:
                 process.kill()
             process.wait()
+
+
+def _block_local_networks(netns: int, userns: int) -> None:
+    """Add unreachable routes in the sandbox's network namespace for the host's
+    own IPv4 addresses and `BLOCKED_RANGES`.
+
+    slirp4netns connects out from the host, so without these the sandbox
+    could reach every service the host can: a game port on the tailnet
+    address, other worlds on the LAN. The agent cannot remove the routes,
+    since bwrap runs it with no capabilities.
+    """
+    interfaces = json.loads(subprocess.check_output([IP, "-j", "-4", "addr", "show"]))
+    own = {
+        f"{address['local']}/32"
+        for interface in interfaces
+        for address in interface.get("addr_info", [])
+        if not address["local"].startswith("127.")
+    }
+    routes = "".join(f"route add unreachable {dest}\n" for dest in (*BLOCKED_RANGES, *sorted(own)))
+    # --keep-caps carries the capabilities nsenter gains in the sandbox's user
+    # namespace over to `ip`, which runs as the unprivileged user.
+    result = subprocess.run(
+        [
+            NSENTER,
+            f"--user=/proc/self/fd/{userns}",
+            f"--net=/proc/self/fd/{netns}",
+            "--preserve-credentials",
+            "--keep-caps",
+            IP,
+            "-batch",
+            "-",
+        ],
+        input=routes.encode(),
+        capture_output=True,
+        pass_fds=(netns, userns),
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            "could not wall the sandbox off from the host's networks: "
+            + result.stderr.decode(errors="replace").strip()
+        )
 
 
 class _Pipes:

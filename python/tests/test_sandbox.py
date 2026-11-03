@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import shutil
@@ -174,6 +175,36 @@ def test_host_sockets_and_localhost_are_unreachable(
     )
     out = in_sandbox(world, tmp_path, f"python3 -c {shlex.quote(probe)}")
     assert out.split() == ["refused"] * 3
+
+
+def test_host_lan_and_tailnet_addresses_are_unreachable(world: World, tmp_path: Path) -> None:
+    # `--listen` puts the game port on the host's tailnet address, and other
+    # hosts on the LAN or tailnet run worlds too.
+    addresses = [
+        address["local"]
+        for interface in json.loads(subprocess.check_output(["ip", "-j", "-4", "addr", "show"]))
+        for address in interface["addr_info"]
+        if not address["local"].startswith("127.")
+    ]
+    assert addresses, "the host has no non-loopback IPv4 address to probe"
+    listener = socket.socket()
+    listener.bind(("0.0.0.0", 0))
+    listener.listen()
+    port = listener.getsockname()[1]
+    probe = (
+        "import socket\n"
+        f"for host in {addresses!r}:\n"
+        "    try:\n"
+        f"        socket.create_connection((host, {port}), 5)\n"
+        "        print('reached', host)\n"
+        "    except OSError:\n"
+        "        print('refused')\n"
+    )
+    try:
+        out = in_sandbox(world, tmp_path, f"python3 -c {shlex.quote(probe)}")
+    finally:
+        listener.close()
+    assert out.split() == ["refused"] * len(addresses)
 
 
 def test_agent_reaches_the_internet(world: World, tmp_path: Path) -> None:
