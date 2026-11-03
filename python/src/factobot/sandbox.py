@@ -237,6 +237,10 @@ def start(
                     "--configure",
                     "--mtu=65520",
                     "--disable-host-loopback",
+                    # A seccomp filter limits the syscalls a libslirp bug could use.
+                    # Not --enable-sandbox: it needs setegid(0), which fails in
+                    # bwrap's user namespace, where only the user is mapped.
+                    "--enable-seccomp",
                     "--netns-type=path",
                     "--userns-path",
                     f"/proc/self/fd/{userns}",
