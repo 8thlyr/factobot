@@ -1,0 +1,38 @@
+# Opening: tick 0 to the first assembler-made red pack
+
+Read this at the start of a run. It is written for seed 1 (coordinates from seed-1.md); on another seed keep the order and the numbers and find your own positions. Source: `research/early-game.md` and `research/speedrun-routes.md`.
+
+The opening is bound by command count, not by resources: about 70 commands take 15 to 20 minutes at 15 s each, while the materials could be gathered in under 6. So every command must do a lot, and nothing waits for a command that could have been issued earlier.
+
+## Numbers that drive the opening
+
+- You start with 1 burner drill, 1 stone furnace, 8 iron plates, 1 wood.
+- Hand-mining: 2 s per ore. A huge rock: 6 s for about 37 coal and 37 stone. A big rock: 4 s for 20 stone. A tree: 1.1 s for 4 wood.
+- A burner pair (drill into furnace) makes 0.25 plates/s, burns 3.6 coal/min, costs 9 iron and 10 stone, and stalls after 400 s if nobody takes the plates.
+- A coal drill into a chest nets about 13 coal/min, enough for 3.5 burner pairs.
+- Trigger technologies: smelting 50 iron plates unlocks pipes, the offshore pump, boiler and steam engine; smelting 10 copper plates unlocks cables, circuits, inserters, labs and small poles; crafting the first lab unlocks the red pack recipe. Nothing in the power block or the lab can be crafted before these fire.
+- Shopping list to the milestone: lab (36 iron, 15 copper), offshore pump (7 iron), boiler (4 iron, 5 stone), 1 steam engine (31 iron; the second waits until load needs it), burner inserter (3 iron), iron chest (8 iron), 2 small poles (your 1 wood, 1 copper), 10 red packs (20 iron, 10 copper), 1 assembling machine 1 (22 iron, 4.5 copper), 1 inserter (4 iron, 1.5 copper), plus copper and gears for the first machine packs. About 140 iron and 35 copper.
+
+## The sequence on seed 1
+
+Each line is one or a few commands. Queue crafts the moment their ingredients exist; they run while you walk and mine.
+
+1. `fac walk -1,-44.7 --within 2 --wait`, then `fac mine -1.06,-44.69 --wait`: the huge rock north of spawn. `fac craft stone-furnace --count 3`.
+2. `fac walk -37,-1 --wait` (the iron east edge). Place the kit drill at (-42, -2) facing east and a furnace at (-40, -2); 10 coal into the drill, 5 into the furnace. Place furnaces at (-40, -4) and (-40, 0) with 5 coal each for hand-smelting. Start `fac mine -38.5,-3.5 --count 30` (no `--wait`), place and insert while it runs, then put the ore into the two spare furnaces.
+3. The rock cluster west of the iron: `fac walk -103,-1.5 --wait` and mine (-101.31, -1.06), (-104.88, -1.25), (-103.56, -3.75) with `--wait` each; `fac walk -102.5,5 --wait` and mine (-101.38, 4.44), (-104.38, 5.63); then walk within 2 of (-99.19, -5.56) and (-108.69, -3.63) and mine them. About 185 coal and 225 stone. Queue `fac craft stone-furnace --count 20` on the way.
+4. Back at (-37, -1): `fac take` each furnace. `steam-power` fires around 50 plates. Craft burner drills as iron allows (9 iron each) and fill the column: drills at (-42, y) facing east into furnaces at (-40, y), then (-46, y) into (-44, y), for y = -6 to 4. Aim for 8 iron pairs; 10 coal per drill and 5 per furnace. Restart the hand-mine on (-38.5, -3.5) whenever you stand there.
+5. Copper: craft 3 drills and carry 3 furnaces and 45 coal. `fac walk -22,71 --wait`; place drills at (-24, 76), (-22, 76), (-20, 76) facing north into furnaces at (-24, 74), (-22, 74), (-20, 74). `electronics` fires after 10 plates, under a minute later.
+6. Coal: craft 4 drills and 4 iron chests (your wood goes to poles). `fac walk 38,58 --wait`; drill (32, 52) north into a chest at (31.5, 50.5); drills (42, 62), (42, 64), (42, 66) east into chests at (43.5, 61.5), (43.5, 63.5), (43.5, 65.5). 5 coal each to start. Take the coal they make on every pass.
+7. Loop iron, copper, coal: take plates, refuel from the coal chests, top up the burner column. Queue the power and lab crafts as each trigger fires: `offshore-pump`, `boiler`, `steam-engine`, `burner-inserter`, `iron-chest`, `small-electric-pole` (2 from your 1 wood), `lab`, then `automation-science-pack --count 10` once the lab is crafted.
+8. Power: `fac walk 49,-3 --wait` and build the tested shore block from seed-1.md: pump (54.5, -0.5) east, boiler (52.5, -1) north, engine (52.5, -4.5) north, burner inserter (52.5, 0.5) south, chest (52.5, 1.5) with 50 coal, 1 coal in the burner inserter, pole (50.5, -7.5), lab (47.5, -7.5). Insert the 10 red packs and queue research batch Q1 (research.md). Mine a fish from the shore while you are here (command in SKILL.md).
+9. While `automation` runs (100 s): chop 3 trees near (48.69, 17.25) for 12 wood (24 poles), mine the huge rock at (57.56, 25.00), and take plates on a loop. Then craft `assembling-machine-1`, `inserter` and some `iron-gear-wheel`.
+10. The milestone cell: pole (45.5, -9.5), assembler (47.5, -11.5), `fac recipe 47.5,-11.5 automation-science-pack`, inserter (47.5, -9.5) facing north. Insert copper plates and gears into the assembler. The lab's next research unit uses a machine pack: that is the red milestone. Check with `fac inspect 47.5,-7.5` (status `working`) and `fac research` (progress moving).
+
+Coal balance: 11 burner pairs burn about 40 coal/min, 4 coal drills make about 51/min, and the rocks cover the start. If the coal chests run low, mine more huge rocks before hand-mining coal.
+
+## Right after the milestone
+
+- Queue the next research before the current one ends; an idle lab is lost time.
+- Electric mining drills (25 red packs) come first: run the small pole line from the shore block west to the iron patch (about 13 poles), then place electric drills into furnaces along the iron edge and pick up the burner drills they replace.
+- Keep hand-crafted science to the 10 red packs: each extra hand-made pack delays its milestone by one machine pack.
+- Smelt 50 steel as soon as `steel-processing` is done (5 furnaces with 50 iron plates each): it fires the steel axe, which doubles hand-mining speed.
