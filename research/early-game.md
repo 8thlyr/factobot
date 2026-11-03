@@ -30,7 +30,7 @@ Unless stated otherwise, "L" below is the agent's game-time cost per command (mo
 | pistol | 1 | Useless in peaceful mode. |
 | firearm-magazine | 10 | Useless in peaceful mode. |
 
-Source: `created_items` in `data/base/script/freeplay/freeplay.lua` (2.1.24 install, lines 4 to 13). With the crash site on, freeplay moves `crashed_ship_items` (8 firearm magazines) and `crashed_debris_items` (8 iron plates) out of the player's inventory into the wreck (lines 24 to 36 and 84 to 86). The total is therefore the same with or without the wreck. The wreck parts themselves are entities with no items (`core/lualib/crash-site.lua`, `default_ship_parts`). factobot turns the wreck off and inserts `get_created_items` into the agent's body ([decisions.md row 27](../docs/decisions.md), `mod/factobot/agent.lua` lines 206 to 209), so the agent holds all 8 plates from tick 0.
+Source: `created_items` in `data/base/script/freeplay/freeplay.lua` (2.1.24 install, lines 4 to 13). With the crash site on, freeplay moves `crashed_ship_items` (8 firearm magazines) and `crashed_debris_items` (8 iron plates) out of the player's inventory into the wreck (lines 24 to 36 and 84 to 86). The total is therefore the same with or without the wreck. The wreck parts themselves are entities with no items (`core/lualib/crash-site.lua`, `default_ship_parts`). factobot turns the wreck off and inserts `get_created_items` into the agent's body ([decisions.md row 27](../docs/decisions.md), the freeplay `get_created_items` call in `mod/factobot/agent.lua`), so the agent holds all 8 plates from tick 0.
 
 **Agent:** the first useful action is to get coal and stone. The kit already contains one drill and one furnace, which make one pair once fuelled.
 
@@ -43,7 +43,7 @@ Source: `created_items` in `data/base/script/freeplay/freeplay.lua` (2.1.24 inst
 | Tile speed modifiers | Grass, sand and dirt 1.0. Shallow water 0.8, mud water 0.7, stone path 1.3, concrete 1.4, refined concrete 1.5. | [tiles.lua L1161, L1972, L2250](https://github.com/wube/factorio-data/blob/acf5a342afcb66c066b9d88d202e8622112da117/base/prototypes/tile/tiles.lua#L1161) |
 | Build distance | 10 | [entities.lua L719][char] |
 | Reach (interact: insert, take, open) | 10 | [entities.lua L721][char] |
-| Resource reach (ore, trees, rocks) | 2.7 tiles to the collision box | [entities.lua L725][char]; factobot measures distance to the box (`agent.lua` line 545) |
+| Resource reach (ore, trees, rocks) | 2.7 tiles to the collision box | [entities.lua L725][char]; factobot measures distance to the box (`mine` in `agent.lua`, against `resource_reach_distance`) |
 | Item pickup / loot pickup | 1 / 2 | [entities.lua L722-723][char] |
 | Main inventory | 80 slots | [entities.lua L718][char] |
 | Hand-craft speed | 1 (recipe seconds are real seconds). No base technology changes it. | `character-crafting-speed` appears in no base technology ([technology.lua][tech]) |
@@ -351,7 +351,7 @@ Tips I found only in 1.1-era or secondary sources:
 
 ## 12. Method and sources
 
-Measurements (2026-11-02): the cached factobot binary `~/.cache/factobot/factorio/2.1.24/bin/x64/factorio` with a throwaway mod in `/tmp` (not committed). Map creation used `--create --map-gen-settings` with factobot's settings (`{"peaceful_mode": true, "autoplace_controls": {"enemy-base": {"frequency": 0, "size": 0}}}`, from `crates/factobot/src/server.rs` lines 213 to 219) and `--map-gen-seed N`. The census ran in `on_init` after `request_to_generate_chunks({0,0}, 5)` and `force_generate_chunk_requests()`. Timings: characters created with `create_entity` and driven by `mining_state` / `walking_state` in `on_tick`, run with `--benchmark` (seed 123456). A burner drill + furnace and a burner inserter between two chests were run for 241 s of game time. These are single runs; random rock yields vary per rock.
+Measurements (2026-11-02): the cached factobot binary `~/.cache/factobot/factorio/2.1.24/bin/x64/factorio` with a throwaway mod in `/tmp` (not committed). Map creation used `--create --map-gen-settings` with factobot's settings (`{"peaceful_mode": true, "autoplace_controls": {"enemy-base": {"frequency": 0, "size": 0}}}`, from the `map-gen-settings.json` that `crates/factobot/src/server.rs` writes, decision 9) and `--map-gen-seed N`. The census ran in `on_init` after `request_to_generate_chunks({0,0}, 5)` and `force_generate_chunk_requests()`. Timings: characters created with `create_entity` and driven by `mining_state` / `walking_state` in `on_tick`, run with `--benchmark` (seed 123456). A burner drill + furnace and a burner inserter between two chests were run for 241 s of game time. These are single runs; random rock yields vary per rock.
 
 Data files (all at commit acf5a34):
 - Character: [entities.lua L704-734][char], [L976][char-mine]
