@@ -161,6 +161,23 @@ def test_a_walk_from_inside_walls_says_the_agent_is_enclosed(world: World) -> No
     assert "stone-wall at 3.5, 0.5" in failed["error"]
 
 
+def test_a_walk_from_inside_walls_to_a_building_outside_says_the_agent_is_enclosed(
+    world: World,
+) -> None:
+    for d in range(-3, 4):
+        for x, y in ((d, -3), (d, 3), (-3, d), (3, d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    put(world, "stone-furnace", 20, 0)
+
+    walk = world.agent.call("walk", {"x": 20, "y": 0, "within": 0})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    # The walls hold the agent in; the furnace is not what stops it.
+    assert "you are enclosed" in failed["error"]
+    assert "stone-furnace" not in failed["error"]
+
+
 def test_a_walk_into_a_building_in_the_agents_own_room_names_the_building(
     world: World,
 ) -> None:

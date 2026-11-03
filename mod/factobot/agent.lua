@@ -554,31 +554,41 @@ local function no_path_reason(character, target)
   for layer in pairs(character.prototype.collision_mask.layers) do
     layers[#layers + 1] = layer
   end
+  local here = character.position
+  local closed, room, bounds, free = room_around(character, layers, here)
   -- What stands at the target shows only on the explored map, as on a
   -- player's map view.
   local chunk = math.floor(target.x / CHUNK) .. "," .. math.floor(target.y / CHUNK)
   local explored = state().explored[chunk]
-  if explored then
-    local inside = in_the_way(character, layers, target)
-    if inside then
+  local inside = explored and in_the_way(character, layers, target)
+  if closed then
+    -- A target in the agent's own room, or in something bounding it, needs
+    -- no way out.
+    local reachable = free and free[math.floor(target.x) .. "," .. math.floor(target.y)]
+    if inside and inside ~= "water" and not reachable then
+      for _, bound in ipairs(bounds or {}) do
+        if bound.what == inside then
+          reachable = true
+          break
+        end
+      end
+    end
+    if not reachable then
       return string.format(
-        "no path: the target is in %s; walk to a point beside it, or walk with a larger within",
-        obstacle(inside, target)
+        "no path: you are enclosed; no walkable route leaves your position (about %d tiles of room). Mine a way out, such as the %s",
+        room or 0,
+        nearest_bound(bounds, target)
       )
     end
   end
-  local here = character.position
-  local closed, room, bounds, free = room_around(character, layers, here)
-  if closed then
-    -- A target inside the agent's own room needs no way out.
-    if free and free[math.floor(target.x) .. "," .. math.floor(target.y)] then
-      return "no path: nothing walkable reaches that point"
-    end
+  if inside then
     return string.format(
-      "no path: you are enclosed; no walkable route leaves your position (about %d tiles of room). Mine a way out, such as the %s",
-      room or 0,
-      nearest_bound(bounds, target)
+      "no path: the target is in %s; walk to a point beside it, or walk with a larger within",
+      obstacle(inside, target)
     )
+  end
+  if closed then
+    return "no path: nothing walkable reaches that point"
   end
   if not explored then
     return "no path: nothing walkable reaches that point"
