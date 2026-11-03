@@ -44,9 +44,12 @@ enum Command {
     /// crafting queue, running jobs, the nearest 50 things (fish in the
     /// water among them), resources and water. Machines show the status
     /// their icon shows (working, no_fuel, no_power, no_ingredients,
-    /// full_output, ...); a straight belt run is one entry from its first
-    /// tile to its last. Belts, underground belts and splitters carry
-    /// `items`: what lies on them, per item, left out when there is none.
+    /// full_output, ...): not_plugged_in_electric_network means it is in no
+    /// pole's supply area or its poles have no generator, and no_power that
+    /// the generators can't run it.
+    /// A straight belt run is one entry from its first tile to its last.
+    /// Belts, underground belts and splitters carry `items`: what lies on
+    /// them, per item, left out when there is none.
     #[command(
         after_help = "Examples:\n  fac observe\n  fac observe --radius 24\n\nFor just your items, `fac inventory` is shorter."
     )]
@@ -72,7 +75,9 @@ enum Command {
     /// goes at most 500 tiles. The route goes through whole tiles: you can't
     /// be routed between two buildings standing side by side. When there is
     /// no route, the error says whether you or the target is closed in and
-    /// what stands in the way.
+    /// what stands in the way. If something solid keeps you from getting
+    /// --within of it, the walk ends as near as you get at the end of its
+    /// route; 2 seconds without getting nearer fails it as `stuck`.
     #[command(
         after_help = "Examples:\n  fac walk 12,-30\n  fac walk 12,-30 --within 2 --wait\n\nA new walk, mine or line replaces the running one."
     )]
@@ -108,9 +113,11 @@ enum Command {
         wait: WaitArg,
     },
     /// Hand-craft items. Ingredients leave the inventory at once; missing
-    /// intermediates are crafted first. The job's `eta_tick` says when it
-    /// should be done. Crafting runs alongside walking and mining, so you
-    /// can walk and build while it runs instead of waiting for it.
+    /// intermediates are crafted first, and carried ones (gears, circuits)
+    /// are used before any are crafted: the job's `used` lists what it
+    /// took. The job's `eta_tick` says when it should be done. Crafting runs
+    /// alongside walking and mining, so you can walk and build while it
+    /// runs instead of waiting for it.
     #[command(
         after_help = "Examples:\n  fac craft iron-gear-wheel --count 4\n  fac craft stone-furnace --wait"
     )]
@@ -139,15 +146,19 @@ enum Command {
     /// the tile grid; the result shows where it went. If the same building
     /// already stands there facing the same way, nothing is used up and the
     /// result says `already_there`; facing another way, rotate it instead.
+    /// If the building leaves you no walkable way out, the result says
+    /// `enclosed` and what to mine to get out.
     ///
     /// With --to, drag a straight line of them (belts, pipes, walls, poles
     /// with --spacing) from X,Y to the --to end, as a player does while
     /// running: this starts a job. The first one must be in build reach. You
     /// walk beside the line at running speed and each one goes down when it
     /// comes into build reach, one item each; ones already there are kept.
-    /// The job fails where it stops, saying why (out of items, something in
-    /// the way, the walk ending out of build reach of the next one) with
-    /// how many it placed and where the next one goes.
+    /// The job is done with you beside the far end; if something stops you
+    /// getting there after the last one is down, `stopped_short` says how
+    /// far from it you stand. The job fails where it stops, saying why (out
+    /// of items, something in the way, the walk ending out of build reach of
+    /// the next one) with how many it placed and where the next one goes.
     #[command(
         after_help = "Examples:\n  fac place stone-furnace 3,4\n  fac place burner-mining-drill -70,-6 --direction south\n  fac place transport-belt 5.5,0.5 --direction east\n  fac place underground-belt 6.5,0.5 --direction east                     # entrance\n  fac place underground-belt 10.5,0.5 --direction east --belt-type output # exit\n  fac place transport-belt 0.5,0.5 --to 30.5,0.5 --wait   # 31 belts moving east\n  fac place pipe 2.5,-3.5 --to 2.5,-20.5                   # a job; follow it with fac job\n  fac place small-electric-pole 0.5,2.5 --to 40.5,2.5 --spacing 7\n\nUnderground belts: give the entrance and the exit the same --direction, the\nway items travel (both east above, for items moving east), and put the exit\nfurther along that way with at most 4 tiles between them (underground-belt;\nfast and express go further). The result shows `underground` (input or\noutput) and, once the pair joins, `paired_with`: the other end. Don't rotate\nan end to make an exit: rotating turns it into the other kind facing the\nopposite way, which doesn't join the entrance.\n\nA line's job shows `placed`, `already_there`, `tiles` (how many the line\nhas) and `next` (where the next one goes) as it runs. Starting a line stops a\nrunning walk or mine, and a new walk, mine or line stops it."
     )]
