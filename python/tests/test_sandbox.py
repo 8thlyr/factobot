@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import shlex
@@ -216,6 +217,30 @@ def test_host_lan_and_tailnet_addresses_are_unreachable(world: World, tmp_path: 
     finally:
         listener.close()
     assert out.split() == ["refused"] * len(addresses)
+
+
+@pytest.mark.parametrize("cidr", sandbox.BLOCKED_RANGES)
+def test_each_blocked_range_is_unreachable(world: World, tmp_path: Path, cidr: str) -> None:
+    # An address in the range that is not the host's, which a route of its own
+    # blocks anyway. Without the range's route slirp4netns would forward the
+    # connection, which then times out or is refused rather than unreachable.
+    own = set(host_addresses())
+    network = ipaddress.ip_network(cidr)
+    target = next(
+        str(address)
+        for address in (network.broadcast_address - n for n in range(2, 100))
+        if str(address) not in own
+    )
+    code = (
+        "import errno, socket\n"
+        "try:\n"
+        f"    socket.create_connection(({target!r}, 80), 5)\n"
+        "    print('reached')\n"
+        "except OSError as err:\n"
+        "    print(errno.errorcode.get(err.errno, err))\n"
+    )
+    out = in_sandbox(world, tmp_path, f"python3 -c {shlex.quote(code)}")
+    assert out.split() == ["EHOSTUNREACH"]
 
 
 def test_an_allowed_host_port_is_reachable_and_nothing_else_there(
