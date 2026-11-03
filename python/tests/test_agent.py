@@ -878,6 +878,125 @@ def test_observe_shows_belt_runs_machine_status_and_no_scenery(world: World) -> 
     assert world.agent.call("observe")["entities_not_shown"] == 0
 
 
+def on_lane(world: World, name: str, x: float, y: float, line: int, item: str, count: int) -> None:
+    """Put items spaced evenly along one transport line of a belt, underground or splitter."""
+    assert world.lua(
+        f"local line = game.surfaces[1].find_entity('{name}', {{{x}, {y}}})"
+        f".get_transport_line({line}) "
+        f"for i = 1, {count} do "
+        f"if not line.insert_at(line.line_length * (i - 0.5) / {count}, {{name = '{item}'}}) "
+        "then return false end end return true"
+    )
+
+
+def east(world: World, name: str, x: float, y: float, extra: str = "") -> None:
+    put(world, name, x, y, ", direction=defines.direction.east" + extra)
+
+
+def test_inspect_and_observe_show_what_lies_on_belts(world: World) -> None:
+    # A run of three belts moving east, a lone empty one, an underground
+    # entrance and a splitter, with plates on some of their lanes.
+    for x in (2.5, 3.5, 4.5):
+        east(world, "transport-belt", x, 0.5)
+    east(world, "transport-belt", 2.5, 4.5)
+    east(world, "underground-belt", 6.5, 0.5, ", type='input'")
+    east(world, "splitter", 3.5, -3)
+    on_lane(world, "transport-belt", 2.5, 0.5, 1, "iron-plate", 2)
+    on_lane(world, "transport-belt", 2.5, 0.5, 2, "copper-plate", 1)
+    on_lane(world, "transport-belt", 4.5, 0.5, 1, "iron-plate", 1)
+    on_lane(world, "underground-belt", 6.5, 0.5, 2, "coal", 1)
+    on_lane(world, "splitter", 3.5, -3, 1, "iron-plate", 1)
+    on_lane(world, "splitter", 3.5, -3, 4, "copper-plate", 1)
+    # Line 1 is the lane on the left of the way items travel: north of an
+    # eastward belt.
+    assert world.lua(
+        "game.surfaces[1].find_entity('transport-belt', {2.5, 0.5})"
+        ".get_transport_line(1).get_line_item_position(0.5).y < 0.5"
+    )
+
+    def lanes(x: float, y: float) -> dict[str, Any]:
+        return world.agent.call("inspect", {"x": x, "y": y})["lanes"]
+
+    assert lanes(2.5, 0.5) == {
+        "left": [{"name": "iron-plate", "count": 2}],
+        "right": [{"name": "copper-plate", "count": 1}],
+    }
+    assert lanes(2.5, 4.5) == {"left": [], "right": []}
+    assert lanes(6.5, 0.5) == {"left": [], "right": [{"name": "coal", "count": 1}]}
+    # A splitter's two belts add up per side.
+    assert lanes(3.5, -3) == {
+        "left": [{"name": "iron-plate", "count": 1}],
+        "right": [{"name": "copper-plate", "count": 1}],
+    }
+
+    entities = world.agent.call("observe")["entities"]
+
+    def entry(key: str, x: float, y: float) -> dict[str, Any]:
+        return next(e for e in entities if e.get(key) == {"x": x, "y": y})
+
+    # A run sums its tiles, both lanes together; an empty belt says nothing.
+    run = entry("from", 2.5, 0.5)
+    assert run["tiles"] == 3
+    assert run["items"] == [
+        {"name": "copper-plate", "count": 1},
+        {"name": "iron-plate", "count": 3},
+    ]
+    assert "items" not in entry("position", 2.5, 4.5)
+    assert entry("position", 6.5, 0.5)["items"] == [{"name": "coal", "count": 1}]
+    assert entry("position", 3.5, -3)["items"] == [
+        {"name": "copper-plate", "count": 1},
+        {"name": "iron-plate", "count": 1},
+    ]
+
+
+def test_take_picks_items_off_a_belt_in_reach(world: World) -> None:
+    east(world, "transport-belt", 3.5, 0.5)
+    east(world, "underground-belt", 4.5, 0.5, ", type='input'")
+    east(world, "transport-belt", 11.5, 0.5)
+    on_lane(world, "transport-belt", 3.5, 0.5, 1, "iron-plate", 3)
+    on_lane(world, "transport-belt", 3.5, 0.5, 2, "copper-plate", 2)
+    on_lane(world, "underground-belt", 4.5, 0.5, 1, "coal", 1)
+    on_lane(world, "transport-belt", 11.5, 0.5, 1, "iron-plate", 2)
+
+    # A full inventory takes nothing and leaves the plates on the belt.
+    world.lua(
+        "local c = storage.agent.character "
+        "while c.insert{name = 'iron-plate', count = 100} > 0 do end"
+    )
+    assert "your inventory is full" in rejected(world, "take", {"x": 3.5, "y": 0.5})
+    world.lua("storage.agent.character.clear_items_inside()")
+
+    # One item, up to a count, from whichever lane has it.
+    took = world.agent.call("take", {"x": 3.5, "y": 0.5, "item": "iron-plate", "count": 2})
+    assert took["taken"] == [{"name": "iron-plate", "count": 2}]
+    assert took["entity"]["lanes"] == {
+        "left": [{"name": "iron-plate", "count": 1}],
+        "right": [{"name": "copper-plate", "count": 2}],
+    }
+    assert count(world, "iron-plate") == 2
+    # With no item, everything on the tile.
+    took = world.agent.call("take", {"x": 3.5, "y": 0.5})
+    assert took["taken"] == [
+        {"name": "copper-plate", "count": 2},
+        {"name": "iron-plate", "count": 1},
+    ]
+    assert took["entity"]["lanes"] == {"left": [], "right": []}
+    assert count(world, "iron-plate") == 3
+    assert count(world, "copper-plate") == 2
+    assert "transport-belt has nothing on it" in rejected(world, "take", {"x": 3.5, "y": 0.5})
+    assert "has no coal on it" in rejected(world, "take", {"x": 3.5, "y": 0.5, "item": "coal"})
+    assert world.agent.call("take", {"x": 4.5, "y": 0.5})["taken"] == [{"name": "coal", "count": 1}]
+
+    # Out of reach: its box edge is over 10 tiles away. The plates stay.
+    assert "you can reach 10.0" in rejected(world, "take", {"x": 11.5, "y": 0.5})
+    plates = world.lua(
+        "game.surfaces[1].find_entity('transport-belt', {11.5, 0.5})"
+        ".get_transport_line(1).get_item_count('iron-plate')"
+    )
+    assert plates == 2
+    assert count(world, "iron-plate") == 3
+
+
 def test_a_drill_feeds_the_furnace_it_faces(world: World) -> None:
     give(world, "burner-mining-drill", 1)
     give(world, "stone-furnace", 1)

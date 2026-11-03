@@ -45,7 +45,7 @@ enum Command {
     /// water among them), resources and water. Machines show the status
     /// their icon shows (working, no_fuel, no_power, no_ingredients,
     /// full_output, ...); a straight belt run is one entry from its first
-    /// tile to its last.
+    /// tile to its last, with `items`: what lies on it, per item.
     #[command(
         after_help = "Examples:\n  fac observe\n  fac observe --radius 24\n\nFor just your items, `fac inventory` is shorter."
     )]
@@ -203,16 +203,18 @@ enum Command {
     },
     /// Take items out of a building in reach. With no item, takes what it
     /// made: a furnace's or assembler's output, a chest's contents, or a
-    /// burnt fuel's leftovers. If there is nothing, the error says what the
-    /// machine is doing: when its next item is done, or what it lacks.
+    /// burnt fuel's leftovers. On a belt, underground belt or splitter,
+    /// picks up the items lying on that tile's lanes, as by hand. If there
+    /// is nothing, the error says what the machine is doing: when its next
+    /// item is done, or what it lacks.
     #[command(
-        after_help = "Examples:\n  fac take 3,4                    # the plates a furnace made\n  fac take 3,4 coal 2             # any item, from any slot\n  fac take 3,4 coal --count 2     # the same"
+        after_help = "Examples:\n  fac take 3,4                    # the plates a furnace made\n  fac take 3,4 coal 2             # any item, from any slot\n  fac take 3,4 coal --count 2     # the same\n  fac take 5.5,0.5 iron-plate 4   # plates off a belt tile"
     )]
     Take {
         /// Position as X,Y.
         #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
         at: (f64, f64),
-        /// Item name (default: everything in its output).
+        /// Item name (default: everything in its output, or on a belt).
         item: Option<String>,
         /// At most this many; the same as --count. Needs an item before it.
         #[arg(value_name = "COUNT", conflicts_with = "count")]
@@ -235,14 +237,16 @@ enum Command {
     /// whether it is working or what it lacks (fuel, power, ingredients),
     /// where its output goes, the fluids in it and what its pipes join;
     /// how much ore a tile has; a rocket silo's rocket parts, rocket status
-    /// and payload; which end of an underground belt it is and its partner.
+    /// and payload; which end of an underground belt it is and its partner;
+    /// the items on each lane of a belt, underground belt or splitter
+    /// (`lanes`, left and right facing the way items travel).
     /// A pole, or a machine on electric power, shows its network's `power`:
     /// `demand_kw`, `capacity_kw` and `satisfaction` (below 1 is
     /// `low_power`: add generators). A drill or inserter shows `drops_into`
     /// the building its output goes into, or `drops_at` when nothing is
     /// there and it would land on the ground.
     #[command(
-        after_help = "Examples:\n  fac inspect 3,4\n  fac inspect 2.5,-4.5   # a pole: its network's power"
+        after_help = "Examples:\n  fac inspect 3,4\n  fac inspect 2.5,-4.5   # a pole: its network's power\n  fac inspect 5.5,0.5    # a belt: what is on each lane"
     )]
     Inspect {
         /// Position as X,Y.
