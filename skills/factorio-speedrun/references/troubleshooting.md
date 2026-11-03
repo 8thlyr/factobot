@@ -1,0 +1,38 @@
+# Troubleshooting with `fac inspect`
+
+Read this when something stopped producing, or right after a build to check it. `fac inspect X,Y` works on anything within 32 tiles and returns `status`, `direction`, `drops_into` or `drops_at`, `burning`, `pipes_to`, `fluids`, `recipe` and `inventories` (named `fuel`, `crafter_input`, `crafter_output`, `chest`, `lab_input`, `lab_modules` and so on). `status` is the game's entity status, e.g. `working`, `no_fuel`, `no_power`.
+
+## The check after each build
+
+One `inspect` per key entity, not per entity:
+
+- every drill: `drops_into` names the furnace, chest, belt or boiler you meant;
+- every inserter that bridges two machines: `drops_into` names the target;
+- the boiler: `pipes_to` lists `offshore-pump` and `steam-engine`;
+- one consumer at the far end of each pole chain: `status` is `working`, not `no_power`;
+- every fluid machine after `fac recipe`: `status` is not `no_input_fluid`, and `pipes_to` names the pipes you laid.
+
+## Symptom to cause
+
+| Symptom | Inspect shows | Cause and fix |
+|---|---|---|
+| Drill mines one ore, then stops | `drops_at` instead of `drops_into`; `waiting_for_space_in_destination` | Output points at nothing. `fac rotate` until `drops_into` names the target, or move the target to the drop point (layouts.md). |
+| Drill idle on ore | `no_minable_resources` | Placed off the ore or the area is mined out. Pick it up with `fac mine` and place it again. |
+| Burner machine idle | `no_fuel`, `burning` empty, `fuel` empty | Insert a full stack: 50 coal lasts a burner drill 22 min, a furnace 37 min, a boiler 111 s at full load. |
+| Furnace idle, drill backed up | furnace `crafter_output` holds 100 plates | Output slot full after 400 s of one burner drill. `fac take` it, or add inserter to chest. |
+| Furnace makes bricks or steel | `crafter_input` holds stone or plates | Only ore goes into iron and copper furnaces. Once `steel-processing` is done, iron plates in a furnace become steel. |
+| Furnace stuck on the old ore | `crafter_input` holds the other ore | One ore type per furnace. Take the input out. |
+| Inserter moves nothing or the wrong way | `drops_into` names the wrong entity, or `drops_at` | An inserter facing D picks up from the D side. `fac rotate` twice reverses it. |
+| Machine idle with power poles nearby | `no_power` | No pole within 2.5 tiles of the machine's edge, or the pole is more than 7.5 tiles (small) from the network. |
+| Everything slow | `low_power` | Grid overloaded: add a boiler and 2 engines, or fuel the boilers. |
+| Engines idle, lab `no_power` | boiler `pipes_to` lacks the pump or the engine; engine `fluids` has no steam | Pump, boiler and engines are off their port tiles. Use the tested power block (layouts.md). |
+| Power dies and never comes back | the inserter feeding the boiler is electric | Feed at least one boiler with a burner inserter, and give that inserter 1 coal. |
+| Assembler idle | `no_recipe`, or `item_ingredient_shortage` | `fac recipe X,Y NAME`; check the feeding inserter's `drops_into`. |
+| Refinery or chemical plant idle | `no_input_fluid`, `fluids` empty | Pipe is not on the port tile for that recipe's fluid box (layouts.md), or the pumpjack is unpowered. |
+| Refinery stops after running | `fluids` shows a full output box | Every product needs a sink: a tank, cracking, or a consumer. |
+| A fluid disappeared | a pipe's `fluids` shows the wrong fluid | Two fluids touched and mixed. Keep one empty tile, or an underground pipe, between fluid lines. |
+| Lab idle | `no_research_in_progress` or `missing_science_packs` | Queue research (`fac research`), or feed packs. Each lab needs every pack type the current technology uses. |
+| Items stop at an underground belt | both pieces are entrances | Place the exit with the underground belt flag in SKILL.md. |
+| `mine` job failed early | the job's result says the inventory is full | Empty into a chest; 80 slots hold 4,000 ore. |
+| `mine` job vanished | `fac jobs` is empty | A new `walk` cancels a running `mine`. Do in-reach work while mining; walk afterwards. |
+| Recipe locked | `rejected` naming the technology | A trigger technology has not fired: smelt 50 iron and 10 copper plates, craft a lab. `fac research` lists each trigger in words. |
