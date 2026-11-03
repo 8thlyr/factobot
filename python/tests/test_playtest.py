@@ -45,6 +45,15 @@ def processes_named(name: str) -> list[int]:
     return found
 
 
+def assert_gone(name: str) -> None:
+    """Wait up to 5 s for every process named `name` to end: the kernel kills the
+    rest of the sandbox's PID namespace only after bwrap is gone."""
+    deadline = time.monotonic() + 5
+    while processes_named(name):
+        assert time.monotonic() < deadline, f"{name} is still running"
+        time.sleep(0.05)
+
+
 class BrokenWorld:
     """A world whose daemon dies once the agent is running."""
 
@@ -107,7 +116,7 @@ def test_agent_is_stopped_and_home_removed_when_harness_call_raises(
             until="automation-science-pack",
         )
 
-    assert processes_named(agent_name) == []
+    assert_gone(agent_name)
     assert list(homes.iterdir()) == []
 
 
@@ -525,7 +534,7 @@ def test_a_signal_stops_the_agent_then_saves_the_world(tmp_path: Path, how: str)
             os.write(terminal, b"\x03")
         assert runner.wait(timeout=120) == 1
 
-    assert processes_named(agent_name) == []
+    assert_gone(agent_name)
     summary = json.loads((out / "summary.json").read_text())
     assert summary["stopped"] is True
     assert summary["timed_out"] is False
