@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from factobot import sandbox
-from factobot.harness import World, find_fac, start_world
+from factobot.harness import World, find_agent_fac, find_fac, start_world
 
 pytestmark = pytest.mark.live
 
@@ -41,7 +41,6 @@ def in_sandbox(
 ) -> str:
     home = tmp_path / "home"
     (home / "work").mkdir(parents=True)
-    sandbox.write_wrapper(tmp_path / "bin")
     with sandbox.start(
         ["/bin/sh", "-c", script],
         env=sandbox.base_env(),
@@ -49,8 +48,7 @@ def in_sandbox(
         stderr=subprocess.PIPE,
         home=home,
         socket_dir=world.agent_socket.parent,
-        fac=find_fac().absolute(),
-        wrapper_dir=tmp_path / "bin",
+        fac=find_agent_fac(),
         binaries={},
         allow=allow or [],
     ) as process:
@@ -64,9 +62,19 @@ def test_agent_reaches_the_game_through_fac(world: World, tmp_path: Path) -> Non
     assert '"ok":true' in out
 
 
-def test_harness_subcommands_are_refused(world: World, tmp_path: Path) -> None:
-    out = in_sandbox(world, tmp_path, "fac dev lua game.tick; fac daemon; true")
-    assert out.count('"code":"forbidden"') == 2
+def test_no_harness_subcommands_in_the_sandbox(world: World, tmp_path: Path) -> None:
+    # The sandbox's only `fac` is the agent build, so no binary in it can run a
+    # daemon of its own or call the dev socket. clap exits 2 on an unknown
+    # subcommand or option.
+    attempts = ["dev lua game.tick", "daemon --help", "watch --help", "--dev-socket x status"]
+    script = "; ".join(f"fac {args} >/dev/null 2>&1; echo $?" for args in attempts)
+    out = in_sandbox(world, tmp_path, f"{script}; ls -A /opt/factobot /opt/factobot/bin")
+    assert out.split() == ["2"] * len(attempts) + [
+        "/opt/factobot:",
+        "bin",
+        "/opt/factobot/bin:",
+        "fac",
+    ]
 
 
 def test_harness_files_are_absent(world: World, tmp_path: Path) -> None:
@@ -87,16 +95,6 @@ def test_harness_files_are_absent(world: World, tmp_path: Path) -> None:
     assert "visible" not in out
     # /tmp is empty and the socket directory holds the agent socket alone.
     assert out.split() == ["/run/factobot:", "fac.sock", "/tmp:"]
-
-
-def test_real_fac_cannot_reach_the_dev_socket(world: World, tmp_path: Path) -> None:
-    dev_socket = world.run_dir / "dev" / "dev.sock"
-    out = in_sandbox(
-        world,
-        tmp_path,
-        f"/opt/factobot/libexec/fac --dev-socket {dev_socket} dev lua game.tick 2>&1; true",
-    )
-    assert '"ok":true' not in out
 
 
 def test_other_processes_are_invisible(world: World, tmp_path: Path) -> None:

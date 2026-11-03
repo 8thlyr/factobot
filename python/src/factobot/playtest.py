@@ -36,7 +36,7 @@ from typing import IO, Any
 
 from factobot import sandbox
 from factobot.client import FactobotError
-from factobot.harness import World, find_fac, start_world
+from factobot.harness import World, find_agent_fac, start_world
 
 PREAMBLE = """\
 You are playing Factorio through the `fac` command-line tool. The game is
@@ -386,14 +386,13 @@ def run_playtest(
     out_dir.mkdir(parents=True, exist_ok=True)
     # agentview orders runs by this file's mtime: when the run started.
     (out_dir / "started").touch()
-    # The agent's home and its `fac` wrapper live outside the run directory,
-    # which the agent must not see, and are deleted afterwards because the
-    # home holds a copy of the harness's login.
+    # The agent's home lives outside the run directory, which the agent must
+    # not see, and is deleted afterwards because it holds a copy of the
+    # harness's login.
     state = Path(tempfile.mkdtemp(prefix="factobot-agent-"))
     home = state / "home"
     (home / "work").mkdir(parents=True)
     home.chmod(0o700)
-    sandbox.write_wrapper(state / "bin")
     prompt = PREAMBLE + task
     try:
         if command:
@@ -650,8 +649,7 @@ def _supervise(
         stdout=out,
         home=state / "home",
         socket_dir=world.agent_socket.parent,
-        fac=find_fac().absolute(),
-        wrapper_dir=state / "bin",
+        fac=find_agent_fac(),
         binaries=harness.binaries,
         expose=harness.expose,
         allow=harness.allow,

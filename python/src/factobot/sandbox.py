@@ -3,8 +3,8 @@
 The sandbox is the same for every harness, so no harness's own permission
 rules have to hold it. Inside it the agent finds:
 
-- `/opt/factobot/bin/fac`: a wrapper that refuses the harness-only
-  subcommands, in front of the real binary at `/opt/factobot/libexec/fac`;
+- `/opt/factobot/bin/fac`: the agent's `fac` (the `fac-agent` build), which
+  has no `daemon`, `watch` or `dev` subcommands to run;
 - `/run/factobot/fac.sock`: the world's agent socket, alone in its directory
   (`FACTOBOT_SOCKET` points at it);
 - `/opt/agent/bin/`: the harness binary;
@@ -32,7 +32,6 @@ from __future__ import annotations
 import fcntl
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import tempfile
@@ -67,33 +66,7 @@ HOME = "/home/agent"
 WORKDIR = f"{HOME}/work"
 SOCKET_DIR = "/run/factobot"
 FAC_BIN = "/opt/factobot/bin"
-FAC_REAL = "/opt/factobot/libexec/fac"
 AGENT_BIN = "/opt/agent/bin"
-
-# Harness-only parts of `fac` that an agent must not reach. Without the dev
-# socket and the game binary they could not work in the sandbox anyway; the
-# wrapper says so plainly instead of letting them fail obscurely.
-WRAPPER = """\
-#!/bin/sh
-for arg in "$@"; do
-  case "$arg" in
-    dev|daemon|watch|--dev-socket|--dev-socket=*)
-      echo '{{"ok":false,"error":{{"code":"forbidden","message":"not available to agents"}}}}'
-      exit 1
-      ;;
-  esac
-done
-exec {fac} "$@"
-"""
-
-
-def write_wrapper(directory: Path) -> Path:
-    """Write the agent's `fac` into `directory`, which the sandbox mounts at FAC_BIN."""
-    directory.mkdir(parents=True, exist_ok=True)
-    wrapper = directory / "fac"
-    wrapper.write_text(WRAPPER.format(fac=shlex.quote(FAC_REAL)))
-    wrapper.chmod(0o755)
-    return wrapper
 
 
 def resolve_binary(name: str) -> Path:
@@ -118,7 +91,6 @@ def bwrap_command(
     home: Path,
     socket_dir: Path,
     fac: Path,
-    wrapper_dir: Path,
     binaries: dict[str, Path],
     expose: Sequence[Path] = (),
     info_fd: int,
@@ -128,12 +100,12 @@ def bwrap_command(
     """The bwrap invocation that runs `command` in the sandbox.
 
     `home` is mounted read-write at HOME, `socket_dir` (holding the agent
-    socket only) read-only at SOCKET_DIR, `wrapper_dir` at FAC_BIN, the real
-    `fac` at FAC_REAL, and each of `binaries` at AGENT_BIN/<name>. `expose`
-    adds host paths read-only at the same path, for a custom harness that needs
-    more than one file. bwrap writes the sandbox's pid to `info_fd`, waits for
-    a byte on `block_fd` before it runs `command`, and reads the sandbox's
-    resolv.conf from `resolv_fd`; `start` drives all three.
+    socket only) read-only at SOCKET_DIR, `fac` (the agent's build,
+    `fac-agent`) at FAC_BIN/fac, and each of `binaries` at AGENT_BIN/<name>.
+    `expose` adds host paths read-only at the same path, for a custom harness
+    that needs more than one file. bwrap writes the sandbox's pid to
+    `info_fd`, waits for a byte on `block_fd` before it runs `command`, and
+    reads the sandbox's resolv.conf from `resolv_fd`; `start` drives all three.
     """
     args = [
         BWRAP,
@@ -177,11 +149,8 @@ def bwrap_command(
         os.fspath(socket_dir),
         SOCKET_DIR,
         "--ro-bind",
-        os.fspath(wrapper_dir),
-        FAC_BIN,
-        "--ro-bind",
         os.fspath(fac),
-        FAC_REAL,
+        f"{FAC_BIN}/fac",
     ]
     for name, path in binaries.items():
         args += ["--ro-bind", os.fspath(path), f"{AGENT_BIN}/{name}"]
@@ -201,7 +170,6 @@ def start(
     home: Path,
     socket_dir: Path,
     fac: Path,
-    wrapper_dir: Path,
     binaries: dict[str, Path],
     expose: Sequence[Path] = (),
     allow: Sequence[tuple[str, int]] = (),
@@ -230,7 +198,6 @@ def start(
             home=home,
             socket_dir=socket_dir,
             fac=fac,
-            wrapper_dir=wrapper_dir,
             binaries=binaries,
             expose=expose,
             info_fd=info_w,

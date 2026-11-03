@@ -19,13 +19,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
+use factobot::protocol::{ErrorBody, ErrorCode, PROTOCOL_VERSION, Request, Response};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Mutex;
 
-use crate::protocol::{ErrorBody, ErrorCode, PROTOCOL_VERSION, Request, Response};
 use crate::rcon::Rcon;
 use crate::server::{Server, ServerConfig};
 use crate::viewer::{self, Viewer};

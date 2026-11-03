@@ -87,7 +87,7 @@ def test_agent_is_stopped_and_home_removed_when_harness_call_raises(
     monkeypatch.setattr(tempfile, "tempdir", os.fspath(homes))
     fac = tmp_path / "fac"
     fac.touch()
-    monkeypatch.setattr(playtest, "find_fac", lambda: fac)
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: fac)
     monkeypatch.setattr(playtest, "AGENT_STOP_GRACE", 0.5)
     socket_dir = tmp_path / "socket"
     socket_dir.mkdir()
@@ -138,7 +138,7 @@ def test_until_refuses_a_milestone_the_world_already_reached(
     agent = tmp_path / "agent"
     agent.write_text(f"#!/bin/sh\ntouch {started}\n")
     agent.chmod(0o755)
-    monkeypatch.setattr(playtest, "find_fac", lambda: tmp_path / "fac")
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: tmp_path / "fac")
 
     @contextmanager
     def start_world(**_: Any) -> Iterator[ReachedWorld]:
@@ -187,7 +187,7 @@ def test_stop_during_world_boot_never_starts_the_agent(
     agent = tmp_path / "agent"
     agent.write_text(f"#!/bin/sh\ntouch {started}\n")
     agent.chmod(0o755)
-    monkeypatch.setattr(playtest, "find_fac", lambda: tmp_path / "fac")
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: tmp_path / "fac")
     stop = threading.Event()
 
     @contextmanager
@@ -240,7 +240,7 @@ def test_world_that_fails_to_boot_after_a_stop_still_writes_the_summary(
     agent = tmp_path / "agent"
     agent.write_text(f"#!/bin/sh\ntouch {started}\n")
     agent.chmod(0o755)
-    monkeypatch.setattr(playtest, "find_fac", lambda: tmp_path / "fac")
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: tmp_path / "fac")
     monkeypatch.setattr(playtest, "STOP_SIGNAL_GRACE", 0.1)
     stop = threading.Event()
 

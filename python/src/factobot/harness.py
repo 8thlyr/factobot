@@ -50,6 +50,17 @@ def find_fac() -> Path:
     raise FileNotFoundError("no fac binary: set FACTOBOT_FAC or put fac on PATH")
 
 
+def find_agent_fac() -> Path:
+    """The agent's `fac`: `fac-agent` next to `find_fac()`, built with it.
+
+    It has the agent commands only, no `daemon`, `watch` or `dev` (decision 57).
+    """
+    agent = find_fac().resolve().with_name("fac-agent")
+    if not agent.exists():
+        raise FileNotFoundError(f"no {agent}: `cargo build` builds it next to fac")
+    return agent
+
+
 @dataclass
 class World:
     run_dir: Path

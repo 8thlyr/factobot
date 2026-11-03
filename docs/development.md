@@ -81,7 +81,7 @@ Clients load in about 5 s from a shared sprite atlas cache, kept in `atlas-cache
 
 Every harness runs in the same bubblewrap sandbox (`python/src/factobot/sandbox.py`, decision 46), so no harness's own permission rules have to hold it, and each gets its own shell in it. Inside, the agent sees `/usr` and `/etc` read-only, a private `/tmp`, `/dev` and `/proc`, a network of its own that slirp4netns (`/usr/bin/slirp4netns`, a playtest requirement like bubblewrap) connects to the internet, and:
 
-- `/opt/factobot/bin/fac`, a wrapper that refuses `dev`, `daemon`, `watch` and `--dev-socket`, in front of the real binary at `/opt/factobot/libexec/fac`;
+- `/opt/factobot/bin/fac`, the agent's build of `fac` (`target/debug/fac-agent`, decision 57), which has no `dev`, `daemon`, `watch` or `--dev-socket`; the harness's `fac` is not in the sandbox;
 - `/run/factobot/fac.sock`, the world's agent socket, alone in its directory, with `FACTOBOT_SOCKET` pointing at it;
 - `/opt/agent/bin/<name>`, the harness binary;
 - `/home/agent`, a throwaway home deleted after the run, with the empty working directory `/home/agent/work`. For Claude Code it holds a copy of the Claude.ai login from `~/.claude/.credentials.json` (the `claudeAiOauth` entry only). If Claude Code refreshes that login during a run, the refreshed tokens go back to the host's file afterwards, unless the host's changed meanwhile. Since the agent can write its home, the harness reads the file without following symlinks and takes back only the access and refresh tokens and their expiry times, each of the right type, and only when the access token expires later than the one it gave; every other field stays the host's. For omp it holds a copy of `~/.omp/auth-broker.token`, and `OMP_AUTH_BROKER_URL` comes from the environment, so omp gets its credentials from the auth broker.
@@ -133,7 +133,7 @@ anvil and the CI runner share their cores with other projects. `mise run worlds`
 
 | Path | What |
 |---|---|
-| `crates/factobot` | Rust: daemon, `fac` CLI, RCON client, server supervisor, camera and viewer clients |
+| `crates/factobot` | Rust: daemon, `fac` CLI (the harness's `fac` and the agent's `fac-agent`), RCON client, server supervisor, camera and viewer clients |
 | `mod/factobot` | Lua mod loaded into the game; the daemon symlinks it into each run's mod directory |
 | `python` | Python client, `factobot.harness` test worlds and the Inspect AI tasks and scorer (`factobot.tasks`) |
 | `scripts` | Shell helpers run through mise tasks |
