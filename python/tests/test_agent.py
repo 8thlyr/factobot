@@ -1294,12 +1294,7 @@ def test_insert_hands_over_what_the_agent_has_when_short(world: World) -> None:
     short = world.agent.call("insert", {"x": 2, "y": 0, "item": "coal", "count": 5})
     assert (short["inserted"], short["short"]) == (3, 2)
     assert count(world, "coal") == 0
-    assert (
-        world.lua(
-            "game.surfaces[1].find_entity('stone-furnace', {2, 0}).get_fuel_inventory().get_item_count('coal')"
-        )
-        == 3
-    )
+    assert inventory(short["entity"], "fuel") == [{"name": "coal", "count": 3}]
 
     # With none carried, there is nothing to hand over.
     assert "you have no coal" in rejected(
