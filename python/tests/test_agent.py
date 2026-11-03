@@ -909,6 +909,36 @@ def test_using_a_building_needs_it_in_reach_and_yours(
         )
 
 
+def test_a_pole_shows_what_its_network_asks_for_and_can_give(world: World) -> None:
+    # One 60 kW solar panel in full daylight under an assembler that wants more.
+    put(world, "solar-panel", 0.5, -6.5)
+    put(world, "small-electric-pole", 2.5, -4.5)
+    put(world, "assembling-machine-1", 4.5, -2.5)
+    put(world, "small-electric-pole", 20.5, 0.5)
+    world.lua(
+        "local m = game.surfaces[1].find_entity('assembling-machine-1', {4.5, -2.5}) "
+        "m.set_recipe('iron-gear-wheel') m.insert{name = 'iron-plate', count = 100}"
+    )
+    world.lua("game.surfaces[1].always_day = true")
+    try:
+        world.run_ticks(120)
+        pole = world.agent.call("inspect", {"x": 2.5, "y": -4.5})
+        machine = world.agent.call("inspect", {"x": 4.5, "y": -2.5})
+        lone = world.agent.call("inspect", {"x": 20.5, "y": 0.5})
+    finally:
+        world.lua("game.surfaces[1].always_day = false")
+
+    assert machine["status"] == "low_power"
+    power = pole["power"]
+    assert power["capacity_kw"] == 60
+    assert power["demand_kw"] > 75  # the assembler's 75 kW and its drain
+    assert power["satisfaction"] == pytest.approx(60 / power["demand_kw"], abs=0.01)
+    # A machine on the network shows the same, as the pole above it would.
+    assert machine["power"] == power
+    # A pole with nothing on it: no demand, so no share of it met.
+    assert lone["power"] == {"demand_kw": 0, "capacity_kw": 0}
+
+
 def test_inspect_sees_32_tiles(world: World) -> None:
     put(world, "wooden-chest", 31.5, 0.5)
     put(world, "wooden-chest", 32.5, 0.5)

@@ -236,7 +236,14 @@ enum Command {
     /// where its output goes, the fluids in it and what its pipes join;
     /// how much ore a tile has; a rocket silo's rocket parts, rocket status
     /// and payload; which end of an underground belt it is and its partner.
-    #[command(after_help = "Examples:\n  fac inspect 3,4")]
+    /// A pole, or a machine on electric power, shows its network's `power`:
+    /// `demand_kw`, `capacity_kw` and `satisfaction` (below 1 is
+    /// `low_power`: add generators). A drill or inserter shows `drops_into`
+    /// the building its output goes into, or `drops_at` when nothing is
+    /// there and it would land on the ground.
+    #[command(
+        after_help = "Examples:\n  fac inspect 3,4\n  fac inspect 2.5,-4.5   # a pole: its network's power"
+    )]
     Inspect {
         /// Position as X,Y.
         #[arg(value_parser = parse_pair, allow_hyphen_values = true)]

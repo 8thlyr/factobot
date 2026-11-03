@@ -1,4 +1,4 @@
--- The agent's body and its actions (decisions 30 to 37, 39 to 41 and 49 to 54).
+-- The agent's body and its actions (decisions 30 to 37, 39 to 41 and 49 to 55).
 --
 -- The agent is a `character` entity with no player attached. Its actions run
 -- as jobs in game time: `walk`, `mine` and `place_line` use the body, so a
@@ -975,6 +975,24 @@ local function drop_target(entity)
   return nil
 end
 
+-- What the electric network an entity is on does, as hovering one of its
+-- poles shows: what its machines ask for and what its generators can give,
+-- in kW, and the share of the demand met (left out when nothing asks).
+-- From the engine's last electric update, which counts energy per tick.
+local function network_power(entity)
+  local network = entity.electric_network
+  if not network then
+    return nil
+  end
+  local flow = network.parent_network.flow_last_tick
+  local demand = flow.maximum_consumption * 60 / 1000
+  return {
+    demand_kw = round(demand),
+    capacity_kw = round(flow.maximum_production * 60 / 1000),
+    satisfaction = demand > 0 and round(flow.consumption_satisfaction) or nil,
+  }
+end
+
 -- What an entity looks like up close: what it holds, what it is doing and
 -- where its output goes.
 local function entity_view(entity)
@@ -1017,6 +1035,9 @@ local function entity_view(entity)
   end
   if entity.type == "mining-drill" then
     view.mining = entity.mining_target and entity.mining_target.name or nil
+  end
+  if entity.type == "electric-pole" or entity.prototype.electric_energy_source_prototype then
+    view.power = network_power(entity)
   end
   if entity.type == "mining-drill" or entity.type == "inserter" then
     local target = drop_target(entity)
