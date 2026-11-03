@@ -112,6 +112,10 @@ def bwrap_command(
         "--unshare-all",
         "--die-with-parent",
         "--new-session",
+        # Run as root, bwrap keeps every capability without this, and the agent
+        # could delete the unreachable routes `_block_local_networks` adds.
+        "--cap-drop",
+        "ALL",
         "--info-fd",
         str(info_fd),
         "--block-fd",
@@ -285,7 +289,8 @@ def _block_local_networks(netns: int, userns: int, allowed: set[str]) -> None:
     slirp4netns connects out from the host, so without these the sandbox
     could reach every service the host can: a game port on the tailnet
     address, other worlds on the LAN. The agent cannot remove the routes,
-    since bwrap runs it with no capabilities.
+    since bwrap drops all its capabilities (`--cap-drop ALL`), even when the
+    runner is root.
     """
     interfaces = json.loads(subprocess.check_output([IP, "-j", "-4", "addr", "show"]))
     own = {
