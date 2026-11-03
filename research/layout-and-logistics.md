@@ -117,7 +117,7 @@ Rotation and extension speeds are from FD. Cycle times and throughput are the wi
 - **Burner inserters** run on fuel and refuel themselves from fuel they pick up (FA Inserters). Electric inserters stop during a blackout, so the inserter feeding a boiler should be a burner inserter. A whole grid can't restart if every boiler feeder is electric ([wiki Boiler](https://wiki.factorio.com/Boiler)).
 - **Long-handed inserters** reach 2 tiles and skip the adjacent tile. Use them to take from a second belt, or to reach over a pole or belt (FA Inserters).
 
-**Application.** The yellow inserter's 0.86 items/s is enough for every early assembler: a red-science assembler 1 needs 0.1 gears/s and 0.1 copper/s. A furnace needs 0.3125 ore/s. Its real limit is the last inserter of a belt line that empties into a chest (layout C).
+**Application.** The yellow inserter's 0.86 items/s is enough for a science assembler's own inputs: a red-science assembler 1 needs 0.1 gears/s and 0.1 copper/s. A furnace needs 0.3125 ore/s. It is not enough for a shared gear or circuit assembler: an assembler 1 on gears can use 2 iron/s and one on circuits 3 cable/s, so one yellow inserter caps it at 0.43 gears/s or 0.29 circuits/s. Feed those through several input inserters or a fast inserter. The other limit is the last inserter of a belt line that empties into a chest (layout C).
 
 ---
 
@@ -482,7 +482,7 @@ dy\dx  0  1  2  3  4  5  6  7  8  9 10 11 12
 | P | small-electric-pole | (3.5, -0.5), (3.5, 3.5), (7.5, 3.5), (7.5, 7.5), (11.5, 7.5), (7.5, 11.5) | all 4 apart |
 
 - About 30 placements, 6 `set_recipe`, 5 chest fills.
-- Output: 0.083 green/s (5/min). The same block can feed up to 12 green assemblers along the S row, but each extra one needs its own feed path `[INFERENCE: FA ratio]`.
+- Output: 0.083 green/s (5/min). As drawn, the block supports about 3 green assemblers: G's one iron inserter gives 0.43 gears/s and the one cable inserter K to E gives 0.29 circuits/s, and a pack takes 1.5 gears and 1 circuit, so both cap near 0.29 packs/s. 12 green assemblers (the FA ratio) need about 4 times the input inserters, or fast inserters, and a feed path per assembler `[INFERENCE: recipe arithmetic]`.
 - Iron per green pack: 5.5 plates (2 gear + 1 for the inserter, 1 circuit, 1.5 for the belt), so 0.46 iron/s. Copper: 1.5 plates per pack `[INFERENCE: recipe arithmetic]`.
 - **Fewer-action alternative for the milestone.** One green assembler, one chest and 2 inserters plus a pole, about 5 placements. Keep the chest stocked with hand-crafted inserters and belts; the auto-filtering inserter pulls both from one chest.
   - Hand-crafting costs about 2.25 s per inserter and 0.5 s per belt, so about 2.75 s of queue per pack `[INFERENCE: FD recipe times]`.
