@@ -849,7 +849,10 @@ def test_a_line_whose_far_end_cannot_be_reached_says_how_far_short_the_agent_sto
 
     assert done["state"] == "done", done
     assert done["placed"] == 5
-    assert done["stopped_short"].startswith("no path: ")
+    assert done["stopped_short"].startswith(
+        "no path: the end of the walk beside the line is enclosed; "
+        "nothing walkable reaches it, blocked by stone-wall"
+    ), done
     assert done["stopped_short"].endswith("; you are 4.5 tiles from the last one")
 
 

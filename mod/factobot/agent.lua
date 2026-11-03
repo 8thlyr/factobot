@@ -740,8 +740,10 @@ local function walk_layers(character)
 end
 
 -- `line` says the route is a place_line job's walk to beside the line's far
--- end, a point the mod picked: the advice is about the line, not the walk.
-local function no_path_reason(character, target, line)
+-- end, a point the mod picked, so the advice names that walk, not a target.
+-- `unfinished` says belts are still to come, so the advice may be about the
+-- line itself; once it is all down, changing the line no longer helps.
+local function no_path_reason(character, target, line, unfinished)
   local layers = walk_layers(character)
   local here = character.position
   local closed, room, bounds, free = room_around(character, layers, here)
@@ -781,7 +783,7 @@ local function no_path_reason(character, target, line)
       )
     end
   end
-  if inside and line then
+  if inside and line and unfinished then
     return string.format(
       "no path: the walk beside the line ends in %s; clear it, or end the line short of it",
       obstacle(inside, target)
@@ -901,11 +903,8 @@ function M.on_path(event)
     return
   end
   if not event.path then
-    local reason = no_path_reason(
-      character,
-      job.target,
-      job.kind == "place_line" and job.next_index <= job.tiles
-    )
+    local line = job.kind == "place_line"
+    local reason = no_path_reason(character, job.target, line, line and job.next_index <= job.tiles)
     if job.kind == "place_line" then
       end_line(character, job, reason)
     else
