@@ -155,7 +155,9 @@ def run_playtest(
     summary = {
         "task": task.strip().splitlines()[0] if task.strip() else "",
         "model": model,
-        "seed": seed,
+        # A save brings its own map; --seed generated nothing in that run.
+        "seed": None if save else seed,
+        "save": os.fspath(save.absolute()) if save else None,
         "exit_code": exit_code,
         "timed_out": exit_code is None and reached is None,
         "wall_seconds": round(time.monotonic() - started, 1),
