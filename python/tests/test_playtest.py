@@ -1,16 +1,18 @@
 """The playtest harness stops the agent and cleans up its sandbox home even when
 a harness call fails mid-run, never starts it on a milestone already reached,
-on SIGTERM stops the agent, saves the world and writes its summary, and takes
-back only a genuine login refresh."""
+on SIGTERM or Ctrl-C stops the agent, saves the world and writes its summary,
+and takes back only a genuine login refresh."""
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import signal
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import uuid
 from collections.abc import Iterator
@@ -155,8 +157,15 @@ def test_until_refuses_a_milestone_the_world_already_reached(
     assert not (tmp_path / "out" / "summary.json").exists()
 
 
+def in_a_terminal() -> None:
+    """Make the child a session leader with its stdin as controlling terminal, as a shell does."""
+    os.setsid()
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+
 @pytest.mark.live
-def test_sigterm_stops_the_agent_then_saves_the_world(tmp_path: Path) -> None:
+@pytest.mark.parametrize("how", ["sigterm", "ctrl-c"])
+def test_a_signal_stops_the_agent_then_saves_the_world(tmp_path: Path, how: str) -> None:
     agent_name = f"factobot-test-agent-{uuid.uuid4().hex}"
     agent = tmp_path / "agent"
     agent.write_text(f"#!/bin/bash\nexec -a {agent_name} sleep 600\n")
@@ -165,19 +174,14 @@ def test_sigterm_stops_the_agent_then_saves_the_world(tmp_path: Path) -> None:
     task.write_text("Look around.\n")
     out = tmp_path / "out"
     agent_command = ["--", os.fspath(agent), "{prompt}"]
+    argv = [sys.executable, "-m", "factobot.playtest", task, "--out", out, "--seed", "3"]
+    terminal, tty = os.openpty()
     runner = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "factobot.playtest",
-            task,
-            "--out",
-            out,
-            "--seed",
-            "3",
-            *agent_command,
-        ]
+        [*argv, *agent_command],
+        stdin=tty,
+        preexec_fn=in_a_terminal if how == "ctrl-c" else None,
     )
+    os.close(tty)
     try:
         deadline = time.monotonic() + 180
         while not processes_named(agent_name):
@@ -188,14 +192,20 @@ def test_sigterm_stops_the_agent_then_saves_the_world(tmp_path: Path) -> None:
         dev = Client(out / "world" / "dev" / "dev.sock")
         dev.call("lua", {"code": place})
         dev.close()
-        # As `systemctl stop` does: a second SIGTERM once the unit's main process exits.
-        runner.send_signal(signal.SIGTERM)
-        time.sleep(0.02)
-        runner.send_signal(signal.SIGTERM)
+        if how == "sigterm":
+            # As `systemctl stop` does: a second SIGTERM once the unit's main process exits.
+            runner.send_signal(signal.SIGTERM)
+            time.sleep(0.02)
+            runner.send_signal(signal.SIGTERM)
+        else:
+            # Ctrl-C in the terminal: SIGINT to its whole foreground process group,
+            # which holds the runner and the sandbox but not the world's daemon.
+            os.write(terminal, b"\x03")
         assert runner.wait(timeout=120) == 1
     finally:
         if runner.poll() is None:
             runner.kill()
+        os.close(terminal)
 
     assert processes_named(agent_name) == []
     summary = json.loads((out / "summary.json").read_text())

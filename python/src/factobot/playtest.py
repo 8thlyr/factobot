@@ -871,13 +871,20 @@ def main(argv: list[str] | None = None) -> int:
     if args.autosave_minutes is not None and args.autosave_minutes <= 0:
         parser.error("--autosave-minutes must be more than 0")
 
-    # SIGTERM (systemctl stop, kill) and SIGHUP (a closed terminal) end the run
-    # the way --timeout does: stop the agent, stop the world, which saves, and
-    # write the summary. Dying on the signal would leave the agent running, and
-    # systemd sends a second SIGTERM that must not cut that cleanup short.
+    # SIGTERM (systemctl stop, kill), SIGHUP (a closed terminal) and a first
+    # Ctrl-C end the run the way --timeout does: stop the agent, stop the world,
+    # which saves, and write the summary. Dying on the signal would leave the
+    # agent running, and systemd sends a second SIGTERM that must not cut that
+    # cleanup short. A second Ctrl-C interrupts the runner at once.
     stop = threading.Event()
-    for signum in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(signum, lambda *_: stop.set())
+
+    def on_signal(signum: int, _frame: object) -> None:
+        stop.set()
+        if signum == signal.SIGINT:
+            signal.signal(signal.SIGINT, signal.default_int_handler)
+
+    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(signum, on_signal)
     out = (
         args.out or Path("target/playtests") / f"{args.task.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
     )
