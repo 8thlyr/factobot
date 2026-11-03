@@ -8,8 +8,10 @@ Boots a fresh world (or a copy of a save), then runs an agent harness
 headless against it: Claude Code, omp, or any command line given after `--`.
 Every harness runs in the same bubblewrap sandbox (`factobot.sandbox`), which
 shows it the `fac` CLI, the agent socket and a throwaway home with only what
-the harness needs to log in. Everything lands in one directory for review:
-the harness's stdout, the daemon's call log and a summary.
+the harness needs to log in, plus any skills given with `--skill`. With
+`--until`, an agent that quits before the milestone is resumed in the same
+conversation. Everything lands in one directory for review: the harness's
+stdout, the daemon's call log, autosaves and a summary.
 """
 
 from __future__ import annotations
@@ -26,10 +28,10 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from factobot import sandbox
-from factobot.harness import find_fac, start_world
+from factobot.harness import World, find_fac, start_world
 
 PREAMBLE = """\
 You are playing Factorio through the `fac` command-line tool. The game is
@@ -52,12 +54,29 @@ CLAUDE_FLAGS = [
     # reaches, so it gets the same shell as every other harness.
     "--permission-mode",
     "bypassPermissions",
-    # No user settings, CLAUDE.md, skills or MCP servers from the host.
+    # No user settings, CLAUDE.md, skills or MCP servers from the host. The
+    # session is saved in the sandbox home, which is deleted after the run, so
+    # an agent that stops early can be resumed.
     "--setting-sources",
     "local",
     "--strict-mcp-config",
     "--disable-slash-commands",
-    "--no-session-persistence",
+]
+
+# With --skill: Claude Code reads ~/.claude/skills only with the `user` setting
+# source (here the sandbox home's, which holds nothing else), runs them through
+# its Skill tool, and --disable-slash-commands would turn them off.
+CLAUDE_SKILL_FLAGS = [
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--tools",
+    "Bash,Skill",
+    "--permission-mode",
+    "bypassPermissions",
+    "--setting-sources",
+    "user,local",
+    "--strict-mcp-config",
 ]
 
 OMP_FLAGS = [
@@ -65,13 +84,16 @@ OMP_FLAGS = [
     "json",
     "--tools",
     "bash",
-    # No skills, rules, AGENTS.md, extensions or language servers; nothing saved.
-    "--no-skills",
+    # No rules, AGENTS.md, extensions or language servers. Skills are only the
+    # ones given with --skill (`--no-skills` without any). The session is saved
+    # in the sandbox home, which is deleted after the run, so an agent that
+    # stops early can be resumed.
     "--no-rules",
     "--no-context-files",
     "--no-extensions",
     "--no-lsp",
-    "--no-session",
+    "--session-dir",
+    f"{sandbox.HOME}/sessions",
     "--no-title",
     "--approval-mode",
     "yolo",
@@ -79,6 +101,13 @@ OMP_FLAGS = [
 
 # Seconds the agent gets to exit after SIGTERM before it is killed.
 AGENT_STOP_GRACE = 10.0
+
+# How many times an agent that quits before the --until milestone is resumed.
+DEFAULT_MAX_RESUMES = 10
+
+# Autosaves rotate through this many files, so one cut short by a kill
+# leaves the others intact.
+AUTOSAVE_SLOTS = 3
 
 
 @dataclass
@@ -88,29 +117,43 @@ class Harness:
     name: str
     command: list[str]
     binaries: dict[str, Path]
+    # The command that continues the run after the agent quit early, given the
+    # transcript so far and the message to send.
+    resume: Callable[[list[dict[str, Any]], str], list[str]]
     env: dict[str, str] = field(default_factory=dict)
     expose: list[Path] = field(default_factory=list)
     # Runs after the agent stops, before its home is deleted.
     finish: Callable[[], None] = lambda: None
 
 
-def claude_harness(prompt: str, model: str, home: Path) -> Harness:
+def claude_harness(prompt: str, model: str, home: Path, skills: Sequence[Path] = ()) -> Harness:
     """Claude Code, logged in with a copy of the host's Claude.ai OAuth login and nothing else."""
     host_file = Path.home() / ".claude" / ".credentials.json"
     login = json.loads(host_file.read_text()).get("claudeAiOauth") if host_file.exists() else None
     if not login:
         raise SystemExit(f"Claude Code has no login in {host_file}; run `claude` and log in")
     _write_private(home / ".claude" / ".credentials.json", {"claudeAiOauth": login})
+    _install_skills(skills, home / ".claude" / "skills")
+    claude = f"{sandbox.AGENT_BIN}/claude"
+    flags = ["--model", model, *(CLAUDE_SKILL_FLAGS if skills else CLAUDE_FLAGS)]
+
+    def resume(events: list[dict[str, Any]], message: str) -> list[str]:
+        session = _last_session(events, "system", "session_id")
+        if session is None:
+            return [claude, "-p", f"{prompt}\n\n{message}", *flags]
+        return [claude, "-p", message, "--resume", session, *flags]
+
     return Harness(
         name="claude",
-        command=[f"{sandbox.AGENT_BIN}/claude", "-p", prompt, "--model", model, *CLAUDE_FLAGS],
+        command=[claude, "-p", prompt, *flags],
         binaries={"claude": sandbox.resolve_binary("claude")},
+        resume=resume,
         env={"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
         finish=lambda: _return_refreshed_login(host_file, login, home),
     )
 
 
-def omp_harness(prompt: str, model: str, home: Path) -> Harness:
+def omp_harness(prompt: str, model: str, home: Path, skills: Sequence[Path] = ()) -> Harness:
     """omp, logged in through the host's auth broker: its URL and bearer token only."""
     url = os.environ.get("OMP_AUTH_BROKER_URL")
     token = Path.home() / ".omp" / "auth-broker.token"
@@ -122,10 +165,25 @@ def omp_harness(prompt: str, model: str, home: Path) -> Harness:
     (home / ".omp").mkdir(mode=0o700, parents=True, exist_ok=True)
     shutil.copyfile(token, home / ".omp" / "auth-broker.token")
     (home / ".omp" / "auth-broker.token").chmod(0o600)
+    (home / "sessions").mkdir()
+    _install_skills(skills, home / ".omp" / "agent" / "skills")
+    omp = f"{sandbox.AGENT_BIN}/omp"
+    only_skills = (
+        ["--skills", ",".join(skill.name for skill in skills)] if skills else ["--no-skills"]
+    )
+    flags = ["--model", model, *OMP_FLAGS, *only_skills]
+
+    def resume(events: list[dict[str, Any]], message: str) -> list[str]:
+        session = _last_session(events, "session", "id")
+        if session is None:
+            return [omp, "-p", *flags, f"{prompt}\n\n{message}"]
+        return [omp, "-p", *flags, "--resume", session, message]
+
     return Harness(
         name="omp",
-        command=[f"{sandbox.AGENT_BIN}/omp", "-p", "--model", model, *OMP_FLAGS, prompt],
+        command=[omp, "-p", *flags, prompt],
         binaries={"omp": sandbox.resolve_binary("omp")},
+        resume=resume,
         env={"OMP_AUTH_BROKER_URL": url},
     )
 
@@ -133,7 +191,12 @@ def omp_harness(prompt: str, model: str, home: Path) -> Harness:
 def custom_harness(
     argv: list[str], prompt: str, *, env_names: list[str], expose: list[Path]
 ) -> Harness:
-    """Any other harness: `{prompt}` in an argument becomes the prompt text."""
+    """Any other harness: `{prompt}` in an argument becomes the prompt text.
+
+    It has no session the runner knows how to resume, so a resume starts the
+    command again with the task and the continuation message as the prompt.
+    Its home is kept between the two, for a harness that saves its own state.
+    """
     if not any("{prompt}" in arg for arg in argv):
         raise SystemExit("the agent command needs {prompt} in one of its arguments")
     binary = Path(argv[0]).resolve() if "/" in argv[0] else sandbox.resolve_binary(argv[0])
@@ -147,13 +210,43 @@ def custom_harness(
     missing = [env for env in env_names if env not in os.environ]
     if missing:
         raise SystemExit(f"--env names a variable that is not set: {', '.join(missing)}")
+
+    def command(text: str) -> list[str]:
+        return [executable, *(arg.replace("{prompt}", text) for arg in argv[1:])]
+
     return Harness(
         name=name,
-        command=[executable, *(arg.replace("{prompt}", prompt) for arg in argv[1:])],
+        command=command(prompt),
         binaries=binaries,
+        resume=lambda _events, message: command(f"{prompt}\n\n{message}"),
         env={env: os.environ[env] for env in env_names},
         expose=expose,
     )
+
+
+def _last_session(events: list[dict[str, Any]], kind: str, key: str) -> str | None:
+    """The id of the session the harness last reported, from its `kind` events."""
+    for event in reversed(events):
+        value = event.get(key)
+        if event.get("type") == kind and isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _install_skills(skills: Sequence[Path], directory: Path) -> None:
+    """Copy each skill directory into `directory` in the sandbox home, where the harness
+    looks for skills; nothing else of the host comes with it."""
+    for skill in skills:
+        if not (skill / "SKILL.md").is_file():
+            raise SystemExit(f"{skill} is not a skill: it has no SKILL.md")
+        shutil.copytree(skill, directory / skill.name)
+
+
+def _continuation(until: str) -> str:
+    """What a resumed agent is told."""
+    if until == "rocket":
+        return "The rocket has not launched yet. Keep playing."
+    return f"Labs have not yet researched with a machine-made {until}. Keep playing."
 
 
 def run_playtest(
@@ -165,6 +258,7 @@ def run_playtest(
     command: list[str] | None = None,
     env_names: Sequence[str] = (),
     expose: Sequence[Path] = (),
+    skills: Sequence[Path] = (),
     seed: int,
     camera: bool,
     timeout: float,
@@ -172,10 +266,19 @@ def run_playtest(
     listen: str | None = None,
     until: str | None = None,
     save: Path | None = None,
+    max_resumes: int = DEFAULT_MAX_RESUMES,
+    autosave_minutes: float | None = None,
 ) -> dict[str, Any]:
-    """Run one agent against a world. `command`, if given, replaces the `agent` preset."""
+    """Run one agent against a world. `command`, if given, replaces the `agent` preset.
+
+    With `until`, an agent that quits before the milestone is resumed up to
+    `max_resumes` times. `autosave_minutes` saves the world that often (wall
+    time) while the agent plays.
+    """
     if not Path(sandbox.BWRAP).exists():
         raise SystemExit(f"playtests run agents in bubblewrap; install it ({sandbox.BWRAP})")
+    if command and skills:
+        raise SystemExit("--skill installs skills for the claude and omp presets only")
     out_dir.mkdir(parents=True, exist_ok=True)
     # agentview orders runs by this file's mtime: when the run started.
     (out_dir / "started").touch()
@@ -194,9 +297,9 @@ def run_playtest(
                 command, prompt, env_names=list(env_names), expose=list(expose)
             )
         elif agent == "claude":
-            harness = claude_harness(prompt, model or DEFAULT_MODEL, home)
+            harness = claude_harness(prompt, model or DEFAULT_MODEL, home, skills)
         elif agent == "omp":
-            harness = omp_harness(prompt, model or DEFAULT_MODEL, home)
+            harness = omp_harness(prompt, model or DEFAULT_MODEL, home, skills)
         else:
             raise SystemExit(f"no agent preset named {agent!r}; give a command after -- instead")
         summary = _run(
@@ -212,7 +315,11 @@ def run_playtest(
             listen=listen,
             until=until,
             save=save,
+            max_resumes=max_resumes,
+            autosave_minutes=autosave_minutes,
         )
+        summary["skills"] = [skill.name for skill in skills]
+        (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     finally:
         shutil.rmtree(state, ignore_errors=True)
     return summary
@@ -232,6 +339,8 @@ def _run(
     listen: str | None,
     until: str | None,
     save: Path | None,
+    max_resumes: int,
+    autosave_minutes: float | None,
 ) -> dict[str, Any]:
     transcript = out_dir / "transcript.jsonl"
     started = time.monotonic()
@@ -258,56 +367,53 @@ def _run(
                     f"the world already reached {until} at tick {already}; "
                     "--until needs a milestone the run has yet to reach"
                 )
+        autosaver = _Autosaver(world, autosave_minutes) if autosave_minutes else None
         reached: int | None = None
-        with (
-            transcript.open("w") as out,
-            sandbox.start(
-                harness.command,
-                env={**sandbox.base_env(), **harness.env},
-                stdout=out,
-                home=state / "home",
-                socket_dir=world.agent_socket.parent,
-                fac=find_fac().absolute(),
-                wrapper_dir=state / "bin",
-                binaries=harness.binaries,
-                expose=harness.expose,
-            ) as agent,
-        ):
-            # --timeout limits the agent's own run, so world boot and setup don't count.
-            deadline = time.monotonic() + timeout
-            # Stop the agent however the loop ends, including when a harness call raises,
-            # so a dead daemon never leaves an agent running unattended. bwrap's
-            # --die-with-parent and its own PID namespace take the agent's
-            # children down with it.
-            try:
-                exit_code: int | None = None
+        exit_code: int | None = None
+        resumes: list[dict[str, Any]] = []
+        command = harness.command
+        # --timeout limits the agent's own run, so world boot and setup don't count.
+        deadline = time.monotonic() + timeout
+        try:
+            with transcript.open("w") as out:
                 while True:
-                    try:
-                        exit_code = agent.wait(
-                            timeout=max(0.0, min(5.0, deadline - time.monotonic()))
-                        )
+                    exit_code, reached = _supervise(
+                        command, harness, world, state, out, deadline, until, autosaver
+                    )
+                    if exit_code is None or reached is not None or until is None:
                         break
-                    except subprocess.TimeoutExpired:
-                        pass
-                    if until is not None:
-                        reached = _milestone_tick(world.milestones(), until)
-                    if reached is not None or time.monotonic() >= deadline:
+                    # The agent quit on its own, maybe right after reaching the milestone.
+                    now = world.milestones()
+                    reached = _milestone_tick(now, until)
+                    if (
+                        reached is not None
+                        or len(resumes) >= max_resumes
+                        or time.monotonic() >= deadline
+                    ):
                         break
-            finally:
-                if agent.poll() is None:
-                    agent.terminate()
-                    try:
-                        agent.wait(timeout=AGENT_STOP_GRACE)
-                    except subprocess.TimeoutExpired:
-                        agent.kill()
-                        agent.wait()
-                harness.finish()
+                    resumes.append(
+                        {
+                            "exit_code": exit_code,
+                            "tick": now["tick"],
+                            "wall_seconds": round(time.monotonic() - started, 1),
+                        }
+                    )
+                    print(
+                        f"the agent quit (exit {exit_code}) before {until}; resuming it "
+                        f"({len(resumes)}/{max_resumes})",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    out.flush()
+                    # The transcript keeps growing across resumes, so agentview follows on.
+                    command = harness.resume(_events(transcript), _continuation(until))
+        finally:
+            harness.finish()
         milestones = world.milestones()
         agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
 
-    events = [event for event in map(_json_or_none, transcript.read_text().splitlines()) if event]
-    turns, cost, final_answer = _harness_report(harness.name, events)
-    summary = {
+    turns, cost, final_answer = _harness_report(harness.name, _events(transcript))
+    return {
         "task": task.strip().splitlines()[0] if task.strip() else "",
         "agent": harness.name,
         "model": model,
@@ -325,14 +431,100 @@ def _run(
         "final_answer": final_answer,
         "until": until,
         "milestone_tick": _milestone_tick(milestones, until) if until is not None else None,
+        "resumes": resumes,
+        "autosaves": autosaver.latest() if autosaver else [],
         "start_tick": start["tick"],
         "end_tick": milestones["tick"],
         "packs_at_start": _pack_counts(start),
         "packs": _pack_counts(milestones),
         "out_dir": os.fspath(out_dir),
     }
-    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-    return summary
+
+
+def _supervise(
+    command: list[str],
+    harness: Harness,
+    world: World,
+    state: Path,
+    out: IO[str],
+    deadline: float,
+    until: str | None,
+    autosaver: _Autosaver | None,
+) -> tuple[int | None, int | None]:
+    """Run one agent process until it exits, the world reaches `until`, or the deadline.
+
+    Returns its exit code (None if it was stopped) and the milestone tick, if reached.
+    """
+    with sandbox.start(
+        command,
+        env={**sandbox.base_env(), **harness.env},
+        stdout=out,
+        home=state / "home",
+        socket_dir=world.agent_socket.parent,
+        fac=find_fac().absolute(),
+        wrapper_dir=state / "bin",
+        binaries=harness.binaries,
+        expose=harness.expose,
+    ) as agent:
+        # Stop the agent however the loop ends, including when a harness call raises,
+        # so a dead daemon never leaves an agent running unattended. bwrap's
+        # --die-with-parent and its own PID namespace take the agent's
+        # children down with it.
+        try:
+            while True:
+                try:
+                    return agent.wait(timeout=max(0.0, min(5.0, deadline - time.monotonic()))), None
+                except subprocess.TimeoutExpired:
+                    pass
+                if autosaver is not None:
+                    autosaver.poll()
+                reached = _milestone_tick(world.milestones(), until) if until is not None else None
+                if reached is not None or time.monotonic() >= deadline:
+                    return None, reached
+        finally:
+            if agent.poll() is None:
+                agent.terminate()
+                try:
+                    agent.wait(timeout=AGENT_STOP_GRACE)
+                except subprocess.TimeoutExpired:
+                    agent.kill()
+                    agent.wait()
+
+
+class _Autosaver:
+    """Saves the running world every `minutes` of wall time while the agent plays.
+
+    `game.server_save` writes `world/write-data/saves/autosave-<n>.zip` in the
+    run directory, cycling through AUTOSAVE_SLOTS names. A later run continues
+    from one with `--save`.
+    """
+
+    def __init__(self, world: World, minutes: float) -> None:
+        self.world = world
+        self.interval = minutes * 60
+        self.due = time.monotonic() + self.interval
+        self.saves: list[dict[str, Any]] = []
+        self.directory = world.run_dir / "write-data" / "saves"
+        # server_save fails when the directory is missing.
+        self.directory.mkdir(parents=True, exist_ok=True)
+
+    def poll(self) -> None:
+        if time.monotonic() < self.due:
+            return
+        self.due = time.monotonic() + self.interval
+        name = f"autosave-{len(self.saves) % AUTOSAVE_SLOTS + 1}"
+        tick = self.world.lua(f'local tick = game.tick; game.server_save("{name}"); return tick')
+        path = self.directory / f"{name}.zip"
+        self.saves.append({"path": os.fspath(path), "tick": tick})
+        print(f"autosave at tick {tick}: {path}", file=sys.stderr, flush=True)
+
+    def latest(self) -> list[dict[str, Any]]:
+        """The saves still on disk, oldest first."""
+        return self.saves[-AUTOSAVE_SLOTS:]
+
+
+def _events(transcript: Path) -> list[dict[str, Any]]:
+    return [event for event in map(_json_or_none, transcript.read_text().splitlines()) if event]
 
 
 def _harness_report(
@@ -340,13 +532,25 @@ def _harness_report(
 ) -> tuple[int | None, float | None, str | None]:
     """Turns, dollar cost and final answer, as far as the harness itself reports them.
 
-    Claude Code's `result` event carries all three. omp's last assistant
-    message is its answer; its turns and cost stay unknown rather than
-    estimated, and so does everything for a harness this does not know.
+    Claude Code's `result` event carries all three, once per process: a run
+    with resumes adds up its turns and cost (a process that was stopped wrote
+    no result, so its share is missing). omp's last assistant message is its
+    answer; its turns and cost stay unknown rather than estimated, and so does
+    everything for a harness this does not know.
     """
     if name == "claude":
-        result = next((event for event in reversed(events) if event.get("type") == "result"), {})
-        return result.get("num_turns"), result.get("total_cost_usd"), result.get("result")
+        results = [event for event in events if event.get("type") == "result"]
+        if not results:
+            return None, None, None
+        turns = [r["num_turns"] for r in results if isinstance(r.get("num_turns"), int)]
+        costs = [
+            r["total_cost_usd"] for r in results if isinstance(r.get("total_cost_usd"), int | float)
+        ]
+        return (
+            sum(turns) if turns else None,
+            sum(costs) if costs else None,
+            results[-1].get("result"),
+        )
     if name == "omp":
         for event in reversed(events):
             message = event.get("message")
@@ -455,12 +659,17 @@ def _read_without_symlinks(root: Path, *parts: str, limit: int = 1 << 20) -> str
     return data.decode(errors="replace")
 
 
-def _milestone_tick(milestones: dict[str, Any], pack: str) -> int | None:
-    """The tick labs first researched with a machine-made `pack` (decision 43)."""
+def _milestone_tick(milestones: dict[str, Any], goal: str) -> int | None:
+    """The tick the world reached `goal`: the first rocket launch for `rocket`, else
+    the first research with a machine-made pack of that name (decision 43)."""
+    if goal == "rocket":
+        if "rocket_launched_tick" not in milestones:
+            raise ValueError("this mod does not report rocket launches (no rocket_launched_tick)")
+        return milestones["rocket_launched_tick"]
     for entry in milestones["packs"]:
-        if entry["name"] == pack:
+        if entry["name"] == goal:
             return entry.get("first_automated_research")
-    raise ValueError(f"no science pack named {pack!r}")
+    raise ValueError(f"no science pack named {goal!r}")
 
 
 def _pack_counts(milestones: dict[str, Any]) -> list[dict[str, Any]]:
@@ -501,7 +710,10 @@ def main(argv: list[str] | None = None) -> int:
         "  python -m factobot.playtest playtests/red-science.md --model opus \\\n"
         "      --until automation-science-pack --timeout 36000 --listen $(tailscale ip -4)\n"
         "  python -m factobot.playtest playtests/keep-going.md --model opus \\\n"
-        "      --save target/playtests/red-science-20261102-230056/world/save.zip --timeout 36000",
+        "      --save target/playtests/red-science-20261102-230056/world/save.zip --timeout 36000\n"
+        "  python -m factobot.playtest playtests/speedrun.md --agent omp --model opus \\\n"
+        "      --skill skills/factorio-speedrun --until rocket --timeout 86400 \\\n"
+        "      --max-resumes 100 --autosave-minutes 10",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
@@ -537,6 +749,16 @@ def main(argv: list[str] | None = None) -> int:
         help="mount this host path read-only at the same path for a custom command, e.g. "
         "its runtime (repeatable)",
     )
+    parser.add_argument(
+        "--skill",
+        action="append",
+        default=[],
+        type=Path,
+        metavar="DIR",
+        help="copy this skill directory (with a SKILL.md) into the agent's home where the "
+        "claude or omp preset finds it, e.g. skills/factorio-speedrun (repeatable). A run "
+        "with skills is assisted, not a benchmark score (decision 47)",
+    )
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--camera", action="store_true", help="also start a camera client")
     parser.add_argument(
@@ -558,20 +780,46 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--until",
-        metavar="PACK",
-        help="stop the agent once labs research with a machine-made PACK, "
-        "e.g. automation-science-pack; success then means the harness saw it. Refused when "
-        "the world (say a --save) has already reached it",
+        metavar="GOAL",
+        help="stop the agent once the world reaches GOAL: `rocket` for the first rocket "
+        "launch, or a science pack name, e.g. automation-science-pack, for the first "
+        "research with a machine-made one; success then means the harness saw it. Refused "
+        "when the world (say a --save) has already reached it",
+    )
+    parser.add_argument(
+        "--max-resumes",
+        type=int,
+        default=DEFAULT_MAX_RESUMES,
+        metavar="N",
+        help="with --until, resume an agent that quits before GOAL (and before --timeout) "
+        f"up to N times, telling it to keep playing [default: {DEFAULT_MAX_RESUMES}]",
     )
     parser.add_argument(
         "--save",
         type=Path,
         help="start from a copy of this save instead of a new map from --seed, e.g. the "
-        "world/save.zip a finished run leaves behind",
+        "world/save.zip a finished run leaves behind or one of its autosaves",
+    )
+    parser.add_argument(
+        "--autosave-minutes",
+        type=float,
+        metavar="N",
+        help="save the world every N minutes of wall time while the agent plays, to "
+        f"world/write-data/saves/autosave-1.zip ... autosave-{AUTOSAVE_SLOTS}.zip in the "
+        "run directory, in turn [default: off]",
     )
     args = parser.parse_args(argv)
     if (args.env or args.expose) and not command:
         parser.error("--env and --expose only apply to a custom command after --")
+    if args.skill and command:
+        parser.error("--skill applies to the claude and omp presets, not a custom command")
+    for skill in args.skill:
+        if not (skill / "SKILL.md").is_file():
+            parser.error(f"--skill {skill}: no SKILL.md in it")
+    if args.max_resumes < 0:
+        parser.error("--max-resumes must be 0 or more")
+    if args.autosave_minutes is not None and args.autosave_minutes <= 0:
+        parser.error("--autosave-minutes must be more than 0")
 
     out = (
         args.out or Path("target/playtests") / f"{args.task.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
@@ -585,6 +833,7 @@ def main(argv: list[str] | None = None) -> int:
         command=command or None,
         env_names=args.env,
         expose=[path.absolute() for path in args.expose],
+        skills=[path.resolve() for path in args.skill],
         seed=args.seed,
         camera=args.camera,
         timeout=args.timeout,
@@ -592,6 +841,8 @@ def main(argv: list[str] | None = None) -> int:
         listen=args.listen,
         until=args.until,
         save=args.save,
+        max_resumes=args.max_resumes,
+        autosave_minutes=args.autosave_minutes,
     )
     print(json.dumps(summary, indent=2))
     if args.until is not None:

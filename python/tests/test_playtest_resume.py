@@ -1,0 +1,264 @@
+"""A long playtest keeps going: an agent that quits before the --until goal is
+resumed in the same conversation, the run stops when the goal is reached, the
+agent finds the skills it was given (and still not the repository), and
+autosaves load with the tick they were taken at."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import factobot.playtest as playtest
+from factobot.harness import World, start_world
+
+REPO = Path(__file__).resolve().parents[2]
+
+# Stands in for a harness: reports its arguments and what it sees, quits on
+# its first run and plays on (sleeps) from the second.
+FAKE_AGENT = """\
+#!/usr/bin/python3
+import json, os, pathlib, sys, time
+
+home = pathlib.Path.home()
+runs = home / "runs"
+run = int(runs.read_text()) + 1 if runs.exists() else 1
+runs.write_text(str(run))
+skills = [
+    str(path.relative_to(home))
+    for path in sorted(home.glob("**/SKILL.md"))
+]
+print(json.dumps({{"type": "session", "id": "fake-session"}}))
+print(json.dumps({{"type": "system", "subtype": "init", "session_id": "fake-session"}}))
+print(json.dumps({{
+    "type": "fake",
+    "run": run,
+    "argv": sys.argv[1:],
+    "skills": skills,
+    "skill_text": [(home / path).read_text() for path in skills],
+    "repo_visible": os.path.exists({repo!r}),
+}}), flush=True)
+if run >= {play_from}:
+    time.sleep(600)
+"""
+
+SKILL = (
+    "---\nname: zebra\ndescription: Zebra facts. Use when asked about zebras.\n---\n\nPLUMTREE\n"
+)
+
+
+def fake_agent(tmp_path: Path, name: str, *, play_from: int = 2) -> Path:
+    path = tmp_path / "bin" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(FAKE_AGENT.format(repo=os.fspath(REPO), play_from=play_from))
+    path.chmod(0o755)
+    return path
+
+
+def fake_runs(out: Path) -> list[dict[str, Any]]:
+    transcript = out / "transcript.jsonl"
+    if not transcript.exists():
+        return []
+    events = [json.loads(line) for line in transcript.read_text().splitlines() if line]
+    return [event for event in events if event.get("type") == "fake"]
+
+
+class RocketWorld:
+    """A world that launches its rocket once the agent's `launch_at_run`th run plays."""
+
+    game_port = 0
+    launch_at_run: int | None = 2
+
+    def __init__(self, socket_dir: Path, out: Path) -> None:
+        self.agent_socket = socket_dir / "fac.sock"
+        self.out = out
+
+    def milestones(self) -> dict[str, Any]:
+        runs = [run["run"] for run in fake_runs(self.out)]
+        launched = 4321 if self.launch_at_run in runs else None
+        return {"tick": 5000, "packs": [], "rocket_launched_tick": launched}
+
+    def calls(self) -> list[dict[str, Any]]:
+        return []
+
+
+@pytest.fixture
+def rocket_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Patches in a RocketWorld; returns the run directory to use."""
+    out = tmp_path / "out"
+    socket_dir = tmp_path / "socket"
+    socket_dir.mkdir()
+
+    @contextmanager
+    def start(**_: Any) -> Iterator[RocketWorld]:
+        yield RocketWorld(socket_dir, out)
+
+    monkeypatch.setattr(playtest, "start_world", start)
+    homes = tmp_path / "tmp"
+    homes.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", os.fspath(homes))
+    return out
+
+
+@pytest.mark.parametrize("preset", ["omp", "claude"])
+def test_preset_with_a_skill_is_resumed_until_the_rocket_launches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rocket_world: Path, preset: str
+) -> None:
+    out = rocket_world
+    host_home = tmp_path / "host-home"
+    (host_home / ".omp").mkdir(parents=True)
+    (host_home / ".omp" / "auth-broker.token").write_text("token")
+    (host_home / ".claude").mkdir()
+    (host_home / ".claude" / ".credentials.json").write_text(
+        json.dumps({"claudeAiOauth": {"accessToken": "a", "refreshToken": "r", "expiresAt": 1}})
+    )
+    monkeypatch.setenv("HOME", os.fspath(host_home))
+    monkeypatch.setenv("OMP_AUTH_BROKER_URL", "http://broker.invalid")
+    agent = fake_agent(tmp_path, preset)
+    monkeypatch.setenv("PATH", f"{agent.parent}:{os.environ['PATH']}")
+    skill = tmp_path / "skills" / "zebra"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(SKILL)
+
+    summary = playtest.run_playtest(
+        "Launch a rocket.",
+        out,
+        agent=preset,
+        model="opus",
+        skills=[skill],
+        seed=1,
+        camera=False,
+        timeout=120,
+        until="rocket",
+    )
+
+    assert summary["milestone_tick"] == 4321
+    assert summary["exit_code"] is None  # stopped at the launch, not quit
+    assert not summary["timed_out"]
+    assert [resume["exit_code"] for resume in summary["resumes"]] == [0]
+    assert summary["skills"] == ["zebra"]
+    first, second = fake_runs(out)
+    skill_dir = ".omp/agent/skills" if preset == "omp" else ".claude/skills"
+    for run in (first, second):
+        assert run["skills"] == [f"{skill_dir}/zebra/SKILL.md"]
+        assert run["skill_text"] == [SKILL]
+        assert not run["repo_visible"]
+    assert "--resume" not in first["argv"]
+    resumed = second["argv"]
+    assert resumed[resumed.index("--resume") + 1] == "fake-session"
+    message = "The rocket has not launched yet. Keep playing."
+    if preset == "omp":
+        assert resumed[-1] == message
+        assert resumed[resumed.index("--skills") + 1] == "zebra"
+    else:
+        assert resumed[resumed.index("-p") + 1] == message
+        assert resumed[resumed.index("--setting-sources") + 1] == "user,local"
+        assert resumed[resumed.index("--tools") + 1] == "Bash,Skill"
+
+
+def test_resumes_stop_at_the_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rocket_world: Path
+) -> None:
+    out = rocket_world
+    monkeypatch.setattr(RocketWorld, "launch_at_run", None)
+    agent = fake_agent(tmp_path, "quitter", play_from=99)
+
+    summary = playtest.run_playtest(
+        "Launch a rocket.",
+        out,
+        command=[os.fspath(agent), "{prompt}"],
+        seed=1,
+        camera=False,
+        timeout=120,
+        until="rocket",
+        max_resumes=2,
+    )
+
+    assert summary["milestone_tick"] is None
+    assert summary["exit_code"] == 0
+    assert len(summary["resumes"]) == 2
+    prompts = [run["argv"][-1] for run in fake_runs(out)]
+    # A custom command has no session to resume: it gets the task again, with the note.
+    assert len(prompts) == 3
+    assert prompts[0].endswith("Launch a rocket.")
+    assert (
+        prompts[1]
+        == prompts[2]
+        == (prompts[0] + "\n\nThe rocket has not launched yet. Keep playing.")
+    )
+
+
+class LuaMilestoneWorld:
+    """A real world whose red science milestone is set with Lua once the resumed agent
+    plays and two autosaves are on disk."""
+
+    def __init__(self, world: World, out: Path) -> None:
+        self.world = world
+        self.out = out
+        self.faked: int | None = None
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.world, name)
+
+    def milestones(self) -> dict[str, Any]:
+        saves = list((self.world.run_dir / "write-data" / "saves").glob("autosave-*.zip"))
+        resumed = any(run["run"] == 2 for run in fake_runs(self.out))
+        if self.faked is None and resumed and len(saves) >= 2:
+            self.faked = self.world.lua(
+                "local tick = game.tick; "
+                'storage.milestones.first_automated["automation-science-pack"] = tick; '
+                "return tick"
+            )
+        return self.world.milestones()
+
+
+@pytest.mark.live
+def test_live_run_resumes_stops_at_the_milestone_and_autosaves_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "out"
+    worlds: list[LuaMilestoneWorld] = []
+
+    @contextmanager
+    def start(**kwargs: Any) -> Iterator[LuaMilestoneWorld]:
+        with start_world(**kwargs) as world:
+            worlds.append(LuaMilestoneWorld(world, out))
+            yield worlds[-1]
+
+    monkeypatch.setattr(playtest, "start_world", start)
+    agent = fake_agent(tmp_path, "player")
+
+    summary = playtest.run_playtest(
+        "Automate red science.",
+        out,
+        command=[os.fspath(agent), "{prompt}"],
+        seed=1,
+        camera=False,
+        timeout=300,
+        until="automation-science-pack",
+        autosave_minutes=0.05,
+    )
+
+    assert worlds[0].faked is not None
+    assert summary["milestone_tick"] == worlds[0].faked
+    assert summary["exit_code"] is None
+    assert [resume["exit_code"] for resume in summary["resumes"]] == [0]
+    second = fake_runs(out)[1]["argv"][-1]
+    assert second.endswith(
+        "Labs have not yet researched with a machine-made automation-science-pack. Keep playing."
+    )
+    autosaves = summary["autosaves"]
+    assert len(autosaves) >= 2
+    # The oldest kept autosave is at least one poll older than the world's end.
+    oldest = autosaves[0]
+    assert Path(oldest["path"]).parent == out / "world" / "write-data" / "saves"
+    assert summary["end_tick"] > oldest["tick"] + 120
+    with start_world(save=oldest["path"], run_dir=tmp_path / "resumed") as resumed:
+        # The loaded world runs a few ticks before it answers.
+        assert oldest["tick"] <= resumed.tick() < oldest["tick"] + 60
