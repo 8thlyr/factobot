@@ -205,7 +205,7 @@ Labs beyond `L` sit idle waiting for packs. Labs below `L` let packs pile up, wh
 | 1.0 | 15 | 30 | 20 | 30 | 40 |
 | 1.5 | 23 | 45 | 30 | 45 | 60 |
 
-Reference for scale [INFERENCE: machine counts from Zaspar's guide × 2.1.24 recipe times, assuming assembler 1 for red/green as built]: Zaspar's "Mall 4 + Labs" step has 10 red assemblers (10 × 0.5 / 5 s = 1.0 R/s) and 12 green (12 × 0.5 / 6 s = 1.0 G/s) feeding **32 labs**, which is exactly `L = 1.0 × 30 / 1`. His blue (14 assembler 2s: 14 × 0.75 × 2 / 24 s = 0.875 B/s) runs on the same 32 labs at S = 1.5. For purple (14 assembler 2s: 1.5 P/s) and yellow (12 assembler 2s: 1.29 Y/s) he doubles to **64 labs**; the formula gives 1.29 × 60 / 1.5 = 52. The 1.1 beginner guide used "30 labs" for red/green and "double the amount of labs" at yellow.
+Reference for scale [INFERENCE: machine counts from Zaspar's guide × 2.1.24 recipe times, assuming assembler 1 for red/green as built]: Zaspar's "Mall 4 + Labs" step has 10 red assemblers (10 × 0.5 / 5 s = 1.0 R/s) and 12 green (12 × 0.5 / 6 s = 1.0 G/s) feeding **32 labs**, close to `L = 1.0 × 30 / 1 = 30`. His blue (14 assembler 2s: 14 × 0.75 × 2 / 24 s = 0.875 B/s) runs on the same 32 labs at S = 1.5. For purple (14 assembler 2s: 1.5 P/s) and yellow (12 assembler 2s: 1.29 Y/s) he doubles to **64 labs**; the formula gives 1.29 × 60 / 1.5 = 52. The 1.1 beginner guide used "30 labs" for red/green and "double the amount of labs" at yellow.
 
 ### Stage-by-stage recommendation for the agent
 
