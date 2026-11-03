@@ -23,8 +23,8 @@ One `inspect` per key entity, not per entity:
 | Furnace makes bricks or steel | `crafter_input` holds stone or plates | Only ore goes into iron and copper furnaces. Once `steel-processing` is done, iron plates in a furnace become steel. |
 | Furnace stuck on the old ore | `crafter_input` holds the other ore | One ore type per furnace. Take the input out. |
 | Inserter moves nothing or the wrong way | `drops_into` names the wrong entity, or `drops_at` | An inserter facing D picks up from the D side. `fac rotate` twice reverses it. |
-| Machine idle with power poles nearby | `no_power` | No pole within 2.5 tiles of the machine's edge, or the pole is more than 7.5 tiles (small) from the network. One tile off is enough: a test run spent 2 minutes and about 10 turns on an inserter one tile outside a pole's area. |
-| Everything slow | `low_power` | Grid overloaded or boilers short of coal. Add a boiler and 2 engines (1.8 MW) per 20 electric drills' worth of load (production.md), or fuel the boilers. |
+| Machine idle with power poles nearby | `not_plugged_in_electric_network` | No pole within 2.5 tiles of the machine's edge, the pole is more than 7.5 tiles (small) from the network, or the network has no generator. One tile off is enough: a test run spent 2 minutes and about 10 turns on an inserter one tile outside a pole's area. |
+| Everything slow | `low_power` or `no_power`, and `power.satisfaction` below 1 in `fac inspect` on any pole | Grid overloaded or boilers short of coal. Add a boiler and 2 engines (1.8 MW) per 20 electric drills' worth of load (production.md), or fuel the boilers. |
 | Engines idle, lab `no_power` | boiler `pipes_to` lacks the pump or the engine; engine `fluids` has no steam | Pump, boiler and engines are off their port tiles. Use the tested power block (layouts.md). |
 | Power dies and never comes back | the inserter feeding the boiler is electric | Feed at least one boiler with a burner inserter, and give that inserter 1 coal. |
 | Assembler idle | `no_recipe`, or `item_ingredient_shortage` | `fac recipe X,Y NAME`; check the feeding inserter's `drops_into`. |
