@@ -78,8 +78,8 @@ description = "Run an agent (Claude Code, omp or any command) against a fresh wo
 run = "cargo build --locked && FACTOBOT_FAC=$PWD/target/debug/fac uv run --project python python -m factobot.playtest"
 
 [tasks.playtest-red]
-description = "An agent from a fresh map to automated red science, watchable from another host (prints the HOST:PORT for `mise run watch`); AGENT=, MODEL= and SEED= pick the harness, model and map"
-run = "cargo build --locked && FACTOBOT_FAC=$PWD/target/debug/fac uv run --project python python -m factobot.playtest playtests/red-science.md --agent ${AGENT:-claude} --model ${MODEL:-opus} --seed ${SEED:-1} --until automation-science-pack --timeout 36000 --listen $(tailscale ip -4)"
+description = "An agent from a fresh map to automated red science, watchable from another host (prints the HOST:PORT for `mise run watch`); HARNESS=, MODEL= and SEED= pick the harness, model and map (not AGENT=, which agent shells set to 1)"
+run = "cargo build --locked && FACTOBOT_FAC=$PWD/target/debug/fac uv run --project python python -m factobot.playtest playtests/red-science.md --agent ${HARNESS:-claude} --model ${MODEL:-opus} --seed ${SEED:-1} --until automation-science-pack --timeout 36000 --listen $(tailscale ip -4)"
 
 [tasks.agent-view]
 description = "Follow a playtest agent's messages, fac commands and results live: mise run agent-view [-- RUN_DIR]"
