@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import os
+import select
 import shutil
 import signal
+import socket
 import subprocess
 import time
 from collections.abc import Iterator
@@ -14,7 +16,8 @@ from pathlib import Path
 import pytest
 
 from factobot import FactobotError
-from factobot.harness import World, start_world
+from factobot.client import Client
+from factobot.harness import World, find_fac, start_world
 
 pytestmark = pytest.mark.live
 
@@ -124,6 +127,71 @@ def test_sigterm_to_every_process_of_a_world_keeps_its_save(tmp_path: Path) -> N
 
     assert not (tmp_path / "world" / "save.tmp.zip").exists()
     with start_world(save=tmp_path / "world" / "save.zip") as restored:
+        restored.pause()
+        assert restored.tick() > tick
+        chest = "game.surfaces[1].find_entity('wooden-chest', {3.5, 3.5})"
+        assert restored.lua(f"{chest} ~= nil") is True
+
+
+def _free_port(kind: int) -> int:
+    with socket.socket(socket.AF_INET, kind) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def test_sighup_from_a_closed_terminal_keeps_its_save(tmp_path: Path) -> None:
+    """A closed terminal sends SIGHUP and fails every later write to it. The
+    daemon's stopping message used to panic there, before the save, and the
+    server died with the world unsaved."""
+    run_dir = tmp_path / "world"
+    dev_sock = run_dir / "dev" / "dev.sock"
+    master, terminal = os.openpty()
+    daemon = subprocess.Popen(
+        [
+            os.fspath(find_fac()),
+            "daemon",
+            "--run-dir",
+            os.fspath(run_dir),
+            "--rcon-port",
+            str(_free_port(socket.SOCK_STREAM)),
+            "--game-port",
+            str(_free_port(socket.SOCK_DGRAM)),
+            "--seed",
+            "3",
+        ],
+        env={
+            **os.environ,
+            "FACTOBOT_SOCKET": os.fspath(run_dir / "agent" / "fac.sock"),
+            "FACTOBOT_DEV_SOCKET": os.fspath(dev_sock),
+        },
+        stdin=subprocess.DEVNULL,
+        stdout=terminal,
+        stderr=terminal,
+        start_new_session=True,
+    )
+    os.close(terminal)
+    try:
+        output = b""
+        deadline = time.monotonic() + 120
+        while b"daemon ready" not in output:
+            assert time.monotonic() < deadline, output
+            if select.select([master], [], [], 1.0)[0]:
+                output += os.read(master, 4096)
+        dev = Client(dev_sock)
+        dev.call("lua", {"code": CHEST})
+        tick = int(dev.call("lua", {"code": "game.tick"}))
+        dev.close()
+        # The terminal goes away, then the kernel hangs up its processes.
+        os.close(master)
+        daemon.send_signal(signal.SIGHUP)
+        assert daemon.wait(timeout=90) == 0
+    finally:
+        if daemon.poll() is None:
+            os.killpg(daemon.pid, signal.SIGKILL)
+            daemon.wait()
+
+    assert not (run_dir / "save.tmp.zip").exists()
+    with start_world(save=run_dir / "save.zip") as restored:
         restored.pause()
         assert restored.tick() > tick
         chest = "game.surfaces[1].find_entity('wooden-chest', {3.5, 3.5})"
