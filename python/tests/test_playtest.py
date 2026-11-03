@@ -1,11 +1,15 @@
 """The playtest harness stops the agent and cleans up its sandbox home even when
 a harness call fails mid-run, never starts it on a milestone already reached,
-and takes back only a genuine login refresh."""
+on SIGTERM stops the agent, saves the world and writes its summary, and takes
+back only a genuine login refresh."""
 
 from __future__ import annotations
 
 import json
 import os
+import signal
+import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -17,6 +21,8 @@ from typing import Any
 import pytest
 
 import factobot.playtest as playtest
+from factobot.client import Client
+from factobot.harness import start_world
 
 
 def processes_named(name: str) -> list[int]:
@@ -147,6 +153,59 @@ def test_until_refuses_a_milestone_the_world_already_reached(
 
     assert not started.exists()
     assert not (tmp_path / "out" / "summary.json").exists()
+
+
+@pytest.mark.live
+def test_sigterm_stops_the_agent_then_saves_the_world(tmp_path: Path) -> None:
+    agent_name = f"factobot-test-agent-{uuid.uuid4().hex}"
+    agent = tmp_path / "agent"
+    agent.write_text(f"#!/bin/bash\nexec -a {agent_name} sleep 600\n")
+    agent.chmod(0o755)
+    task = tmp_path / "task.md"
+    task.write_text("Look around.\n")
+    out = tmp_path / "out"
+    agent_command = ["--", os.fspath(agent), "{prompt}"]
+    runner = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "factobot.playtest",
+            task,
+            "--out",
+            out,
+            "--seed",
+            "3",
+            *agent_command,
+        ]
+    )
+    try:
+        deadline = time.monotonic() + 180
+        while not processes_named(agent_name):
+            assert runner.poll() is None and time.monotonic() < deadline
+            time.sleep(0.1)
+        place = "game.surfaces[1].create_entity{name='wooden-chest', position={3.5, 3.5}}"
+        chest = "game.surfaces[1].find_entity('wooden-chest', {3.5, 3.5})"
+        dev = Client(out / "world" / "dev" / "dev.sock")
+        dev.call("lua", {"code": place})
+        dev.close()
+        # As `systemctl stop` does: a second SIGTERM once the unit's main process exits.
+        runner.send_signal(signal.SIGTERM)
+        time.sleep(0.02)
+        runner.send_signal(signal.SIGTERM)
+        assert runner.wait(timeout=120) == 1
+    finally:
+        if runner.poll() is None:
+            runner.kill()
+
+    assert processes_named(agent_name) == []
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["stopped"] is True
+    assert summary["timed_out"] is False
+    assert not (out / "world" / "save.tmp.zip").exists()
+    with start_world(save=out / "world" / "save.zip") as restored:
+        restored.pause()
+        assert restored.tick() >= summary["end_tick"]
+        assert restored.lua(f"{chest} ~= nil") is True
 
 
 GIVEN = {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import signal
@@ -82,6 +83,51 @@ def test_daemon_fails_when_the_server_dies() -> None:
     # A failed daemon keeps its run directory as evidence.
     assert (world.run_dir / "server.log").exists()
     shutil.rmtree(world.run_dir)
+
+
+def world_processes(world: World) -> list[int]:
+    """Every process of a world: the harness starts the daemon in a session of
+    its own, and the server and clients stay in it."""
+    pids = []
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            try:
+                if os.getsid(int(entry.name)) == world.process.pid:
+                    pids.append(int(entry.name))
+            except ProcessLookupError:
+                pass
+    return pids
+
+
+def test_sigterm_to_every_process_of_a_world_keeps_its_save(tmp_path: Path) -> None:
+    """`systemctl stop` signals every process of the unit, server included, and
+    signals them again once the unit's main process exits. A second signal used
+    to kill the server mid-save and leave the world as it was at the start."""
+    with start_world(seed=3, run_dir=tmp_path / "world") as world:
+        # Enough entities that saving takes longer than the gap between signals.
+        world.lua(
+            "local s = game.surfaces[1] for x = -150, 150 do for y = -150, 150 do "
+            "s.create_entity{name='wooden-chest', position={x + 0.5, y + 200.5}, force='player'} "
+            "end end"
+        )
+        world.lua(CHEST)
+        tick = world.run_ticks(60)
+        world.lua("game.tick_paused = false")
+        processes = world_processes(world)
+        assert len(processes) >= 2
+        for _ in range(2):
+            for pid in processes:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGTERM)
+            time.sleep(0.02)
+        assert world.process.wait(timeout=90) == 0
+
+    assert not (tmp_path / "world" / "save.tmp.zip").exists()
+    with start_world(save=tmp_path / "world" / "save.zip") as restored:
+        restored.pause()
+        assert restored.tick() > tick
+        chest = "game.surfaces[1].find_entity('wooden-chest', {3.5, 3.5})"
+        assert restored.lua(f"{chest} ~= nil") is True
 
 
 def scripted_run(seed: int) -> dict[str, object]:

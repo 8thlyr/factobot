@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -49,6 +51,7 @@ print(json.dumps({{
 }}), flush=True)
 if run >= {play_from}:
     time.sleep(600)
+time.sleep({quit_after})
 """
 
 SKILL = (
@@ -56,10 +59,12 @@ SKILL = (
 )
 
 
-def fake_agent(tmp_path: Path, name: str, *, play_from: int = 2) -> Path:
+def fake_agent(tmp_path: Path, name: str, *, play_from: int = 2, quit_after: float = 0) -> Path:
     path = tmp_path / "bin" / name
     path.parent.mkdir(exist_ok=True)
-    path.write_text(FAKE_AGENT.format(repo=os.fspath(REPO), play_from=play_from))
+    path.write_text(
+        FAKE_AGENT.format(repo=os.fspath(REPO), play_from=play_from, quit_after=quit_after)
+    )
     path.chmod(0o755)
     return path
 
@@ -210,6 +215,39 @@ def test_resumes_stop_at_the_cap(
         == prompts[2]
         == (prompts[0] + "\n\nThe rocket has not launched yet. Keep playing.")
     )
+
+
+def test_a_stop_ends_the_run_without_a_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rocket_world: Path
+) -> None:
+    out = rocket_world
+    monkeypatch.setattr(RocketWorld, "launch_at_run", None)
+    # Quits 2 s after it starts; the signal comes while it is still running.
+    agent = fake_agent(tmp_path, "quitter", play_from=99, quit_after=2)
+    stop = threading.Event()
+
+    def signal_once_started() -> None:
+        while not fake_runs(out):
+            time.sleep(0.05)
+        stop.set()
+
+    threading.Thread(target=signal_once_started, daemon=True).start()
+    summary = playtest.run_playtest(
+        "Launch a rocket.",
+        out,
+        command=[os.fspath(agent), "{prompt}"],
+        seed=1,
+        camera=False,
+        timeout=120,
+        until="rocket",
+        stop=stop,
+    )
+
+    assert summary["stopped"] is True
+    assert not summary["timed_out"]
+    assert summary["resumes"] == []
+    assert len(fake_runs(out)) == 1
+    assert json.loads((out / "summary.json").read_text())["stopped"] is True
 
 
 class LuaMilestoneWorld:

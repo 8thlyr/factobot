@@ -82,8 +82,8 @@ description = "An agent from a fresh map to automated red science, watchable fro
 run = "cargo build --locked && FACTOBOT_FAC=$PWD/target/debug/fac uv run --project python python -m factobot.playtest playtests/red-science.md --agent ${HARNESS:-claude} --model ${MODEL:-opus} --seed ${SEED:-1} --until automation-science-pack --timeout 36000 --listen $(tailscale ip -4)"
 
 [tasks.speedrun]
-description = "Assisted speedrun attempt (decision 47): an agent with the factorio-speedrun skill from a fresh map, or SAVE=<save.zip>, to a rocket launch; resumed when it quits early, autosaved every 10 min, watchable from another host; HARNESS=, MODEL= and SEED= pick the harness, model and map (not AGENT=, which agent shells set to 1)"
-run = "cargo build --locked && FACTOBOT_FAC=$PWD/target/debug/fac uv run --project python python -m factobot.playtest playtests/speedrun.md --agent ${HARNESS:-omp} --model ${MODEL:-opus} --seed ${SEED:-1} ${SAVE:+--save \"$SAVE\"} --skill skills/factorio-speedrun --until rocket --timeout 86400 --max-resumes 100 --autosave-minutes 10 --listen $(tailscale ip -4)"
+description = "Assisted speedrun attempt (decision 48): an agent with the factorio-speedrun skill from a fresh map, or SAVE=<save.zip>, to a rocket launch; resumed when it quits early, autosaved every 10 min, watchable from another host; HARNESS=, MODEL=, SEED= and TIMEOUT= (seconds, default 86400) pick the harness, model, map and time cap (not AGENT=, which agent shells set to 1)"
+run = "cargo build --locked && FACTOBOT_FAC=$PWD/target/debug/fac uv run --project python python -m factobot.playtest playtests/speedrun.md --agent ${HARNESS:-omp} --model ${MODEL:-opus} --seed ${SEED:-1} ${SAVE:+--save \"$SAVE\"} --skill skills/factorio-speedrun --until rocket --timeout ${TIMEOUT:-86400} --max-resumes 100 --autosave-minutes 10 --listen $(tailscale ip -4)"
 
 [tasks.agent-view]
 description = "Follow a playtest agent's messages, fac commands and results live: mise run agent-view [-- RUN_DIR]"

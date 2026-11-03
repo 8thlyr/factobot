@@ -20,10 +20,12 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -286,12 +288,14 @@ def run_playtest(
     save: Path | None = None,
     max_resumes: int = DEFAULT_MAX_RESUMES,
     autosave_minutes: float | None = None,
+    stop: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Run one agent against a world. `command`, if given, replaces the `agent` preset.
 
     With `until`, an agent that quits before the milestone is resumed up to
     `max_resumes` times. `autosave_minutes` saves the world that often (wall
-    time) while the agent plays.
+    time) while the agent plays. Setting `stop` (from a signal handler) ends
+    the run as the timeout does, with no resume after it.
     """
     if not Path(sandbox.BWRAP).exists():
         raise SystemExit(f"playtests run agents in bubblewrap; install it ({sandbox.BWRAP})")
@@ -335,6 +339,7 @@ def run_playtest(
             save=save,
             max_resumes=max_resumes,
             autosave_minutes=autosave_minutes,
+            stop=stop,
         )
         summary["skills"] = [skill.name for skill in skills]
         (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
@@ -359,6 +364,7 @@ def _run(
     save: Path | None,
     max_resumes: int,
     autosave_minutes: float | None,
+    stop: threading.Event | None,
 ) -> dict[str, Any]:
     transcript = out_dir / "transcript.jsonl"
     started = time.monotonic()
@@ -388,6 +394,8 @@ def _run(
         autosaver = _Autosaver(world, autosave_minutes) if autosave_minutes else None
         reached: int | None = None
         exit_code: int | None = None
+        # Set once a signal (`stop`) ends the run; no agent starts or resumes after it.
+        stopped = False
         resumes: list[dict[str, Any]] = []
         command = harness.command
         # --timeout limits the agent's own run, so world boot and setup don't count.
@@ -395,10 +403,14 @@ def _run(
         try:
             with transcript.open("w") as out:
                 while True:
+                    if stop is not None and stop.is_set():
+                        stopped = True
+                        break
                     exit_code, reached = _supervise(
-                        command, harness, world, state, out, deadline, until, autosaver
+                        command, harness, world, state, out, deadline, until, autosaver, stop
                     )
-                    if exit_code is None or reached is not None or until is None:
+                    stopped = stop is not None and stop.is_set()
+                    if exit_code is None or reached is not None or until is None or stopped:
                         break
                     # The agent quit on its own, maybe right after reaching the milestone.
                     now = world.milestones()
@@ -439,7 +451,8 @@ def _run(
         "seed": None if save else seed,
         "save": os.fspath(save.absolute()) if save else None,
         "exit_code": exit_code,
-        "timed_out": exit_code is None and reached is None,
+        "stopped": stopped,
+        "timed_out": exit_code is None and reached is None and not stopped,
         "wall_seconds": round(time.monotonic() - started, 1),
         "turns": turns,
         "cost_usd": cost,
@@ -469,8 +482,10 @@ def _supervise(
     deadline: float,
     until: str | None,
     autosaver: _Autosaver | None,
+    stop: threading.Event | None,
 ) -> tuple[int | None, int | None]:
-    """Run one agent process until it exits, the world reaches `until`, or the deadline.
+    """Run one agent process until it exits, the world reaches `until`, the deadline
+    passes, or `stop` is set.
 
     Returns its exit code (None if it was stopped) and the milestone tick, if reached.
     """
@@ -495,6 +510,8 @@ def _supervise(
                     return agent.wait(timeout=max(0.0, min(5.0, deadline - time.monotonic()))), None
                 except subprocess.TimeoutExpired:
                     pass
+                if stop is not None and stop.is_set():
+                    return None, None
                 if autosaver is not None:
                     autosaver.poll()
                 reached = _milestone_tick(world.milestones(), until) if until is not None else None
@@ -790,7 +807,7 @@ def main(argv: list[str] | None = None) -> int:
         metavar="DIR",
         help="copy this skill directory (with a SKILL.md) into the agent's home where the "
         "claude or omp preset finds it, e.g. skills/factorio-speedrun (repeatable). A run "
-        "with skills is assisted, not a benchmark score (decision 47)",
+        "with skills is assisted, not a benchmark score (decision 48)",
     )
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--camera", action="store_true", help="also start a camera client")
@@ -854,6 +871,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.autosave_minutes is not None and args.autosave_minutes <= 0:
         parser.error("--autosave-minutes must be more than 0")
 
+    # SIGTERM (systemctl stop, kill) and SIGHUP (a closed terminal) end the run
+    # the way --timeout does: stop the agent, stop the world, which saves, and
+    # write the summary. Dying on the signal would leave the agent running, and
+    # systemd sends a second SIGTERM that must not cut that cleanup short.
+    stop = threading.Event()
+    for signum in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, lambda *_: stop.set())
     out = (
         args.out or Path("target/playtests") / f"{args.task.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
     )
@@ -876,6 +900,7 @@ def main(argv: list[str] | None = None) -> int:
         save=args.save,
         max_resumes=args.max_resumes,
         autosave_minutes=args.autosave_minutes,
+        stop=stop,
     )
     print(json.dumps(summary, indent=2))
     if args.until is not None:

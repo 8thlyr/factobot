@@ -152,9 +152,13 @@ pub struct Sockets {
 
 pub async fn run(config: ServerConfig, viewers: Viewers, sockets: Sockets) -> Result<()> {
     // Install handlers before start-up: it can take a minute, and a signal
-    // that hit the default handler would orphan the Factorio child.
+    // that hit the default handler would orphan the Factorio child. They stay
+    // installed until the daemon exits, so a second Ctrl-C, or the second
+    // SIGTERM `systemctl stop` sends, cannot cut the save short. SIGHUP is a
+    // closed terminal.
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sigterm = signal(SignalKind::terminate())?;
+    let mut sighup = signal(SignalKind::hangup())?;
     let agent_listener = bind(&sockets.agent)?;
     let dev_listener = match bind(&sockets.dev) {
         Ok(listener) => listener,
@@ -187,6 +191,7 @@ pub async fn run(config: ServerConfig, viewers: Viewers, sockets: Sockets) -> Re
         // Dropping the start future kills the children (`kill_on_drop`).
         _ = sigint.recv() => None,
         _ = sigterm.recv() => None,
+        _ = sighup.recv() => None,
         started = Game::start(&config, &viewers) => Some(started),
     };
     let game = match started {
@@ -216,12 +221,16 @@ pub async fn run(config: ServerConfig, viewers: Viewers, sockets: Sockets) -> Re
     let outcome = tokio::select! {
         _ = sigint.recv() => Ok(()),
         _ = sigterm.recv() => Ok(()),
+        _ = sighup.recv() => Ok(()),
         err = watch_server(state.clone()) => Err(err),
         err = accept_loop(agent_listener, state.clone(), Surface::Agent) => Err(err),
         err = accept_loop(dev_listener, state.clone(), Surface::Dev) => Err(err),
     };
 
     remove_sockets();
+    if outcome.is_ok() {
+        eprintln!("factobot daemon stopping: saving the world");
+    }
     state.game.lock().await.stop().await?;
     outcome
 }
