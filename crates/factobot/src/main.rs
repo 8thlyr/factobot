@@ -18,9 +18,9 @@ use serde_json::Value;
 use crate::server::ServerConfig;
 
 /// Play Factorio from the command line, and run the worlds agents play in.
-/// Every command prints one JSON object on stdout.
+/// Shares the agent's `--help` guidance (`agent::ABOUT`, `agent::GUIDANCE`).
 #[derive(Parser)]
-#[command(name = "fac", version)]
+#[command(name = "fac", version, about = agent::ABOUT, long_about = format!("{}\n\n{}", agent::ABOUT, agent::GUIDANCE))]
 struct Cli {
     /// Daemon socket.
     #[arg(long, env = "FACTOBOT_SOCKET", default_value_os_t = default_socket(), global = true)]
