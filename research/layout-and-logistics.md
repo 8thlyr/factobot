@@ -391,17 +391,17 @@ Shared entities:
 ### C2. Two drill rows on one belt (ore to a smelter elsewhere)
 
 ```
-dy\dx  -1  0  1  2  3  4  5  6  7  8
- -2.5   N  N  N  N  N  N  .  N  N  N ...   N = drill facing south, centers (7q+0.5, -1.5), (7q+3.5, -1.5)
- -1.5   N  N  N  N  N  N  p  N  N  N       p = small pole (7q+5.5, -1.5)
- -0.5   N  N  N  N  N  N  .  N  N  N
-  0.5   >  >  >  >  >  >  >  >  >  > ...   belt, east (north row fills left lane, south row fills right lane)
-  1.5   S  S  S  S  S  S  .  S  S  S
-  2.5   S  S  S  S  S  S  p  S  S  S       S = drill facing north, centers (7q+0.5, 2.5), (7q+3.5, 2.5); p = (7q+5.5, 2.5)
-  3.5   S  S  S  S  S  S  .  S  S  S
+dy\dx  -2 -1  0  1  2  3  4  5  6  7  8
+ -2.5   .  N  N  N  N  N  N  .  N  N  N ...   N = drill facing south, centers (7q+0.5, -1.5), (7q+3.5, -1.5)
+ -1.5   p  N  N  N  N  N  N  p  N  N  N       p = small pole (7q-1.5, -1.5) from q = 0
+ -0.5   .  N  N  N  N  N  N  .  N  N  N
+  0.5   .  >  >  >  >  >  >  >  >  >  > ...   belt, east (north row fills left lane, south row fills right lane)
+  1.5   .  S  S  S  S  S  S  .  S  S  S
+  2.5   p  S  S  S  S  S  S  p  S  S  S       S = drill facing north, centers (7q+0.5, 2.5), (7q+3.5, 2.5); p = (7q-1.5, 2.5)
+  3.5   .  S  S  S  S  S  S  .  S  S  S
 ```
 
-- Drills go in pairs, then one pole column. Drill centers are at x = 7q + 0.5 and 7q + 3.5, with small poles at x = 7q + 5.5 in both rows (7 apart, within 7.5 reach). Each pole covers x 7q+3..7q+8, so it overlaps the drill on each side of its gap.
+- Drills go in pairs, then one pole column. Drill centers are at x = 7q + 0.5 and 7q + 3.5, with small poles at x = 7q - 1.5 in both rows from q = 0, so one pole column stands before the first pair and then one in every gap (7 apart, within 7.5 reach). Each pole covers x 7q-4..7q+1, so it overlaps the drill on each side of its column, and the first column powers the first drill.
 - 30 drills fill a yellow belt.
 - Agent note: 3 placements per 2 tiles of belt per drill pair. Worth it only for a dedicated smelting column.
 
