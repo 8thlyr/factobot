@@ -73,4 +73,4 @@ Found while researching; none is fixed here.
 
 ## Benchmark finding: seeds 1 to 5 are near-duplicates
 
-Small consecutive seeds generate the same terrain and near-identical rocks, and ore layouts repeat in pairs (2 = 3, 4 = 5, and in [early-game.md](early-game.md)'s wider scan 6 = 7, 8 = 9). Decision 44's five seeds therefore give three ore maps on one terrain. Large seeds (1000, 123456789 and others) all differed. Spreading the seeds, for example to large random u32 values, would restore the variation decision 20 assumes.
+Small consecutive seeds generate the same terrain and near-identical rocks, and ore layouts repeat in pairs (2 = 3, 4 = 5, and in [early-game.md](early-game.md)'s wider scan 6 = 7, 8 = 9). Decision 44's five seeds therefore give three ore maps on one terrain. Large seeds (1000, 123456, 987654321 and others) all differed. Spreading the seeds, for example to large random u32 values, would restore the variation decision 20 assumes.
