@@ -170,7 +170,7 @@ class View:
         if block.get("type") == "text" and block.get("text", "").strip():
             self.line(BOLD, block["text"].strip())
         elif block.get("type") == "thinking" and block.get("thinking", "").strip():
-            # Claude Code gives recent models' thinking blocks as empty; show it when there is some.
+            # Recent Claude models leave thinking text out by default; show it when there is some.
             self.line(DIM, block["thinking"].strip())
         elif block.get("type") in ("tool_use", "toolCall"):
             # Claude Code's tool_use carries `input`, omp's toolCall `arguments`.
