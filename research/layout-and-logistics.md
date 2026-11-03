@@ -43,7 +43,7 @@ Research date: 2026-11-02. Audience: an agent that builds one entity per `place`
 4. **Get steam power right the first time and check it with `inspect pipes_to`.** One boiler feeds 2 engines (1.8 MW). One offshore pump feeds 200 boilers. `fac` rejects a misplaced pump and names the nearest spot that fits. Layout F gives tested coordinates.
 5. **Run an `inspect` sweep straight after building.** Look at `status`, `drops_into` or `drops_at`, `pipes_to` and `fluids`. A wrong inserter direction or a pole gap costs one `rotate` or `place` when caught at build time. Caught later, it costs minutes of stalled production. Section 8 maps each mistake to the field that reveals it.
 6. **Batch refuelling with the numbers in section 5.** 50 coal lasts a stone furnace 37 min, a burner drill 22 min, and a boiler 111 s at full load.
-7. **Avoid underground belts in fac for now.** `place` calls `create_entity` without a belt `type`, and the API defaults `type` to `"input"` ([LuaSurface.create_entity](https://lua-api.factorio.com/latest/classes/LuaSurface.html)). Every underground belt the agent places is therefore an entrance. Whether `rotate` turns one into an exit is UNVERIFIED. Underground pipes work, because their ports depend only on direction (see section 6.2).
+7. **Place underground belts one end at a time.** `fac place underground-belt X,Y --direction D` places the entrance, and the same with `--belt-type output` places the exit; both face the way items travel, with at most 4 tiles between them for yellow (decision 49). `place --to` rejects underground belts, so each end is its own `place`. Underground pipes work, because their ports depend only on direction (see section 6.2).
 
 ---
 
@@ -311,7 +311,7 @@ The offshore pump needs no power (energy source `void`, FD).
 | Belt runs the wrong way | Items pile at the start | `inspect` the belt `direction` | `rotate` (twice for a reversal). Rotating picks up the items on that tile |
 | Burner inserter on a boiler starved | Grid dies and can't restart | Burner inserter `burning` empty | Put a coal in the inserter too; it refuels from what it carries |
 | Electric inserter feeding the boilers | Blackout never recovers | Any boiler feeder that is not a burner inserter | Use a burner inserter for at least one boiler (wiki Boiler) |
-| Underground belt pair not linked (fac) | Items stop at the entry | Both pieces show as entrances (`create_entity` defaults to `"input"`) | Avoid underground belts, or test whether `rotate` flips one into an exit (UNVERIFIED) |
+| Underground belt pair not linked | Items stop at the entry | `inspect` on each end: `underground` should be `input` on the entrance and `output` on the exit, both facing the way items travel, and `paired_with` names the other end | Mine the wrong end and place it again with the right `--belt-type` or `--direction`, within 4 tiles for yellow |
 
 **A sweep after each build costs one `inspect` per key entity:** every drill, every inserter that bridges machines, the boiler, and one consumer at the far end of each pole chain. Zaspar's "General hint: Take the time to double and triple check every setup before moving on" applies even more when each fix costs an agent turn.
 
@@ -564,7 +564,7 @@ dy\dx  -2 -1  0  1  2  3  4  5  6  7  8
 | Drill into furnace | Drill output tile on a furnace | 2 per furnace | Best smelting start (Zaspar burner phase) |
 | Direct insertion | Machine -> inserter -> machine, chests as buffers | 2 to 3 | Best for science cells and circuits. Speedrunners build purple and the mixed circuit/LDS block this way (Zaspar) |
 | Belt lines and columns | Ore and plate belts with inserters | 4 to 6 | Worth it for high-volume plates once one belt feeds many consumers |
-| Main bus | Parallel plate and intermediate belts with splitters off to production rows ([wiki Tutorial:Main bus](https://wiki.factorio.com/Tutorial:Main_bus)) | High: many belt runs (one `place --to` each), splitters and the inserters off them | Poor. It is designed for growth, not speed, and needs undergrounds (a problem in fac, section 1) |
+| Main bus | Parallel plate and intermediate belts with splitters off to production rows ([wiki Tutorial:Main bus](https://wiki.factorio.com/Tutorial:Main_bus)) | High: many belt runs (one `place --to` each), splitters and the inserters off them | Poor. It is designed for growth, not speed, and needs many undergrounds, each end its own `place` |
 | Spaghetti | Ad-hoc belts between nearby blocks | Medium | Acceptable for short links. Zaspar leaves a 10-tile gap after the smelter "so you have space to spaghetti things later" |
 | Construction robots and blueprints | Speedrunners switch to bots and blueprints after blue science (Zaspar: roboports, "print" smelters, the mixed build copied 3 times) | n/a | **Not available.** fac has no ghosts or blueprints, so construction bots have nothing to build |
 | Logistic robots | Requester and provider chests | n/a | Possible in principle, but it needs roboports, a logistic tech and bot production. Speedrunners don't use them for the main chains. Not worth it for this agent `[INFERENCE]` |
@@ -579,7 +579,6 @@ dy\dx  -2 -1  0  1  2  3  4  5  6  7  8
 
 ## 11. Gaps and unverified items
 
-- Underground belts in fac: every placed piece is an `"input"` (`create_entity` default). Whether `rotate` makes an exit is UNVERIFIED. If fac is meant to support undergrounds, `place` needs a way to set the belt type. This is a tool gap, not a strategy choice.
 - Chemical plant port assignment for single-fluid recipes (plastic petroleum on input box 1) is `[INFERENCE]`. Confirm with `inspect` in game.
 - The assembler output cap and how much one hand `insert` can put into an assembler are UNVERIFIED-2.x in fac.
 - The belt auto-curve behaviour when a belt only feeds from the side is UNVERIFIED (no fetched source).
