@@ -33,7 +33,7 @@ Required research in total: **44 technologies (4 triggers + 40 lab techs), 17,69
 | Zaspar's 2.x speedrun guide (current 2.x Default Settings WR holder, 1:59:01) | https://docs.google.com/presentation/d/12dO2YmmOUK_R528-jCKo2nSdJUKNkp-vvXWqDHS3PKo/export/txt | fetched 2026-11-02; has 2.0 and 2.1 example seeds |
 | 1.1-era beginner speedrun guide (Nefrums seed; the predecessor of Zaspar's guide) | mirror https://factorio.okcomp.ir/docs/speedrun.pdf | 1.1 tech names (Advanced Electronics, RCU) |
 | Mazmot's Any% cheatsheet | https://hackmd.io/@Mazmot/HyMO_CBQp | 1.1 era (research queue lists `advanced-electronics`, `rocket-control-unit`) |
-| `fac research` behavior | `/home/jonathan/projects/factobot/mod/factobot/agent.lua` lines 1185-1305 | local repo, read 2026-11-02 |
+| `fac research` behavior | `mod/factobot/agent.lua` lines 1185-1305 | local repo, read 2026-11-02 |
 
 Method: I loaded `technology.lua` in Lua 5.4 with a stub `data:extend`, dumped every technology to JSON, took the prerequisite closure of `rocket-silo` in Python, and topologically sorted it (Kahn's algorithm, ties broken by trigger first, then fewest pack types, then cheapest). The totals match the independent computation in `docs/human-baselines.md` §3c (44 techs, 17,695 pack-units, 62.34 lab-h).
 
