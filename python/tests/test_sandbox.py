@@ -98,11 +98,13 @@ def test_real_fac_cannot_reach_the_dev_socket(world: World, tmp_path: Path) -> N
 def test_other_processes_are_invisible(world: World, tmp_path: Path) -> None:
     # The server's command line holds the RCON password.
     server = world.process.pid
+    # One line per process; the bracket keeps grep's own argument from matching.
     out = in_sandbox(
         world,
         tmp_path,
         f"test -e /proc/{server} && echo 'daemon visible'; "
-        "cat /proc/[0-9]*/cmdline | tr '\\0' ' ' | grep -c -e '--rcon-''password'; true",
+        "for f in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < $f 2>/dev/null; echo; done "
+        "| grep -c -e '--rcon-[p]assword'; true",
     )
     assert "daemon visible" not in out
     assert out.split() == ["0"]
