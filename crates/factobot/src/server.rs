@@ -211,9 +211,10 @@ fn shield_from_signals(command: &mut Command) {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == -1 {
                 return Err(io::Error::last_os_error());
             }
-            // The daemon died before the death signal was armed.
+            // The daemon died before the death signal was armed. Only the
+            // errno reaches the parent, and a raw one needs no allocation.
             if libc::getppid() != daemon as libc::pid_t {
-                return Err(io::Error::other("the daemon exited"));
+                return Err(io::Error::from_raw_os_error(libc::ESRCH));
             }
             Ok(())
         });
