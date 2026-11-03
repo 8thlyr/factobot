@@ -33,7 +33,7 @@ Three packs per craft from 3 LDS, 2 processing units and 1 flying robot frame, 2
 
 1. Hand-craft `rocket-silo` and place it (9x9) within reach of where the inputs arrive.
 2. Insert the 4 productivity module 3 first, before any ingredient.
-3. Insert processing units, LDS and rocket fuel. Rocket fuel stacks to 20, so 720 is 36 slots; plan 2 trips or feed by inserters from chests. Parts build at 7.5 s each with the prod 3s, about 9 minutes in total.
+3. Feed processing units, LDS and rocket fuel. The silo holds at most 104 processing units, 54 LDS and 24 rocket fuel at a time and refuses more, and each craft takes 10 of each, so a hand insert of rocket fuel lasts 2 crafts, 15 s. Stage the 720 of each in chests beside the silo with a fast inserter per ingredient from chest to silo (each goes in at about 1.3 per second); fed by hand, rocket fuel alone needs about 36 inserts spread over the build. Crafts take 7.5 s each with the prod 3s and make 1.4 parts each, so the 72 crafts take about 9 minutes.
 4. Insert the fish as the payload (it can go in while parts build).
 5. `fac inspect` the silo: its `rocket` field shows status, parts and parts required, and the payload. When all parts are built and the rocket has risen, launch it (SKILL.md). The game counts the launch about 19 s later.
 6. A rejected launch names the reason: parts still building, rocket still rising, or no payload. Fix that one thing and launch again.

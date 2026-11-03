@@ -74,7 +74,7 @@ Read opening.md for phases 1 to 4 and endgame.md before phase 8. Research one ba
 - Fish: `fac mine X,Y --wait` on an entity of type `fish` from `fac observe`, standing within 10 tiles; one fish gives 5 raw fish.
 - Underground belt: `fac place underground-belt X,Y --direction D` places the entrance; add `--belt-type output` for the exit. Both face the way items travel, exit after entrance, at most 4 tiles between for yellow belts.
 - Modules: `fac insert X,Y productivity-module-3 --count 4` puts modules into a machine's module slots (the silo, assemblers, labs).
-- Rocket ingredients: `fac insert SILO_X,SILO_Y processing-unit` (and `low-density-structure`, `rocket-fuel`).
+- Rocket ingredients: `fac insert SILO_X,SILO_Y processing-unit` (and `low-density-structure`, `rocket-fuel`). The silo holds at most 104 processing units, 54 LDS and 24 rocket fuel at a time, 2 crafts of fuel (15 s with the prod 3s), so feed it from chests with a fast inserter per ingredient rather than by hand (endgame.md).
 - Payload: `fac insert SILO_X,SILO_Y raw-fish --count 1`.
 - Launch: `fac launch SILO_X,SILO_Y`, within 10 tiles of the silo, once `rocket.status` in `fac inspect` is `rocket_ready`. While the rocket still rises, `launch` is refused with "still rising"; retry a few seconds later. The run ends about 19 s after the launch, when the rocket reaches space.
 
