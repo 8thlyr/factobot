@@ -1,4 +1,4 @@
--- The agent's body and its actions (decisions 30 to 37, 39 to 41 and 49).
+-- The agent's body and its actions (decisions 30 to 37, 39 to 41 and 49 to 51).
 --
 -- The agent is a `character` entity with no player attached. Its actions run
 -- as jobs in game time: `walk` and `mine` use the body, so a new one cancels
@@ -559,6 +559,12 @@ local function no_path_reason(character, target)
       room or 0,
       nearest_bound(bounds, target)
     )
+  end
+  -- What stands at the target shows only on the explored map, as on a
+  -- player's map view.
+  local chunk = math.floor(target.x / CHUNK) .. "," .. math.floor(target.y / CHUNK)
+  if not state().explored[chunk] then
+    return "no path: nothing walkable reaches that point"
   end
   local inside = in_the_way(character, layers, target)
   if inside then
