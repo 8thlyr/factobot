@@ -72,7 +72,7 @@ No params. Returns:
 }
 ```
 
-The other agent methods act through the agent's body, a playerless `character` (decisions 30 to 37, 39 to 42 and 49 to 61). Positions are map tiles `{"x", "y"}`, x east and y south. Every collection in a result is a JSON list, empty or not.
+The other agent methods act through the agent's body, a playerless `character` (decisions 30 to 37, 39 to 42 and 49 to 62). Positions are map tiles `{"x", "y"}`, x east and y south. Every collection in a result is a JSON list, empty or not.
 
 ### Jobs
 
