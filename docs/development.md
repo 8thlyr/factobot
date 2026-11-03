@@ -22,6 +22,8 @@ mise run check                      # everything CI runs
 
 Screenshots, the live viewer and the camera tests also need Xvfb and Mesa (`sudo pacman -S --needed xorg-server-xvfb mesa` on Arch) and the graphical client: `mise run fetch-factorio -- --client` (needs `FACTORIO_TOKEN`). The CI runner on anvil has a copy of the client in `/home/actions-factobot/.cache/factobot/factorio/`; refresh it there when `FACTORIO_VERSION` changes.
 
+Playtests and the sandbox tests in `mise run check` also need bubblewrap, slirp4netns, nsenter (util-linux), iproute2 and nftables (`sudo pacman -S --needed bubblewrap slirp4netns util-linux iproute2 nftables` on Arch).
+
 ## Secrets
 
 `.env.local` (gitignored, mode 600) is loaded by mise. Keys it may hold:
