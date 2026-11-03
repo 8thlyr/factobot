@@ -139,7 +139,16 @@ def _set_on_signals(stop: threading.Event, signums: tuple[signal.Signals, ...]) 
     so a second signal whose handler set `stop` again while the first still
     held that lock would block forever. The first call swaps in a no-op before
     it takes the lock, and the main thread only ever calls `is_set()`.
+
+    A SIGHUP or SIGINT the runner was started ignoring (by `nohup`, say) stays
+    ignored.
     """
+    signums = tuple(
+        signum
+        for signum in signums
+        if signum not in (signal.SIGHUP, signal.SIGINT)
+        or signal.getsignal(signum) is not signal.SIG_IGN
+    )
 
     def arm_interrupt(*_: object) -> None:
         signal.signal(signal.SIGINT, signal.default_int_handler)

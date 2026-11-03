@@ -564,6 +564,18 @@ def test_summary_is_written_when_the_daemon_got_the_stop_signal_first(tmp_path: 
     assert (out / "world" / "save.zip").exists()
 
 
+def test_a_hangup_ignored_under_nohup_stays_ignored() -> None:
+    saved = {signum: signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGHUP)}
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        playtest._set_on_signals(threading.Event(), (signal.SIGTERM, signal.SIGHUP))
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+        assert callable(signal.getsignal(signal.SIGTERM))
+    finally:
+        for signum, handler in saved.items():
+            signal.signal(signum, handler)
+
+
 @pytest.mark.live
 def test_stopped_when_the_agent_dies_of_the_signal_first(tmp_path: Path) -> None:
     """A closed terminal hangs up the sandbox too, and it can die before the
