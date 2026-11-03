@@ -248,7 +248,7 @@ The offshore pump needs no power (energy source `void`, FD).
   - Plastic: 20 petroleum + 1 coal -> 2 plastic in 1 s.
   - Sulfur: 30 water + 30 petroleum -> 2 sulfur in 1 s.
   - Sulfuric acid: 5 sulfur + 1 iron + 100 water -> 50 acid in 1 s.
-  - Port mapping: fluid ingredients take the input boxes in recipe order. Plastic's petroleum uses input 1 (the west port when the plant faces north). Sulfur's water uses input 1 and petroleum input 2 `[INFERENCE: basic oil sets fluidbox_index = 2 explicitly, which implies the default assignment is box 1, in order]`. Check after `set_recipe` with `inspect` (`status` other than `no_input_fluid`) before laying long pipes.
+  - Port mapping: fluid ingredients take the input boxes in recipe order. Plastic's petroleum uses input 1 (the west port when the plant faces north). Sulfur's water uses input 1 and petroleum input 2 `[INFERENCE: basic oil sets fluidbox_index = 2 explicitly, which implies the default assignment is box 1, in order]`. Check after `set_recipe` with `inspect` (`status` other than `fluid_ingredient_shortage`) before laying long pipes.
 - **Pumpjack** (3x3): the output port sits at (+1, -1) facing north when the pumpjack faces north. The pipe tile is (cx+1, cy-2), and the port rotates with the pumpjack (FD). Output per second = yield% / 10, so a 100% field gives 10 crude/s ([wiki Pumpjack](https://wiki.factorio.com/Pumpjack)). Two basic refineries need 40 crude/s, which is 400% total yield `[INFERENCE]`. Zaspar brings 1,600 to 2,000% yield, about 12 pumpjacks, for 10 refineries.
 - **Rotating ports.** Facing east, south or west, rotate each port offset clockwise per quarter turn: (dx, dy) becomes (-dy, dx). Since 2.0.7, refineries and chemical plants can also be flipped, but fac has no flip, so use rotation only.
 
@@ -303,7 +303,7 @@ The offshore pump needs no power (energy source `void`, FD).
 | Furnace output full | Furnace idle, drill backs up | Furnace status `full_output`, output slot holds 100 plates | `take`, or add an output inserter |
 | Pole gap or no grid | Machine idle | status `no_power`, or `low_power` when the grid is overloaded | Add a pole within 7 tiles of the network and within 2.5 tiles of the machine edge |
 | Boiler not connected | Engines idle, lab `no_power` | Boiler `pipes_to` must list both `offshore-pump` and `steam-engine` (as in the factobot test). The engine's `fluids` should show steam | Re-place on the port tiles from section 6.3 |
-| Fluid machine starved | Refinery or chem plant idle | status `no_input_fluid`, `pipes_to` missing the pipe, `fluids` empty | Pipe on the exact port tile for that recipe's box (section 6.4) |
+| Fluid machine starved | Refinery or chem plant idle | status `fluid_ingredient_shortage`, `pipes_to` missing the pipe, `fluids` empty | Pipe on the exact port tile for that recipe's box (section 6.4) |
 | Output fluid blocked | Refinery stops | `fluids` shows a full output box (100) | Give every product an outlet: a tank or a consumer |
 | Fluid mixing | One fluid vanishes | `fluids` on a pipe shows the wrong fluid | Separate the segments; at least one tile or an underground pipe between fluids |
 | Assembler without recipe or ingredients | Idle | status `no_recipe`, `item_ingredient_shortage` or `no_ingredients` | `set_recipe`; check the feeding inserter's `drops_into` |
@@ -552,7 +552,7 @@ dy\dx  -2 -1  0  1  2  3  4  5  6  7  8
   - Power: 2 x 420 kW + 210 kW + pumpjacks at 90 kW each, about 1.2 MW, so one boiler is not enough `[INFERENCE]`.
 - About 2 refineries + 1 plant + 2 inserters + 2 chests + 2 poles + about 20 pipes, roughly 29 placements before the pumpjack pipeline.
 - Use underground pipes (9-tile gaps) on the long run from the pumpjacks to cut placements by up to 5x `[INFERENCE: 2 pieces per 11 tiles instead of 11 pipes]`.
-- Agent note: after `set_recipe`, `inspect` each refinery and the plant. `pipes_to` should list the header pipes, and `status` should not be `no_input_fluid`. Fix the stub tile before extending the pipe.
+- Agent note: after `set_recipe`, `inspect` each refinery and the plant. `pipes_to` should list the header pipes, and `status` should not be `fluid_ingredient_shortage`. Fix the stub tile before extending the pipe.
 
 ---
 

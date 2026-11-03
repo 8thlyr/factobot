@@ -150,7 +150,7 @@ Offsets from the center for direction north; rotate (dx, dy) to (-dy, dx) per qu
 | Pumpjack (3x3) | | (+1, -1); pipe tile (x + 1, y - 2) |
 | AM2 with a fluid recipe | (0, -1); pipe tile (x, y - 2) | (0, +1) |
 
-Basic oil: crude into input box 2, petroleum out of output box 3. Advanced oil: water into box 1, crude into box 2; heavy, light and petroleum out of boxes 1, 2 and 3. Chemical plants take water on input 1 and the oil on input 2 for `sulfur`, `heavy-oil-cracking` and `light-oil-cracking`, and a single-fluid recipe (`plastic-bar`, `lubricant`, solid fuel) on either input (read from the game on 2.1.24; seed-1.md's "Blue block" lists every port). Keep every header one tile away from ports it must not touch, so a later recipe switch can't mix fluids. After `fac recipe`, inspect: `status` must not be `no_input_fluid`.
+Basic oil: crude into input box 2, petroleum out of output box 3. Advanced oil: water into box 1, crude into box 2; heavy, light and petroleum out of boxes 1, 2 and 3. Chemical plants take water on input 1 and the oil on input 2 for `sulfur`, `heavy-oil-cracking` and `light-oil-cracking`, and a single-fluid recipe (`plastic-bar`, `lubricant`, solid fuel) on either input (read from the game on 2.1.24; seed-1.md's "Blue block" lists every port). Keep every header one tile away from ports it must not touch, so a later recipe switch can't mix fluids. After `fac recipe`, inspect: `status` must not be `fluid_ingredient_shortage`.
 
 ## Two basic refineries and a plastic plant
 

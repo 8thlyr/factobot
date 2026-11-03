@@ -10,7 +10,7 @@ One `inspect` per key entity, not per entity:
 - every inserter that bridges two machines: `drops_into` names the target;
 - the boiler: `pipes_to` lists `offshore-pump` and `steam-engine`;
 - one consumer at the far end of each pole chain: `status` is `working`, not `no_power`;
-- every fluid machine after `fac recipe`: `status` is not `no_input_fluid`, and `pipes_to` names the pipes you laid.
+- every fluid machine after `fac recipe`: `status` is not `fluid_ingredient_shortage`, and `pipes_to` names the pipes you laid.
 
 ## Symptom to cause
 
@@ -29,7 +29,7 @@ One `inspect` per key entity, not per entity:
 | Engines idle, lab `no_power` | boiler `pipes_to` lacks the pump or the engine; engine `fluids` has no steam | Pump, boiler and engines are off their port tiles. Use the tested power block (layouts.md). |
 | Power dies and never comes back | the inserter feeding the boiler is electric | Feed at least one boiler with a burner inserter, and give that inserter 1 coal. |
 | Assembler idle | `no_recipe`, or `item_ingredient_shortage` | `fac recipe X,Y NAME`; check the feeding inserter's `drops_into`. |
-| Refinery or chemical plant idle | `no_input_fluid`, `fluids` empty | Pipe is not on the port tile for that recipe's fluid box (layouts.md), or the pumpjack is unpowered. |
+| Refinery or chemical plant idle | `fluid_ingredient_shortage`, `fluids` empty (a chemical plant also missing its coal or iron shows `item_ingredient_shortage` instead) | Pipe is not on the port tile for that recipe's fluid box (layouts.md), or the pumpjack is unpowered. |
 | Refinery stops after running | `fluids` shows a full output box | Every product needs a sink: a tank, cracking, or a consumer. |
 | A fluid disappeared | a pipe's `fluids` shows the wrong fluid | Two fluids touched and mixed. Keep one empty tile, or an underground pipe, between fluid lines. |
 | Lab idle | `no_research_in_progress` or `missing_science_packs` | Queue research (`fac research`), or feed packs. Each lab needs every pack type the current technology uses; in a lab chain, packs enter at the first lab and pass down the chain, so green fed into the middle never reaches the labs before it. |
