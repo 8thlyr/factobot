@@ -915,10 +915,15 @@ def _return_refreshed_login(host_file: Path, given: dict[str, Any], home: Path) 
 
 
 def _read_without_symlinks(root: Path, *parts: str, limit: int = 1 << 20) -> str | None:
-    """The text of the regular file `root/parts...`, or None if any part is a symlink or missing."""
+    """The text of the regular file `root/parts...`, or None if any part is a symlink,
+    missing or unreadable."""
     # O_NONBLOCK so a FIFO in place of the file cannot hang the harness.
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-    fd = os.open(root, flags | os.O_DIRECTORY)
+    try:
+        # The agent owns its home and may have made it unreadable.
+        fd = os.open(root, flags | os.O_DIRECTORY)
+    except OSError:
+        return None
     try:
         for i, part in enumerate(parts):
             last = i == len(parts) - 1

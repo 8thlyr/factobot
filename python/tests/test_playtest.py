@@ -494,22 +494,28 @@ GIVEN = {
 }
 
 
-def return_login(tmp_path: Path, sandbox_login: Any, *, link: bool = False) -> dict[str, Any]:
-    """The host's credentials file after the agent left `sandbox_login` in its home."""
+def return_login(tmp_path: Path, sandbox_login: Any, *, how: str = "file") -> dict[str, Any]:
+    """The host's credentials file after the agent left `sandbox_login` in its home,
+    written there as `how` says."""
     host_file = tmp_path / "host" / ".credentials.json"
     host_file.parent.mkdir()
     host_file.write_text(json.dumps({"claudeAiOauth": GIVEN, "other": 1}))
     home = tmp_path / "home"
     (home / ".claude").mkdir(parents=True)
     sandbox_file = home / ".claude" / ".credentials.json"
-    if link:
+    if how == "symlink":
         # The agent points its credentials at a host file it hopes holds another login.
         target = tmp_path / "elsewhere.json"
         target.write_text(json.dumps({"claudeAiOauth": sandbox_login}))
         sandbox_file.symlink_to(target)
     else:
         sandbox_file.write_text(json.dumps({"claudeAiOauth": sandbox_login}))
-    playtest._return_refreshed_login(host_file, GIVEN, home)
+    if how == "unreadable-home":
+        home.chmod(0)
+    try:
+        playtest._return_refreshed_login(host_file, GIVEN, home)
+    finally:
+        home.chmod(0o700)
     return json.loads(host_file.read_text())
 
 
@@ -532,20 +538,21 @@ REFRESH = {**GIVEN, "accessToken": "a2", "refreshToken": "r2", "expiresAt": 2000
 
 
 @pytest.mark.parametrize(
-    ("sandbox_login", "link"),
+    ("sandbox_login", "how"),
     [
-        ("garbage-from-agent", False),
-        ({**REFRESH, "accessToken": 5}, False),
-        ({**REFRESH, "refreshToken": ""}, False),
-        ({**REFRESH, "expiresAt": 1000}, False),
-        (REFRESH, True),
+        ("garbage-from-agent", "file"),
+        ({**REFRESH, "accessToken": 5}, "file"),
+        ({**REFRESH, "refreshToken": ""}, "file"),
+        ({**REFRESH, "expiresAt": 1000}, "file"),
+        (REFRESH, "symlink"),
+        (REFRESH, "unreadable-home"),
     ],
-    ids=["not-a-login", "wrong-type", "empty-token", "not-newer", "symlink"],
+    ids=["not-a-login", "wrong-type", "empty-token", "not-newer", "symlink", "unreadable-home"],
 )
 def test_agent_cannot_plant_a_login_on_the_host(
-    tmp_path: Path, sandbox_login: Any, link: bool
+    tmp_path: Path, sandbox_login: Any, how: str
 ) -> None:
-    host = return_login(tmp_path, sandbox_login, link=link)
+    host = return_login(tmp_path, sandbox_login, how=how)
     assert host == {"claudeAiOauth": GIVEN, "other": 1}
 
 
