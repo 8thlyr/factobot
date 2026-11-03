@@ -76,6 +76,9 @@ OMP_FLAGS = [
     "yolo",
 ]
 
+# Seconds the agent gets to exit after SIGTERM before it is killed.
+AGENT_STOP_GRACE = 10.0
+
 
 @dataclass
 class Harness:
@@ -259,12 +262,13 @@ def _run(
                 stdout=out,
                 stderr=subprocess.STDOUT,
             )
+            # --timeout limits the agent's own run, so world boot and setup don't count.
+            deadline = time.monotonic() + timeout
             # Stop the agent however the loop ends, including when a harness call raises,
             # so a dead daemon never leaves an agent running unattended. bwrap's
             # --die-with-parent and its own PID namespace take the agent's
             # children down with it.
             try:
-                deadline = started + timeout
                 exit_code: int | None = None
                 while True:
                     try:
@@ -282,7 +286,7 @@ def _run(
                 if agent.poll() is None:
                     agent.terminate()
                     try:
-                        agent.wait(timeout=10)
+                        agent.wait(timeout=AGENT_STOP_GRACE)
                     except subprocess.TimeoutExpired:
                         agent.kill()
                         agent.wait()
@@ -462,7 +466,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--camera", action="store_true", help="also start a camera client")
     parser.add_argument(
-        "--timeout", type=float, default=1800, help="seconds before the agent is stopped"
+        "--timeout",
+        type=float,
+        default=1800,
+        help="seconds the agent may run before it is stopped, not counting world boot",
     )
     parser.add_argument(
         "--out",
