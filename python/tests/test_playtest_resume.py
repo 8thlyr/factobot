@@ -30,6 +30,7 @@ home = pathlib.Path.home()
 runs = home / "runs"
 run = int(runs.read_text()) + 1 if runs.exists() else 1
 runs.write_text(str(run))
+omp_config = home / ".omp/agent/config.yml"
 skills = [
     str(path.relative_to(home))
     for path in sorted(home.glob("**/SKILL.md"))
@@ -43,6 +44,8 @@ print(json.dumps({{
     "skills": skills,
     "skill_text": [(home / path).read_text() for path in skills],
     "repo_visible": os.path.exists({repo!r}),
+    "bash_timeouts": [os.environ.get(f"BASH_{{kind}}_TIMEOUT_MS") for kind in ("DEFAULT", "MAX")],
+    "omp_config": omp_config.read_text() if omp_config.exists() else None,
 }}), flush=True)
 if run >= {play_from}:
     time.sleep(600)
@@ -85,7 +88,15 @@ class RocketWorld:
         return {"tick": 5000, "packs": [], "rocket_launched_tick": launched}
 
     def calls(self) -> list[dict[str, Any]]:
-        return []
+        return CALLS
+
+
+CALLS = [
+    {"surface": "agent", "method": "observe", "response": {"ok": True, "result": {"name": "ü"}}},
+    {"surface": "agent", "method": "observe", "response": {"ok": True, "result": 1}},
+    {"surface": "agent", "method": "walk", "response": {"ok": False, "error": {"code": "x"}}},
+    {"surface": "dev", "method": "milestones", "response": {"ok": True, "result": 1}},
+]
 
 
 @pytest.fixture
@@ -143,12 +154,19 @@ def test_preset_with_a_skill_is_resumed_until_the_rocket_launches(
     assert not summary["timed_out"]
     assert [resume["exit_code"] for resume in summary["resumes"]] == [0]
     assert summary["skills"] == ["zebra"]
+    # Compact JSON in UTF-8: observe 34 ("ü" takes two bytes) + 22, walk 33; dev calls don't count.
+    assert summary["response_bytes"] == {"total": 89, "by_method": {"observe": 56, "walk": 33}}
     first, second = fake_runs(out)
     skill_dir = ".omp/agent/skills" if preset == "omp" else ".claude/skills"
     for run in (first, second):
         assert run["skills"] == [f"{skill_dir}/zebra/SKILL.md"]
         assert run["skill_text"] == [SKILL]
         assert not run["repo_visible"]
+        if preset == "claude":
+            assert run["bash_timeouts"] == ["660000", "660000"]
+            assert run["omp_config"] is None
+        else:
+            assert run["omp_config"] == "bash:\n  autoBackground:\n    enabled: false\n"
     assert "--resume" not in first["argv"]
     resumed = second["argv"]
     assert resumed[resumed.index("--resume") + 1] == "fake-session"

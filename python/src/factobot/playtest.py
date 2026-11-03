@@ -109,6 +109,15 @@ DEFAULT_MAX_RESUMES = 10
 # leaves the others intact.
 AUTOSAVE_SLOTS = 3
 
+# `fac ... --wait` blocks for up to 600 s, so a harness's shell must not cut it
+# off or move it to the background sooner (milliseconds, with some slack).
+BASH_TIMEOUT_MS = "660000"
+
+# omp moves a bash call that runs past 60 s to a background job and returns at
+# once, so the agent would go on before a long `fac ... --wait` ends. Its own
+# per-call timeout (300 s unless the model asks for more) is not a setting.
+OMP_CONFIG = "bash:\n  autoBackground:\n    enabled: false\n"
+
 
 @dataclass
 class Harness:
@@ -148,7 +157,14 @@ def claude_harness(prompt: str, model: str, home: Path, skills: Sequence[Path] =
         command=[claude, "-p", prompt, *flags],
         binaries={"claude": sandbox.resolve_binary("claude")},
         resume=resume,
-        env={"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
+        env={
+            "DISABLE_AUTOUPDATER": "1",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            # Bash calls default to 120 s, after which Claude Code backgrounds them;
+            # `fac ... --wait` may block for up to 600 s.
+            "BASH_DEFAULT_TIMEOUT_MS": BASH_TIMEOUT_MS,
+            "BASH_MAX_TIMEOUT_MS": BASH_TIMEOUT_MS,
+        },
         finish=lambda: _return_refreshed_login(host_file, login, home),
     )
 
@@ -167,6 +183,8 @@ def omp_harness(prompt: str, model: str, home: Path, skills: Sequence[Path] = ()
     (home / ".omp" / "auth-broker.token").chmod(0o600)
     (home / "sessions").mkdir()
     _install_skills(skills, home / ".omp" / "agent" / "skills")
+    (home / ".omp" / "agent").mkdir(exist_ok=True)
+    (home / ".omp" / "agent" / "config.yml").write_text(OMP_CONFIG)
     omp = f"{sandbox.AGENT_BIN}/omp"
     only_skills = (
         ["--skills", ",".join(skill.name for skill in skills)] if skills else ["--no-skills"]
@@ -428,6 +446,7 @@ def _run(
         "fac_calls": len(agent_calls),
         "fac_errors": sum(1 for call in agent_calls if not call["response"]["ok"]),
         "methods": sorted({call["method"] for call in agent_calls if call["method"]}),
+        "response_bytes": _response_bytes(agent_calls),
         "final_answer": final_answer,
         "until": until,
         "milestone_tick": _milestone_tick(milestones, until) if until is not None else None,
@@ -670,6 +689,20 @@ def _milestone_tick(milestones: dict[str, Any], goal: str) -> int | None:
         if entry["name"] == goal:
             return entry.get("first_automated_research")
     raise ValueError(f"no science pack named {goal!r}")
+
+
+def _response_bytes(calls: list[dict[str, Any]]) -> dict[str, Any]:
+    """Bytes of the daemon's responses to the agent's calls, as compact JSON (as the
+    socket carries them), in total and per method, largest first."""
+    by_method: dict[str, int] = {}
+    for call in calls:
+        text = json.dumps(call["response"], separators=(",", ":"), ensure_ascii=False)
+        method = call["method"] or "(invalid request)"
+        by_method[method] = by_method.get(method, 0) + len(text.encode())
+    return {
+        "total": sum(by_method.values()),
+        "by_method": dict(sorted(by_method.items(), key=lambda item: -item[1])),
+    }
 
 
 def _pack_counts(milestones: dict[str, Any]) -> list[dict[str, Any]]:
