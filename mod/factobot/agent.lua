@@ -1542,10 +1542,10 @@ local function insert(params)
         or ("you have no " .. item)
     )
   end
-  local count = math.floor(number_param(params, "count", have, 1, TRANSFER_MAX_COUNT))
-  if count > have then
-    reject(string.format("you have %d %s, not %d", have, item, count))
-  end
+  -- Asking for more than you carry hands over what you have, as a
+  -- ctrl-click does; `short` says how many were missing.
+  local asked = math.floor(number_param(params, "count", have, 1, TRANSFER_MAX_COUNT))
+  local count = math.min(asked, have)
   if not entity.can_insert({ name = item, count = 1 }) then
     reject(insert_problem(entity, item))
   end
@@ -1559,7 +1559,11 @@ local function insert(params)
       full = moved < wanted
     end
   end
-  return { inserted = inserted, entity = entity_view(entity) }
+  return {
+    inserted = inserted,
+    short = asked > have and asked - have or nil,
+    entity = entity_view(entity),
+  }
 end
 
 -- What a machine is doing, as its status icon and progress bar show: for a

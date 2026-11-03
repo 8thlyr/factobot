@@ -182,9 +182,11 @@ enum Command {
     /// furnace ore, chest contents, assembler ingredients, modules (into
     /// module slots, where the machine and its recipe allow them), rocket
     /// parts' ingredients and a rocket's payload into a rocket silo. The
-    /// building takes only what it can use.
+    /// building takes only what it can use. Asking for more than you carry
+    /// puts in what you have and the result's `short` says how many were
+    /// missing; carrying none is an error.
     #[command(
-        after_help = "Examples:\n  fac insert 3,4 coal 5\n  fac insert 3,4 coal --count 5   # the same\n  fac insert 3,4 iron-ore         # all you carry\n  fac insert 12.5,0.5 productivity-module 4\n  fac insert 12.5,0.5 raw-fish 1  # the rocket's payload"
+        after_help = "Examples:\n  fac insert 3,4 coal 5\n  fac insert 3,4 coal --count 5   # the same\n  fac insert 3,4 iron-ore         # all you carry\n  fac insert 3,4 coal 50          # carrying 20: inserted 20, short 30\n  fac insert 12.5,0.5 productivity-module 4\n  fac insert 12.5,0.5 raw-fish 1  # the rocket's payload"
     )]
     Insert {
         /// Position as X,Y.
