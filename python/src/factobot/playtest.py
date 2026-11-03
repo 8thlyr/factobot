@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from factobot import sandbox
+from factobot.client import FactobotError
 from factobot.harness import World, find_fac, start_world
 
 PREAMBLE = """\
@@ -103,6 +104,59 @@ OMP_FLAGS = [
 
 # Seconds the agent gets to exit after SIGTERM before it is killed.
 AGENT_STOP_GRACE = 10.0
+# Seconds to wait for the runner's own stop signal once the agent or the daemon
+# has gone from one: systemd and a closed terminal signal every process of the
+# run, in no set order.
+STOP_SIGNAL_GRACE = 2.0
+# How often the runner checks for its stop signal while it waits for one.
+STOP_POLL_INTERVAL = 0.05
+
+
+def _stop_within(stop: threading.Event | None, seconds: float) -> bool:
+    """Whether `stop` is set now or within `seconds`.
+
+    Polls `is_set()` rather than calling `stop.wait()`: the signal handler sets
+    `stop` on this same thread, and `Event.wait` holds the event's lock, which
+    `Event.set` in a handler that interrupts it would then block on forever.
+    `is_set()` takes no lock.
+    """
+    if stop is None:
+        return False
+    deadline = time.monotonic() + seconds
+    while not stop.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(STOP_POLL_INTERVAL, remaining))
+    return True
+
+
+def _set_on_signals(stop: threading.Event, signums: tuple[signal.Signals, ...]) -> None:
+    """Set `stop` on the first of `signums`; later ones are swallowed, except that
+    a second Ctrl-C (SIGINT) interrupts the runner at once.
+
+    The handler runs on the main thread and `Event.set` takes the event's lock,
+    so a second signal whose handler set `stop` again while the first still
+    held that lock would block forever. The first call swaps in a no-op before
+    it takes the lock, and the main thread only ever calls `is_set()`.
+    """
+
+    def arm_interrupt(*_: object) -> None:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+
+    def on_signal(first: int, _frame: object) -> None:
+        for signum in signums:
+            signal.signal(signum, lambda *_: None)
+        if signal.SIGINT in signums:
+            signal.signal(
+                signal.SIGINT,
+                signal.default_int_handler if first == signal.SIGINT else arm_interrupt,
+            )
+        stop.set()
+
+    for signum in signums:
+        signal.signal(signum, on_signal)
+
 
 # How many times an agent that quits before the --until milestone is resumed.
 DEFAULT_MAX_RESUMES = 10
@@ -406,7 +460,8 @@ def _run(
         try:
             with transcript.open("w") as out:
                 while True:
-                    if stop is not None and stop.is_set():
+                    # A stop signal during world boot leaves nothing for the agent to do.
+                    if _stop_within(stop, 0.0):
                         stopped = True
                         break
                     exit_code, reached = _supervise(
@@ -421,7 +476,10 @@ def _run(
                         stop,
                         progress,
                     )
-                    stopped = stop is not None and stop.is_set()
+                    # An agent (or its sandbox) killed by a signal the runner never
+                    # sent: the signal that stops the run may be on its way here too.
+                    killed = exit_code is not None and exit_code < 0
+                    stopped = _stop_within(stop, STOP_SIGNAL_GRACE if killed else 0.0)
                     if exit_code is None or reached is not None or until is None or stopped:
                         break
                     # The agent quit on its own, maybe right after reaching the milestone.
@@ -451,7 +509,14 @@ def _run(
                     command = harness.resume(_events(transcript), _continuation(until))
         finally:
             harness.finish()
-        milestones = progress.poll()
+        try:
+            milestones = progress.poll()
+        except (OSError, FactobotError):
+            # Stopped by a signal the daemon got too, so it is saving or gone:
+            # the last poll stands.
+            if not stopped:
+                raise
+            milestones = progress.milestones
         agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
 
     turns, cost, final_answer = _harness_report(harness.name, _events(transcript))
@@ -525,11 +590,17 @@ def _supervise(
                     return agent.wait(timeout=max(0.0, min(5.0, deadline - time.monotonic()))), None
                 except subprocess.TimeoutExpired:
                     pass
-                if stop is not None and stop.is_set():
+                if _stop_within(stop, 0.0):
                     return None, None
-                if autosaver is not None:
-                    autosaver.poll()
-                milestones = progress.poll()
+                try:
+                    if autosaver is not None:
+                        autosaver.poll()
+                    milestones = progress.poll()
+                except (OSError, FactobotError):
+                    # The daemon got the stop signal first and is saving.
+                    if _stop_within(stop, STOP_SIGNAL_GRACE):
+                        return None, None
+                    raise
                 reached = _milestone_tick(milestones, until) if until is not None else None
                 if reached is not None or time.monotonic() >= deadline:
                     return None, reached
@@ -567,6 +638,9 @@ class _Progress:
         self.research: list[dict[str, Any]] = []
         self.lab_use: list[dict[str, Any]] = []
         self.minute = start["tick"] // TICKS_PER_MINUTE
+        # The latest milestones read, which the summary falls back on when the
+        # daemon is already saving for a stop signal of its own.
+        self.milestones = start
 
     def _researched(self) -> dict[str, Any]:
         return self.world.lua(RESEARCHED_LUA)
@@ -574,6 +648,7 @@ class _Progress:
     def poll(self) -> dict[str, Any]:
         """Read the milestones, note what changed, and return them."""
         milestones = self.world.milestones()
+        self.milestones = milestones
         now = self._researched()
         # An empty Lua table comes back as an empty object.
         for name in sorted(set(now["names"] or []) - self.known):
@@ -939,14 +1014,7 @@ def main(argv: list[str] | None = None) -> int:
     # agent running, and systemd sends a second SIGTERM that must not cut that
     # cleanup short. A second Ctrl-C interrupts the runner at once.
     stop = threading.Event()
-
-    def on_signal(signum: int, _frame: object) -> None:
-        stop.set()
-        if signum == signal.SIGINT:
-            signal.signal(signal.SIGINT, signal.default_int_handler)
-
-    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        signal.signal(signum, on_signal)
+    _set_on_signals(stop, (signal.SIGTERM, signal.SIGHUP, signal.SIGINT))
     out = (
         args.out or Path("target/playtests") / f"{args.task.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
     )
