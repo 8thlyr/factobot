@@ -363,12 +363,12 @@ How to read n* and T* `[INFERENCE]`: c is the game time the agent spends per mac
 
 ## 9. A minimal factory for this agent `[INFERENCE]`
 
-Goal: reach the rocket in roughly 10 to 14 h of game time with about 250 to 300 placed machines in total. Production rates are picked so that each stage's production time is about the same as its build time. Counts below come from the §6 calculator at the stated rates. Furnaces are steel unless noted; assemblers are AM2 (×1.5 for AM1).
+Goal: reach the rocket in roughly 7 to 14 h of game time with about 400 placed machines at the peak (about 450 with boilers and engines). The low end matches the route in [speedrun-routes.md §11](speedrun-routes.md) (about 7 h at 15 s per action) and the single-pool bound of §8; the high end is the §8 sum of stages built from scratch. Production rates are picked so that each stage's production time is about the same as its build time. Counts below come from the §6 calculator at the stated rates. Furnaces are steel unless noted; assemblers are AM2 (×1.5 for AM1).
 
-| Stage | Target rates | Production machines (new) | Drills | Oil | Labs | Power | Duration at rate |
+| Stage | Target rates | Production machines (at this stage's peak, reused ones included) | Drills | Oil | Labs | Power | Duration at rate |
 |---|---|---|---|---|---|---|---|
 | A: red+green | 0.3/s each | 5.7 AM2 ≈ 9 AM1 (3 red, 4 green, 1 gear, plus cable/circuit/inserter/belt shared), 9.6 stone furnaces | 6.4 | none | 6 | 1.4 MW + 0.4 MW labs: 1 boiler, 2 engines (at the limit) | 1050/0.3 = 58 min |
-| B': red/green 0.5, blue 0.25 | 0.5 / 0.5 / 0.25 | 22 AM2 (4 blue, 3.3 engine, 3 adv. circuit, 3.3 red, 4 green, 1.75 cable, ...), 18 steel furnaces (incl. 2 for steel), 1 chem plant (plastic, sulfur) | 21 | 0.5 refinery (basic first, then advanced), 1 pumpjack at 100% | 16 (research speed 1+2 here) | 5.7 MW + 1 MW labs: 4 boilers, 8 engines | 1750 blue / 0.25 = 1.9 h; 107,600 lab-s / (16 × 1.5) = 1.25 h |
+| B': red/green 0.5, blue 0.25 | 0.5 / 0.5 / 0.25 | 22 AM2 (4 blue, 3.3 engine, 3 adv. circuit, 3.3 red, 4 green, 1.75 cable, ...), 18 steel furnaces (incl. 2 for steel), 2 chem plants (plastic, sulfur) | 21 | 1 refinery (half used; basic first, then advanced), 1 pumpjack at 100% | 16 (research speed 1+2 here) | 5.7 MW + 1 MW labs: 4 boilers, 8 engines | 1750 blue / 0.25 = 1.9 h; 107,600 lab-s / (16 × 1.5) = 1.25 h |
 | C': all five at 0.25/s | 0.25 each | 59 AM2, 99 steel furnaces, 6 chem plants | 107 | 2.7 refineries, 5.3 pumpjacks | 16 | 21.4 MW + 1 MW labs: 13 boilers, 25 engines | 1600 / 0.25 = 1.8 h |
 | Parts + silo, overlapped with C' | 100 parts in 6400 s; silo in 1 h | +17.5 AM2 (3.1 LDS, 3.1 rocket fuel, 2.1 PU, ...), +26 furnaces, +2.7 chem plants (1.6 solid fuel) | +32 | +1.4 refineries, +2.7 pumpjacks | | +7.1 MW: +4 boilers, +8 engines | 1.8 h |
 
