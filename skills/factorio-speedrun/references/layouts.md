@@ -162,7 +162,7 @@ Basic oil: crude into input box 2, petroleum out of output box 3. Advanced oil: 
 | chemical-plant | (4.5, -6.5) | south, recipe `plastic-bar` |
 | fast-inserter, coal in | (6.5, -6.5) | east, from a coal chest at (7.5, -6.5) |
 | fast-inserter, plastic out | (4.5, -8.5) | south, into a chest at (4.5, -9.5) |
-| small-electric-pole | (3.5, 3.5), (6.5, -8.5) | |
+| small-electric-pole | (3.5, 3.5), (8.5, -1.5), (6.5, -8.5) | |
 
 40 crude/s (400% of pumpjack yield) in, 18 petroleum/s, about 1.8 plastic/s with fast inserters (about 0.86/s with yellow ones, which move 0.86 items/s each). Power about 1.4 MW (1.05 MW plus 4 or more pumpjacks), within one boiler's 1.8 MW. Use pipe-to-ground pairs on the long run from the pumpjacks.
 

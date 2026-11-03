@@ -546,11 +546,11 @@ dy\dx  -2 -1  0  1  2  3  4  5  6  7  8
 - **Crude in** through input box 2, tile (cx+1, cy+3): (1.5, 3.5) and (6.5, 3.5). **Petroleum out** through output box 3, tile (cx+2, cy-3): (2.5, -2.5) and (7.5, -2.5).
 - Both headers run one row further out, so no pipe touches an unused port. That keeps the switch to advanced oil (water into box 1, heavy and light out of boxes 1 and 2) from mixing fluids `[INFERENCE: precaution; behaviour of pipes on unused ports not tested]`.
 - **Plastic plant** faces south, so its inputs sit on its south side. Rotated 180°, input box 1 is at (+1, +1) facing south, pipe tile (cx+1, cy+2) = (5.5, -4.5).
-- **Power:** pole (3.5, 3.5) covers both refineries (supply x 1..6, y 1..6). Pole (6.5, -8.5) covers the plant and both its inserters. Each needs a chain to the grid (7-tile steps).
+- **Power:** pole (3.5, 3.5) covers both refineries (supply x 1..6, y 1..6). Pole (6.5, -8.5) covers the plant and both its inserters. The two are 12.4 tiles apart, past the 7.5-tile wire reach, so a link pole at (8.5, -1.5), east of R2, joins them (7.07 and 7.28 tiles). The block needs a chain to the grid (7-tile steps).
 - **Numbers:**
   - 2 refineries take 40 crude/s (400% total pumpjack yield) and make 18 petroleum/s, which is 0.9 of one plastic plant (20/s) at 1.8 plastic/s `[INFERENCE: FD recipes]`. That needs fast inserters for coal in (0.9/s) and plastic out (1.8/s); yellow ones (0.86/s) cap the plant at about 0.86 plastic/s.
   - Power: 2 x 420 kW + 210 kW = 1.05 MW, plus at least 4 pumpjacks at 90 kW each for 400% yield, about 1.4 MW, within one boiler's 1.8 MW `[INFERENCE]`.
-- About 2 refineries + 1 plant + 2 fast inserters + 2 chests + 2 poles + about 20 pipes, roughly 29 placements before the pumpjack pipeline.
+- About 2 refineries + 1 plant + 2 fast inserters + 2 chests + 3 poles + about 20 pipes, roughly 30 placements before the pumpjack pipeline.
 - Use underground pipes (9-tile gaps) on the long run from the pumpjacks to cut placements by up to 5x `[INFERENCE: 2 pieces per 11 tiles instead of 11 pipes]`.
 - Agent note: after `set_recipe`, `inspect` each refinery and the plant. `pipes_to` should list the header pipes, and `status` should not be `fluid_ingredient_shortage`. Fix the stub tile before extending the pipe.
 
