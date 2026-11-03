@@ -200,6 +200,7 @@ All four standing spots reached each other with `fac walk` in the test (strip, n
 - **Copper:** the copper block and belt above, as soon as `electric-mining-drill` is done. Pick the burner copper pairs up when the block runs.
 - **Power:** the tested shore block at (54.5, -0.5) for the first lab, with the pole line above to the base (chop wood at (48.69, 17.25)). When load passes about 1.5 MW, build the coal-fed block on the coal patch and tie it in.
 - **Oil:** the tested site in "Lab row and oil" below: five pumpjacks on the (278, -69) field, crude by pipe-to-ground west along y -67.5 and south along x 57.5 to two refineries on the lake's north-west shore at x 46 to 57, y -25 to -20, power out to the field by big poles after `electric-energy-distribution-1`. Plastic and sulfur end in chests at (44.5, -12.5) and (54.5, -11.5), beside the shore power block.
+- **Blue:** the tested block in "Blue block" below, east of the green block, once `chemical-science-pack` is in: 0.24 blue/s from the base belts, with plastic and sulfur carried from the oil site's chests to two chests at the refill spot (7, -3).
 
 ## Lab row and oil
 
@@ -254,3 +255,68 @@ Measured over 3 game-minutes after the first minute: every pumpjack `working` or
 Where the products end up: the plastic chest (44.5, -12.5) and the sulfur chest (54.5, -11.5) are 5 to 10 tiles from the shore power block, about 41 tiles east of the green block's east edge at x 3.5 and about 55 from the lab row's middle. Blue at 0.25/s needs 0.75 plastic/s and 0.125 sulfur/s; the coal chest needs about 0.36 coal/s at this rate, so 1,600 coal (a full iron chest) lasts about 75 minutes, carried from the electric coal drills' chests at y 49.5, about 65 tiles south.
 
 Not tested: a belt from these chests to the blue block; walking between the standing spots and the long walk out (about 35 s each way); this site on the real grid instead of the test source (it adds about 1.3 MW); a third refinery at (42.5, -22.5) facing south, with the crude pipe extended to (41.5, -26.5), a drop pipe at (41.5, -25.5), a pipe at its petroleum port (40.5, -19.5) and the petroleum pipe along y -18.5 extended west to x 40.5; advanced oil processing, cracking and sulfuric acid (a refinery facing south takes water at x + 1, y - 3, the tile just south of the crude pipe along y -26.5, so water there needs its own pipe-to-ground); stopping the sulfur plant once its chest holds enough, so plastic gets all the petroleum [INFERENCE: picking up its output inserter (54.5, -12.5) stops it once the plant's output fills].
+
+## Blue block
+
+Built entity by entity with fac in a seed 1 test world on 2026-11-03, on top of the tested base layout (iron and copper blocks, two red cells on AM2, the green block on AM2, labs one to four) and fed only by the base's iron and copper belts. Plastic and sulfur came from two chests filled by hand, since that world had no oil site; in a run they come from the chests at the oil site in "Lab row and oil" above. The test moved the body between standing spots without walking and placed every entity through fac's reach check; afterwards one `fac walk` tour went through all the standing spots below and back, and both supply chests took an `insert` from the refill spot. "Facing" for an inserter is the side it picks up from, as `fac place --direction` takes it. Needs `automation-2`, `engine`, `advanced-circuit` and `chemical-science-pack`; no fast inserters.
+
+Measured after 8 game-minutes of warm-up, over 5 game-minutes: every blue, engine and advanced circuit assembler `working`, 14.4 blue packs/min made (0.24/s) and 14.0/min used by the labs, with red and green made at 14.0 and 13.8/min alongside from the base's own cells. The recipe's maximum for four AM2 is 15/min. The base iron belt is then the limit: it ran empty between x 20 and 28 and the circuit assembler waited for iron. With the iron block's 19 stone furnaces swapped for steel furnaces (done with Lua, as if after `advanced-material-processing`), the block made 15.2/min, the labs used 14.8/min and the iron belt stayed full to its end. The labs ran with lab speed raised so that they were not the limit.
+
+How it works: the strip between the iron belt (y -4.5) and the copper belt (y 1.5) east of x 8 makes cable, circuits and advanced circuits. Circuits and plastic ride the belt at y 2.5, one per lane, and long-handed inserters reach over the copper belt for them; each cable assembler feeds the advanced circuit assemblers on both sides directly. Advanced circuits go north over the iron belt onto the belt at y -5.5, which runs west and then north along x 16.5. North of the iron belt, four stone furnaces make steel and an assembler each makes gears and pipes, taking iron with long-handed inserters reaching over the y -5.5 belt; steel runs on one belt, gears and pipes on another (pipes join it from the side, so they take the other lane), both north along x 22.5 and 23.5. Four engine assemblers between those belts and x 16.5 drop engines onto the x 16.5 belt's other lane, and four blue assemblers west of it take engines and advanced circuits off it with long-handed inserters, sulfur from a belt along x 9.5, and put packs on a belt along x 15.5 that runs north, west along y -29.5 and south along x -29.5 to lab one's entry. Every belt that carries an ingredient ends inside the block, so nothing but blue packs leaves it.
+
+Before you start, extend the base belts, walking to each line's start first (a line must start within reach): `fac place transport-belt 3.5,-4.5 --to 38.5,-4.5` from (3.5, -2.5), `fac place transport-belt 0.5,1.5 --to 33.5,1.5` from (0.5, 3.5), and the circuit and plastic belt `fac place transport-belt 12.5,2.5 --to 36.5,2.5` from (12.5, 4).
+
+**Strip, west half**, standing at (16.5, 4.5):
+
+- cable assembler (9.5, -1.5) with `copper-cable`, inserters (9.5, 0.5) and (10.5, 0.5) facing south for its copper;
+- inserters (11.5, -2.5), (11.5, -1.5) and (11.5, -0.5) facing west, cable into the circuit assembler (three, since one inserter moves only about 0.83 items/s);
+- circuit assembler (13.5, -1.5) with `electronic-circuit`, inserters (12.5, -3.5) and (13.5, -3.5) facing north for its iron, long-handed inserter (14.5, 0.5) facing north, which drops circuits on the belt at y 2.5;
+- wooden chest (12.5, 4.5) for plastic, inserter (12.5, 3.5) facing south onto the same belt;
+- advanced circuit assembler (17.5, -1.5) with `advanced-circuit`, long-handed inserters (16.5, 0.5) facing south (circuits and plastic in) and (17.5, -3.5) facing south (advanced circuits out, onto y -5.5);
+- inserter (19.5, -1.5) facing east, cable assembler (21.5, -1.5) with `copper-cable` and inserter (21.5, 0.5) facing south, inserter (23.5, -1.5) facing west;
+- small poles (11.5, -3.5), (11.5, 0.5), (11.5, 3.5), (15.5, -1.5), (19.5, 0.5), (23.5, 0.5).
+
+**Strip, east half**, standing at (31, 4):
+
+- advanced circuit assemblers (25.5, -1.5) and (29.5, -1.5), each with long-handed inserters at (x - 1, 0.5) and (x, -3.5) facing south as for the first;
+- inserter (31.5, -1.5) facing east, cable assembler (33.5, -1.5) with inserter (33.5, 0.5) facing south, inserter (35.5, -1.5) facing west;
+- advanced circuit assembler (37.5, -1.5), long-handed inserters (36.5, 0.5) and (37.5, -3.5) facing south;
+- small poles (27.5, -1.5), (31.5, 0.5), (35.5, 0.5), (39.5, -1.5). Leave (27.5, -1.5)'s column otherwise empty: an inserter there would move advanced circuits between the two assemblers.
+
+**Advanced circuit belt**: `fac place transport-belt 37.5,-5.5 --to 17.5,-5.5` from (38.5, -7), then `fac place transport-belt 16.5,-5.5 --to 16.5,-27.5` from (17.5, -7); the corner turns by itself.
+
+**Rock**: stand at (22.5, -25.5) and `fac mine 20.81,-23.69 --wait` (a big rock, 20 stone) before laying the belts along x 22.5: it stands where engine assembler three goes. Mined from that spot before the belts it took 4 s; with the steel belt already laid along x 22.5, the same spot is on the belt and the mine job was still running 10 s later [INFERENCE: the belt carried the body away].
+
+**Steel, gears and pipes**, standing at (31.5, -13.5):
+
+- stone furnaces (25, -8), (27, -8), (29, -8), (31, -8) with 50 coal each; for each furnace at x, long-handed inserter (x - 0.5, -6.5) facing south for its iron and inserter (x - 0.5, -9.5) facing south, steel onto the belt at y -10.5. Four stone furnaces make 15 steel/min, one per blue pack; a stone furnace makes steel in 16 s, so two make only half. Two steel furnaces at (25, -8) and (27, -8) should do the same [not run];
+- gear assembler (34.5, -8.5) with `iron-gear-wheel`, long-handed inserters (34.5, -6.5) facing south for its iron and (34.5, -10.5) facing south, gears onto the belt at y -12.5;
+- pipe assembler (38.5, -8.5) with `pipe`, long-handed inserter (38.5, -6.5) facing south for its iron, inserter (37.5, -10.5) facing south onto a single belt (37.5, -11.5) facing north, which joins the y -12.5 belt from the side;
+- small poles (25.5, -9.5), (29.5, -9.5), (25.5, -6.5), (29.5, -6.5), (36.5, -6.5), (36.5, -10.5);
+- belts: `fac place transport-belt 30.5,-10.5 --to 23.5,-10.5` from (31, -12) and `fac place transport-belt 22.5,-10.5 --to 22.5,-27.5` from (21, -9.5) for steel; `fac place transport-belt 38.5,-12.5 --to 24.5,-12.5` from (39, -14) and `fac place transport-belt 23.5,-12.5 --to 23.5,-27.5` from (24.5, -13.5) for gears and pipes; then `fac place transport-belt 37.5,-11.5 --direction north` back at (31.5, -13.5). The steel belt must turn north west of the gear belt, as here, or the two cross.
+
+**Engines**, standing at (25, -20.5), for y = -14.5, -18.5, -22.5, -26.5:
+
+- assembler (19.5, y) with `engine-unit`;
+- inserter (17.5, y) facing east, engines onto the x 16.5 belt;
+- inserter (21.5, y) facing east, steel in; long-handed inserter (21.5, y - 1) facing east, gears and pipes in;
+- small poles (19.5, -16.5), (19.5, -20.5), (19.5, -24.5), (19.5, -28.5).
+
+**Blue packs**, standing at (7, -21), for the same y:
+
+- assembler (12.5, y) with `chemical-science-pack`;
+- long-handed inserter (14.5, y - 1) facing east, engines and advanced circuits in from x 16.5;
+- inserter (14.5, y) facing west, packs out onto x 15.5;
+- inserter (10.5, y) facing west, sulfur in;
+- small poles (12.5, -16.5), (12.5, -20.5), (12.5, -24.5), (12.5, -28.5);
+- sulfur belt `fac place transport-belt 9.5,-13.5 --to 9.5,-27.5` from (8, -13.5); then, standing at (7, -14), wooden chest (9.5, -11.5) for sulfur and inserter (9.5, -12.5) facing south onto the belt's start.
+
+**Packs to the labs**: `fac place transport-belt 15.5,-14.5 --to 15.5,-28.5` from (15.5, -12.5), `fac place transport-belt 15.5,-29.5 --to -28.5,-29.5` from (16.5, -30.5) and `fac place transport-belt -29.5,-29.5 --to -29.5,-6.5` from (-30.5, -30.5). The last belt ends at lab one's entry, (-29.5, -6.5) in "Lab row and oil" (its inserter and pole are listed there; the test used a plain inserter (-28.5, -6.5) facing west and a pole (-28.5, -7.5)). Blue then reaches every lab through the chain.
+
+**Refill spot** (7, -3): both supply chests are in reach. Blue at 15/min used 48 plastic and 7.6 sulfur a minute, so 1,600 plastic (a full wooden chest) lasts about 33 minutes and 400 sulfur about 50. The oil site's single plastic plant makes 42.7/min [measured in "Lab row and oil"], enough for about 13 blue/min; a second plastic plant, or the sulfur plant stopped once its chest holds a few hundred, closes the gap [not run]. The stone furnaces burn 50 coal in about 37 minutes.
+
+All of it: 18 assembling machine 2, 4 stone furnaces, 36 inserters, 24 long-handed inserters, 24 small poles, 2 wooden chests and about 300 belts (the run to the labs is 84 of them), plus 200 coal, 1,600 plastic and 400 sulfur to start. It draws about 3 MW [INFERENCE from 18 AM2 at 150 kW and the inserters], so add power cells before building it. It takes about 3 iron/s off the base belt (15 steel, 15 gears for engines, 30 pipes and about 45 circuits a minute) and about 2 copper/s; with red and green running at the same rate the 19-cell iron block on stone furnaces is just enough, so swap its furnaces for steel furnaces before red and green go faster.
+
+The footprint is x 8 to 40 in the strip, x 9 to 40, y -29.5 to -5 north of the iron belt, and the pack belt along y -29.5 and x -29.5; nothing east of x 40, so the oil site at x 42 and east is clear. Not tested: building it on the real power grid, walking the standing spots in build order (only the finished block's tour was walked), steel furnaces in the steel row, and a belt from the oil site's chests instead of carried plastic and sulfur.
+
+**Advanced oil processing and cracking** [ports read from the game, flow not run]: `get_fluid_box_pipe_connections` on 2.1.24 gives, for a refinery facing north, crude in at (x + 1, y + 3) on both recipes; with `advanced-oil-processing` water in at (x - 1, y + 3), heavy oil out at (x - 2, y - 3), light oil at (x, y - 3) and petroleum at (x + 2, y - 3), basic processing's petroleum port. Facing south every offset flips: crude (x - 1, y - 3), water (x + 1, y - 3), heavy (x + 2, y + 3), light (x, y + 3), petroleum (x - 2, y + 3), so the oil site's refineries keep their crude and petroleum pipes and need water at (x + 1, y - 3), under the crude pipe along y -26.5 by pipe-to-ground, and a sink on each of (x + 2, y + 3) and (x, y + 3) before the switch, or they stop at `full_output`. A chemical plant facing north takes its inputs on its north side and gives its outputs at (x - 1, y + 2) and (x + 1, y + 2): `heavy-oil-cracking` water at (x - 1, y - 2) and heavy oil at (x + 1, y - 2), `light-oil-cracking` water at (x - 1, y - 2) and light oil at (x + 1, y - 2), `sulfur` water at (x - 1, y - 2) and petroleum at (x + 1, y - 2); `plastic-bar`, `lubricant` and `solid-fuel-from-light-oil` take their one fluid at either input. Facing south, swap left and right and north and south. These match the fluid port table in layouts.md.
