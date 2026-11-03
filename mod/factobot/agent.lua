@@ -16,7 +16,14 @@ local CHUNK = 32
 local CHART_CHUNK_RADIUS = 2 -- a player's character reveals 5x5 chunks
 local WAYPOINT_REACHED = 0.3
 local ARRIVED = 0.25 -- steps are 0.15 tiles, so steering always closes to this
+local PROGRESS = 0.05 -- getting this much nearer the waypoint is progress
 local STUCK_TICKS = 120
+-- The pathfinder can end a route on a tile centre the body can't quite
+-- stand on (probed: one beside a huge rock), and steering then circles it
+-- for ever. A waypoint this near that the body gets no nearer to for
+-- SETTLE_TICKS counts as reached.
+local NEAR_ENOUGH = 0.5
+local SETTLE_TICKS = 30
 local PATH_TIMEOUT_TICKS = 600 -- the pathfinder answers well within this for allowed walks
 local WALK_MAX_DISTANCE = 500
 local MAX_KEPT_JOBS = 100
@@ -437,7 +444,8 @@ local function walk(params)
 end
 
 -- Move the body one tick along the job's route. Returns nil while it is
--- still on the way, "arrived" at the end of the route, or why it stopped.
+-- still on the way, "arrived" within `within` of the target or at the end of
+-- the route, or why it stopped.
 local function steer(character, job)
   local path = job.path
   if not path then
@@ -452,26 +460,49 @@ local function steer(character, job)
   end
   job.last_position = { x = position.x, y = position.y }
   job.position = point(position)
-
-  if distance(position, job.progress_position) > 0.05 then
-    job.progress_position = { x = position.x, y = position.y }
-    job.progress_tick = game.tick
-  elseif game.tick - job.progress_tick > STUCK_TICKS then
+  if distance(position, job.target) <= job.within then
     stop_body(character)
-    return "stuck: no progress for 2 seconds"
+    return "arrived"
   end
 
   local waypoint = path[job.waypoint]
   local last = job.waypoint == #path
   while not last and distance(position, waypoint) < WAYPOINT_REACHED do
     job.waypoint = job.waypoint + 1
+    job.closest = nil
     waypoint = path[job.waypoint]
     last = job.waypoint == #path
   end
-  if last and distance(position, waypoint) < ARRIVED then
+  local away = distance(position, waypoint)
+  if last and away < ARRIVED then
     stop_body(character)
     return "arrived"
   end
+
+  -- Progress is getting nearer the waypoint, so walking round and round one
+  -- isn't progress.
+  if away < (job.closest or math.huge) - PROGRESS then
+    job.closest = away
+    job.progress_tick = game.tick
+  else
+    local held = game.tick - job.progress_tick
+    if away < NEAR_ENOUGH and held >= SETTLE_TICKS then
+      if last then
+        stop_body(character)
+        return "arrived"
+      end
+      job.waypoint = job.waypoint + 1
+      job.closest = nil
+      waypoint = path[job.waypoint]
+    elseif held > STUCK_TICKS then
+      stop_body(character)
+      return string.format(
+        "stuck: no progress for 2 seconds, %.1f tiles from the target",
+        distance(position, job.target)
+      )
+    end
+  end
+
   local direction = direction_towards(position, waypoint)
   if direction ~= job.direction then
     job.direction = direction
@@ -726,7 +757,7 @@ function M.on_path(event)
   end
   job.path = path
   job.waypoint = 1
-  job.progress_position = { x = character.position.x, y = character.position.y }
+  job.closest = nil
   job.progress_tick = game.tick
 end
 

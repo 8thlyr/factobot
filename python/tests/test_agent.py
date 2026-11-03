@@ -309,6 +309,24 @@ def test_a_walk_that_gets_boxed_in_fails_as_stuck(world: World) -> None:
     assert "stuck" in stuck["error"]
 
 
+def test_a_walk_ends_beside_a_route_end_it_cannot_stand_on(world: World) -> None:
+    # Seed 1's rocks there: the pathfinder ends this route on a tile centre
+    # the character can't quite stand on, beside the huge rock it was told to
+    # come within 2 tiles of. In the 1-hour speedrun test of 2026-11-03 the
+    # walk circled that point for 60 s and was still running.
+    for name, x, y in (("huge-rock", 40, -33.625), ("big-rock", 50.0625, -31.0625)):
+        world.lua(f'game.surfaces[1].create_entity{{name="{name}", position={{{x}, {y}}}}}')
+    world.lua("storage.agent.character.teleport{49.62, -2.42}")
+
+    walk = world.agent.call("walk", {"x": 40, "y": -33.63, "within": 2})
+    done = run_until_done(world, walk["id"], 600)
+
+    assert done["state"] == "done"
+    assert done["distance_walked"] < 40
+    # It ends beside the rock, close enough to mine it.
+    assert world.agent.call("mine", {"x": 40, "y": -33.63})["state"] == "running"
+
+
 def ore_with_agent_at(world: World, gap: float) -> None:
     """An iron ore tile at (20.5, 0.5), the agent east of it with `gap` tiles
     between them, measured to the tile's collision box as the engine does."""
