@@ -1879,8 +1879,10 @@ local function take(params)
     end
   end
   if laned then
-    -- What lies on the tile's lanes, as a player picks it up by hand. Last
-    -- first, so taking an item leaves the slots still to look at in place.
+    -- What lies on every lane of the entity (a splitter's two belts, an
+    -- underground belt's lanes below ground), as a player picks it up by
+    -- hand. Last first, so taking an item leaves the slots still to look at
+    -- in place.
     for index = 1, entity.get_max_transport_line_index() do
       local line = entity.get_transport_line(index --[[@as defines.transport_line]])
       for slot = #line, 1, -1 do
