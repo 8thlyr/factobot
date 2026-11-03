@@ -82,6 +82,7 @@ def run_playtest(
     setup: str | None = None,
     listen: str | None = None,
     until: str | None = None,
+    save: Path | None = None,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     # The agent works in an empty directory outside any project, so neither
@@ -95,7 +96,12 @@ def run_playtest(
     transcript = out_dir / "transcript.jsonl"
     started = time.monotonic()
     with start_world(
-        seed=seed, camera=camera, setup=setup, run_dir=out_dir / "world", listen=listen
+        seed=None if save else seed,
+        save=save,
+        camera=camera,
+        setup=setup,
+        run_dir=out_dir / "world",
+        listen=listen,
     ) as world:
         if listen is not None:
             print(f"watch with: fac watch {listen}:{world.game_port}", file=sys.stderr, flush=True)
@@ -195,11 +201,14 @@ def _json_or_none(line: str) -> dict[str, Any] | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m factobot.playtest",
-        description="Run Claude Code against a fresh world with only the fac CLI.",
+        description="Run Claude Code against a fresh world, or a copy of a save, with only "
+        "the fac CLI.",
         epilog="Examples:\n"
         "  python -m factobot.playtest playtests/smoke.md --model sonnet\n"
         "  python -m factobot.playtest playtests/red-science.md --model opus \\\n"
-        "      --until automation-science-pack --timeout 36000 --listen $(tailscale ip -4)",
+        "      --until automation-science-pack --timeout 36000 --listen $(tailscale ip -4)\n"
+        "  python -m factobot.playtest playtests/keep-going.md --model opus \\\n"
+        "      --save target/playtests/red-science-20261102-230056/world/save.zip",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
@@ -231,6 +240,12 @@ def main(argv: list[str] | None = None) -> int:
         help="stop the agent once labs research with a machine-made PACK, "
         "e.g. automation-science-pack; success then means the harness saw it",
     )
+    parser.add_argument(
+        "--save",
+        type=Path,
+        help="start from a copy of this save instead of a new map from --seed, e.g. the "
+        "world/save.zip a finished run leaves behind",
+    )
     args = parser.parse_args(argv)
 
     out = (
@@ -247,6 +262,7 @@ def main(argv: list[str] | None = None) -> int:
         setup=setup_file.read_text() if setup_file.exists() else None,
         listen=args.listen,
         until=args.until,
+        save=args.save,
     )
     print(json.dumps(summary, indent=2))
     if args.until is not None:
