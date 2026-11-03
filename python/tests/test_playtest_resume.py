@@ -310,6 +310,44 @@ def test_a_stop_ends_the_run_without_a_resume(
     assert json.loads((out / "summary.json").read_text())["stopped"] is True
 
 
+def test_a_claude_login_refreshed_during_the_run_goes_back_to_the_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rocket_world: Path
+) -> None:
+    given = {"accessToken": "a1", "refreshToken": "r1", "expiresAt": 1000, "scopes": ["x"]}
+    host_home = tmp_path / "host-home"
+    (host_home / ".claude").mkdir(parents=True)
+    host_file = host_home / ".claude" / ".credentials.json"
+    host_file.write_text(json.dumps({"claudeAiOauth": given}))
+    monkeypatch.setenv("HOME", os.fspath(host_home))
+    # Claude Code refreshing its login inside the sandbox, then quitting.
+    claude = tmp_path / "bin" / "claude"
+    claude.parent.mkdir()
+    claude.write_text(
+        "#!/usr/bin/python3\nimport json, pathlib\n"
+        'path = pathlib.Path.home() / ".claude/.credentials.json"\n'
+        'login = json.loads(path.read_text())["claudeAiOauth"]\n'
+        'login.update(accessToken="a2", refreshToken="r2", expiresAt=2000)\n'
+        'path.write_text(json.dumps({"claudeAiOauth": login}))\n'
+    )
+    claude.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{claude.parent}:{os.environ['PATH']}")
+
+    summary = playtest.run_playtest(
+        "Launch a rocket.",
+        rocket_world,
+        agent="claude",
+        model="opus",
+        seed=1,
+        camera=False,
+        timeout=120,
+    )
+
+    assert summary["exit_code"] == 0
+    assert json.loads(host_file.read_text()) == {
+        "claudeAiOauth": {**given, "accessToken": "a2", "refreshToken": "r2", "expiresAt": 2000}
+    }
+
+
 class LuaMilestoneWorld:
     """A real world whose red science milestone is set with Lua once the resumed agent
     plays and two autosaves are on disk."""
