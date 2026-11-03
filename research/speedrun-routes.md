@@ -181,7 +181,7 @@ Applying the opening to the agent:
 | Silo researched | | 1:40:53 | | 2:35:37 | 2:44:01 | 2:15:48 |
 | Launch | 2:01:17 (overlay), 1:59:01 official | 1:42:41 | ~2:33 | 2:41:54 | 2:46:36 | 2:19:12 |
 
-As fractions of each run (from §5b): mass labs at 0.24 to 0.29, blue at 0.42 to 0.52, purple+yellow at 0.71 to 0.86, silo research done at 0.96 to 0.98 ([human-baselines.md](../docs/human-baselines.md) §3b). The 1.x split goals in macros42's sheet are red 0:15, green 0:30, blue 1:00, purple 2:05, yellow 2:15, silo 2:30.
+As fractions of each run (from §5b): mass labs at 0.24 to 0.29, blue at 0.42 to 0.52, purple+yellow at 0.81 to 0.86, silo research done at 0.96 to 0.98 ([human-baselines.md](../docs/human-baselines.md) §3b). The 1.x split goals in macros42's sheet are red 0:15, green 0:30, blue 1:00, purple 2:05, yellow 2:15, silo 2:30.
 
 How it applies to the agent: the shares are stable across skill levels, so they make a reasonable template for the agent's split targets (§11). The steps from 20 to 24 onwards (bots, printed smelting, 120-drill outposts, mixed build) all rely on construction robots printing blueprints. That route is closed to the agent. Its late game must be a smaller, hand-placed factory that runs longer.
 
