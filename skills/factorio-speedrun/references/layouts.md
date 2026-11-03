@@ -160,11 +160,11 @@ Basic oil: crude into input box 2, petroleum out of output box 3. Advanced oil: 
 | crude header pipes | y = 4.5 for x = 1.5 .. 6.5, plus stubs (1.5, 3.5), (6.5, 3.5) | fed from the pumpjacks |
 | petroleum header pipes | y = -3.5 for x = 2.5 .. 7.5, plus stubs (2.5, -2.5), (7.5, -2.5), (5.5, -4.5) | |
 | chemical-plant | (4.5, -6.5) | south, recipe `plastic-bar` |
-| inserter, coal in | (6.5, -6.5) | east, from a coal chest at (7.5, -6.5) |
-| inserter, plastic out | (4.5, -8.5) | south, into a chest at (4.5, -9.5) |
+| fast-inserter, coal in | (6.5, -6.5) | east, from a coal chest at (7.5, -6.5) |
+| fast-inserter, plastic out | (4.5, -8.5) | south, into a chest at (4.5, -9.5) |
 | small-electric-pole | (3.5, 3.5), (6.5, -8.5) | |
 
-40 crude/s (400% of pumpjack yield) in, 18 petroleum/s, about 1.8 plastic/s. Power about 1.2 MW. Use pipe-to-ground pairs on the long run from the pumpjacks.
+40 crude/s (400% of pumpjack yield) in, 18 petroleum/s, about 1.8 plastic/s with fast inserters (about 0.86/s with yellow ones, which move 0.86 items/s each). Power about 1.2 MW. Use pipe-to-ground pairs on the long run from the pumpjacks.
 
 ## Inserter habits
 
