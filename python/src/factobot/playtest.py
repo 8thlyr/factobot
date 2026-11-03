@@ -539,8 +539,15 @@ def _run(
                     stopped = _stop_within(stop, STOP_SIGNAL_GRACE if killed else 0.0)
                     if exit_code is None or reached is not None or until is None or stopped:
                         break
-                    # The agent quit on its own, maybe right after reaching the milestone.
-                    now = progress.poll()
+                    # The agent quit on its own, maybe right after reaching the milestone,
+                    # or died of a stop signal that also has the daemon saving.
+                    try:
+                        now = progress.poll()
+                    except (OSError, FactobotError):
+                        if not _stop_within(stop, STOP_SIGNAL_GRACE):
+                            raise
+                        stopped = True
+                        break
                     reached = _milestone_tick(now, until)
                     if reached is not None:
                         break
@@ -588,19 +595,19 @@ def _run(
             except (OSError, FactobotError):
                 # Stopped by a signal the daemon got too, so it is saving or gone:
                 # the last poll stands.
-                if not stopped:
+                if not stopped and not _stop_within(stop, STOP_SIGNAL_GRACE):
                     raise
+                stopped = True
                 milestones = progress.milestones
             agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
     except (OSError, FactobotError, RuntimeError):
-        # systemctl stop signals the daemon too, so a stop during world boot can
-        # make start_world (RuntimeError: the daemon exited before it was ready)
-        # or the first reads of the world fail before it ever answered them. Later
-        # failures are handled above.
-        if progress is not None or not _stop_within(stop, STOP_SIGNAL_GRACE):
+        # systemctl stop and Ctrl-C signal the daemon and the sandbox too, so a stop
+        # can make start_world (RuntimeError: the daemon exited before it was
+        # ready), the first reads of the world or the sandbox's start fail.
+        if not _stop_within(stop, STOP_SIGNAL_GRACE):
             raise
         stopped = True
-        milestones = start
+        milestones = progress.milestones if progress is not None else start
 
     turns, cost, final_answer = _harness_report(harness.name, _events(transcript))
     return {

@@ -301,6 +301,62 @@ def test_world_that_fails_to_boot_after_a_stop_still_writes_the_summary(
     assert summary["research"] == []
 
 
+class StoppingWorld(FreshWorld):
+    """A fresh map whose daemon gets the stop signal once the agent has run:
+    it is saving, so every poll after the first fails."""
+
+    def __init__(self, socket: Path, stop: threading.Event) -> None:
+        super().__init__(socket)
+        self.stop = stop
+        self.reads = 0
+
+    def milestones(self) -> dict[str, Any]:
+        self.reads += 1
+        if self.reads > 1:
+            self.stop.set()
+            raise ConnectionError("daemon closed the connection")
+        pack = {"name": "automation-science-pack", "made_by_hand": 0, "made_by_machine": 0}
+        return {"tick": 0, "packs": [{**pack, "used_by_labs": 0}]}
+
+
+@pytest.mark.parametrize("until", ["automation-science-pack", None])
+def test_a_stop_that_ends_the_agent_first_still_writes_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, until: str | None
+) -> None:
+    """bwrap passes on the agent's death by SIGTERM as exit 143 before the runner's
+    own handler has run, while the daemon, signalled too, is saving."""
+    agent = tmp_path / "agent"
+    agent.write_text("#!/bin/sh\nexit 143\n")
+    agent.chmod(0o755)
+    (tmp_path / "fac").touch()
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: tmp_path / "fac")
+    monkeypatch.setattr(playtest, "STOP_SIGNAL_GRACE", 0.1)
+    stop = threading.Event()
+
+    @contextmanager
+    def start_world(**_: Any) -> Iterator[StoppingWorld]:
+        yield StoppingWorld(tmp_path / "agent.sock", stop)
+
+    monkeypatch.setattr(playtest, "start_world", start_world)
+
+    summary = playtest.run_playtest(
+        "task",
+        tmp_path / "out",
+        command=[os.fspath(agent), "{prompt}"],
+        seed=1,
+        camera=False,
+        timeout=60,
+        until=until,
+        stop=stop,
+    )
+
+    assert json.loads((tmp_path / "out" / "summary.json").read_text()) == summary
+    assert summary["exit_code"] == 143
+    assert summary["stopped"] is True
+    assert summary["resumes"] == []
+    assert summary["end_tick"] == 0
+
+
 class RebuildingWorld(FreshWorld):
     """A fresh map while `cargo build` replaces fac-agent: on every poll after the first."""
 
