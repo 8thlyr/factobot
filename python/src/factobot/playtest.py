@@ -146,109 +146,129 @@ def run_playtest(
 
         transcript = out_dir / "transcript.jsonl"
         started = time.monotonic()
-        with start_world(
-            seed=None if save else seed,
-            save=save,
-            camera=camera,
-            setup=setup,
-            run_dir=out_dir / "world",
-            listen=listen,
-        ) as world:
-            if listen is not None:
-                print(
-                    f"watch with: fac watch {listen}:{world.game_port}", file=sys.stderr, flush=True
-                )
-            env = {
-                "PATH": f"{workspace / 'bin'}:/usr/local/bin:/usr/bin:/bin",
-                "HOME": os.environ["HOME"],
-                "LANG": os.environ.get("LANG", "C.UTF-8"),
-                "FACTOBOT_SOCKET": os.fspath(world.agent_socket),
-            }
-            claude = shutil.which("claude")
-            if claude is None:
-                raise FileNotFoundError("claude (Claude Code) is not on PATH")
-            command = [claude, "-p", PREAMBLE + task, "--model", model, *CLAUDE_FLAGS]
-            # A save carries its tick and pack counts into the run, so the summary
-            # records where the agent started.
-            start = world.milestones()
-            if until is not None:
-                # Fails now on an unknown pack. A save keeps its milestone ticks, so one
-                # that already reached the milestone would stop the agent on the first
-                # poll and report a success this run never earned.
-                already = _milestone_tick(start, until)
-                if already is not None:
-                    raise ValueError(
-                        f"the world already reached {until} at tick {already}; "
-                        "--until needs a milestone the run has yet to reach"
+        # Unset until the world first answers; a stop during boot can leave them so.
+        start: dict[str, Any] | None = None
+        milestones: dict[str, Any] | None = None
+        reached: int | None = None
+        exit_code: int | None = None
+        stopped = False
+        agent_calls: list[dict[str, Any]] = []
+        try:
+            with start_world(
+                seed=None if save else seed,
+                save=save,
+                camera=camera,
+                setup=setup,
+                run_dir=out_dir / "world",
+                listen=listen,
+            ) as world:
+                if listen is not None:
+                    print(
+                        f"watch with: fac watch {listen}:{world.game_port}",
+                        file=sys.stderr,
+                        flush=True,
                     )
-            reached: int | None = None
-            # The latest milestones seen, which the summary falls back on when the
-            # daemon is already saving for a stop signal of its own.
-            milestones = start
-            exit_code: int | None = None
-            # A stop signal during world boot leaves nothing for the agent to do.
-            stopped = _stop_within(stop, 0.0)
-            with transcript.open("w") as out:
-                if not stopped:
-                    agent = subprocess.Popen(
-                        command, cwd=workspace, env=env, stdout=out, stderr=subprocess.STDOUT
-                    )
-                    # --timeout limits the agent's own run, so world boot and setup don't count.
-                    deadline = time.monotonic() + timeout
-                    # Stop the agent however the loop ends, including when a harness call
-                    # raises, so a dead daemon never leaves Claude running unattended.
-                    try:
-                        while True:
-                            try:
-                                exit_code = agent.wait(
-                                    timeout=max(0.0, min(5.0, deadline - time.monotonic()))
-                                )
-                                # An agent killed by a signal the runner never sent: the
-                                # signal that stops the unit may be on its way here too.
-                                stopped = _stop_within(
-                                    stop, STOP_SIGNAL_GRACE if exit_code < 0 else 0.0
-                                )
-                                break
-                            except subprocess.TimeoutExpired:
-                                pass
-                            stopped = _stop_within(stop, 0.0)
-                            if stopped:
-                                break
-                            try:
-                                milestones = world.milestones()
-                            except (OSError, FactobotError):
-                                # The daemon got the stop signal first and is saving.
-                                stopped = _stop_within(stop, STOP_SIGNAL_GRACE)
-                                if not stopped:
-                                    raise
-                                break
-                            if until is not None:
-                                reached = _milestone_tick(milestones, until)
-                            if reached is not None or time.monotonic() >= deadline:
-                                break
-                    finally:
-                        if agent.poll() is None:
-                            agent.terminate()
-                            try:
-                                agent.wait(timeout=AGENT_STOP_GRACE)
-                            except subprocess.TimeoutExpired:
-                                agent.kill()
-                                agent.wait()
-            try:
-                milestones = world.milestones()
-            except (OSError, FactobotError):
-                # Stopped by a signal the daemon got too, so it is saving or gone:
-                # the last poll stands.
-                if not stopped:
-                    raise
-            agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
+                env = {
+                    "PATH": f"{workspace / 'bin'}:/usr/local/bin:/usr/bin:/bin",
+                    "HOME": os.environ["HOME"],
+                    "LANG": os.environ.get("LANG", "C.UTF-8"),
+                    "FACTOBOT_SOCKET": os.fspath(world.agent_socket),
+                }
+                claude = shutil.which("claude")
+                if claude is None:
+                    raise FileNotFoundError("claude (Claude Code) is not on PATH")
+                command = [claude, "-p", PREAMBLE + task, "--model", model, *CLAUDE_FLAGS]
+                # A save carries its tick and pack counts into the run, so the summary
+                # records where the agent started.
+                start = world.milestones()
+                if until is not None:
+                    # Fails now on an unknown pack. A save keeps its milestone ticks, so one
+                    # that already reached the milestone would stop the agent on the first
+                    # poll and report a success this run never earned.
+                    already = _milestone_tick(start, until)
+                    if already is not None:
+                        raise ValueError(
+                            f"the world already reached {until} at tick {already}; "
+                            "--until needs a milestone the run has yet to reach"
+                        )
+                # The latest milestones seen, which the summary falls back on when the
+                # daemon is already saving for a stop signal of its own.
+                milestones = start
+                # A stop signal during world boot leaves nothing for the agent to do.
+                stopped = _stop_within(stop, 0.0)
+                with transcript.open("w") as out:
+                    if not stopped:
+                        agent = subprocess.Popen(
+                            command, cwd=workspace, env=env, stdout=out, stderr=subprocess.STDOUT
+                        )
+                        # --timeout limits the agent's own run, so world boot and setup
+                        # don't count.
+                        deadline = time.monotonic() + timeout
+                        # Stop the agent however the loop ends, including when a harness
+                        # call raises, so a dead daemon never leaves Claude running
+                        # unattended.
+                        try:
+                            while True:
+                                try:
+                                    exit_code = agent.wait(
+                                        timeout=max(0.0, min(5.0, deadline - time.monotonic()))
+                                    )
+                                    # An agent killed by a signal the runner never sent: the
+                                    # signal that stops the unit may be on its way here too.
+                                    stopped = _stop_within(
+                                        stop, STOP_SIGNAL_GRACE if exit_code < 0 else 0.0
+                                    )
+                                    break
+                                except subprocess.TimeoutExpired:
+                                    pass
+                                stopped = _stop_within(stop, 0.0)
+                                if stopped:
+                                    break
+                                try:
+                                    milestones = world.milestones()
+                                except (OSError, FactobotError):
+                                    # The daemon got the stop signal first and is saving.
+                                    stopped = _stop_within(stop, STOP_SIGNAL_GRACE)
+                                    if not stopped:
+                                        raise
+                                    break
+                                if until is not None:
+                                    reached = _milestone_tick(milestones, until)
+                                if reached is not None or time.monotonic() >= deadline:
+                                    break
+                        finally:
+                            if agent.poll() is None:
+                                agent.terminate()
+                                try:
+                                    agent.wait(timeout=AGENT_STOP_GRACE)
+                                except subprocess.TimeoutExpired:
+                                    agent.kill()
+                                    agent.wait()
+                try:
+                    milestones = world.milestones()
+                except (OSError, FactobotError):
+                    # Stopped by a signal the daemon got too, so it is saving or gone:
+                    # the last poll stands.
+                    if not stopped:
+                        raise
+                agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
+        except (OSError, FactobotError, RuntimeError):
+            # systemctl stop signals the daemon too, so a stop during world boot can
+            # make start_world (RuntimeError: the daemon exited before it was ready)
+            # or the first poll fail before the world ever answered. Later failures
+            # are handled above.
+            if start is not None or not _stop_within(stop, STOP_SIGNAL_GRACE):
+                raise
+            stopped = True
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
 
+    # A stop during world boot leaves no transcript: the agent never started.
+    lines = transcript.read_text().splitlines() if transcript.exists() else []
     result = next(
         (
             event
-            for event in map(_json_or_none, reversed(transcript.read_text().splitlines()))
+            for event in map(_json_or_none, reversed(lines))
             if event and event.get("type") == "result"
         ),
         {},
@@ -270,11 +290,14 @@ def run_playtest(
         "methods": sorted({call["method"] for call in agent_calls if call["method"]}),
         "final_answer": result.get("result"),
         "until": until,
-        "milestone_tick": _milestone_tick(milestones, until) if until is not None else None,
-        "start_tick": start["tick"],
-        "end_tick": milestones["tick"],
-        "packs_at_start": _pack_counts(start),
-        "packs": _pack_counts(milestones),
+        "milestone_tick": (
+            _milestone_tick(milestones, until) if until is not None and milestones else None
+        ),
+        # Null when a stop during world boot left the world unread.
+        "start_tick": start["tick"] if start else None,
+        "end_tick": milestones["tick"] if milestones else None,
+        "packs_at_start": _pack_counts(start) if start else None,
+        "packs": _pack_counts(milestones) if milestones else None,
         "out_dir": os.fspath(out_dir),
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
