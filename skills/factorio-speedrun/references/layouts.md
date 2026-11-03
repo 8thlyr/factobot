@@ -19,7 +19,7 @@ Read this before building a cell. Positions are entity centers as `fac place` ta
 
 `fac rotate` turns a quarter turn clockwise; twice reverses an inserter or belt. Rotating a belt picks up the items on it.
 
-Drop points: a burner drill facing east at (x, y) drops into a 2x2 furnace at (x + 2, y); north (x, y - 2), south (x, y + 2), west (x - 2, y). An electric drill facing north at (x.5, y.5) drops at (x.5, y - 1.35), into a furnace at (x + 1, y - 2). A drill also drops straight into a chest, a belt, or a boiler's fuel slot. A drill or inserter that has no power or fuel yet, or hasn't moved an item yet, shows `drops_at` even when a building stands on that point; check that the point lies inside the target's tiles, and look for `drops_into` once it runs.
+Drop points: a burner drill facing east at (x, y) drops into a 2x2 furnace at (x + 2, y); north (x, y - 2), south (x, y + 2), west (x - 2, y). An electric drill facing north at (x.5, y.5) drops at (x.5, y - 1.35), into a furnace at (x + 1, y - 2). A drill also drops straight into a chest, a belt, or a boiler's fuel slot. `drops_into` names the building a drill or inserter feeds, even before it has power or fuel; `drops_at` means nothing is at the drop point, so fix it before moving on.
 
 Reach: build and interact reach are 10 tiles to the entity's edge, so pick one standing spot per cell and place everything from there. Small poles connect up to 7.5 tiles apart and power anything whose edge is within 2.5 tiles of the pole; medium 9 and 3.5; big 32 and 2.
 

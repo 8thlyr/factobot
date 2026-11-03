@@ -16,7 +16,7 @@ One `inspect` per key entity, not per entity:
 
 | Symptom | Inspect shows | Cause and fix |
 |---|---|---|
-| Drill mines one ore, then stops | `drops_at` instead of `drops_into` while `working` or `waiting_for_space_in_destination` | Output points at nothing. `fac rotate` until `drops_into` names the target, or move the target to the drop point (layouts.md). A drill with no power or fuel yet shows `drops_at` too; that alone is no fault. |
+| Drill mines one ore, then stops | `drops_at` instead of `drops_into` | Output points at nothing. `fac rotate` until `drops_into` names the target, or move the target to the drop point (layouts.md). |
 | Drill idle on ore | `no_minable_resources` | Placed off the ore or the area is mined out. Pick it up with `fac mine` and place it again. |
 | Burner machine idle | `no_fuel`, `burning` empty, `fuel` empty | Insert a full stack: 50 coal lasts a burner drill 22 min, a furnace 37 min, a boiler 111 s at full load. |
 | Furnace idle, drill backed up | furnace `crafter_output` holds 100 plates | Output slot full after 400 s of one burner drill. `fac take` it, or add inserter to chest. |
