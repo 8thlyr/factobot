@@ -10,7 +10,7 @@ The opening is bound by turns and walking, not by resources. In a test run (clau
 - Hand-mining: 2 s per ore. A huge rock: 6 s for about 37 coal and 37 stone. A big rock: 4 s for 20 stone. A tree: 1.1 s for 4 wood.
 - A burner pair (drill into furnace) makes 0.25 plates/s, burns 3.6 coal/min, costs 9 iron and 10 stone, and stalls after 400 s if nobody takes the plates.
 - A coal drill into a chest nets about 13 coal/min, enough for 3.5 burner pairs.
-- Trigger technologies: smelting 50 iron plates unlocks pipes, the offshore pump, boiler and steam engine; smelting 10 copper plates unlocks cables, circuits, inserters, labs and small poles; crafting the first lab unlocks the red pack recipe. Nothing in the power block or the lab can be crafted before these fire.
+- Trigger technologies: smelting 50 iron plates unlocks pipes, the offshore pump, boiler and steam engine; smelting 10 copper plates unlocks cables, circuits, inserters, labs and small poles; crafting the first lab unlocks the red pack recipe. Apart from the burner inserter and the chest, which you can craft from tick 0, nothing in the power block or the lab can be crafted before these fire.
 - Shopping list to the milestone: lab (36 iron, 15 copper), offshore pump (7 iron), boiler (4 iron, 5 stone), 1 steam engine (31 iron; the second waits until load needs it), burner inserter (3 iron), iron chest (8 iron), 2 small poles (your 1 wood, 1 copper), 10 red packs (20 iron, 10 copper); then for the base cell 16 more small poles (8 wood, 8 copper), 2 assembling machine 1 (44 iron, 9 copper), an inserter and a long-handed inserter (11 iron, 3 copper) and a second lab, plus iron and copper plates for the first machine packs. About 200 iron and 60 copper.
 
 ## The sequence on seed 1
