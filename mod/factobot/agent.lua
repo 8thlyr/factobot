@@ -1344,6 +1344,19 @@ local function missing_prerequisites(tech, queued)
   return missing
 end
 
+-- Technologies that have this one as a prerequisite: where it leads, as
+-- the tech tree screen shows.
+local function leads_to(tech)
+  local names = {}
+  for name, successor in pairs(tech.successors) do
+    if successor.enabled then
+      names[#names + 1] = name
+    end
+  end
+  table.sort(names)
+  return names
+end
+
 local function tech_view(tech)
   local prototype = tech.prototype
   local unlocks = {}
@@ -1352,7 +1365,7 @@ local function tech_view(tech)
       unlocks[#unlocks + 1] = effect.recipe
     end
   end
-  local view = { name = tech.name, unlocks = unlocks }
+  local view = { name = tech.name, unlocks = unlocks, leads_to = leads_to(tech) }
   if prototype.research_trigger then
     view.trigger = trigger_text(prototype.research_trigger)
   else
@@ -1369,7 +1382,22 @@ local function tech_view(tech)
   return view
 end
 
-local function research_status(force)
+-- What is being researched and what is queued behind it.
+local function queue_view(force)
+  local queue = {}
+  for _, tech in pairs(force.research_queue or {}) do
+    queue[#queue + 1] = tech.name
+  end
+  local current = force.current_research
+  return {
+    current = current and { name = current.name, progress = round(force.research_progress) } or nil,
+    queue = queue,
+  }
+end
+
+-- The queue, what can be researched next, and how many technologies are
+-- researched; their names only when asked for.
+local function research_status(force, list_researched)
   local available, researched = {}, {}
   local queued = queued_names(force)
   for _, tech in pairs(force.technologies) do
@@ -1383,34 +1411,90 @@ local function research_status(force)
   table.sort(available, function(a, b)
     return a.name < b.name
   end)
-  local queue = {}
-  for _, tech in pairs(force.research_queue or {}) do
-    queue[#queue + 1] = tech.name
+  local view = queue_view(force)
+  view.available = available
+  view.researched = #researched
+  if list_researched then
+    view.researched_names = researched
   end
-  local current = force.current_research
-  return {
-    current = current and { name = current.name, progress = round(force.research_progress) } or nil,
-    queue = queue,
-    available = available,
-    researched = researched,
-  }
+  return view
 end
+
+-- Prerequisites, all the way back, that are neither researched nor queued,
+-- each after its own prerequisites: the order to queue them in.
+local function still_needed(tech, queued)
+  local order, seen = {}, {}
+  local function visit(current)
+    local names = {}
+    for name in pairs(current.prerequisites) do
+      names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+      local prerequisite = current.prerequisites[name]
+      if not seen[name] and not prerequisite.researched and not queued[name] then
+        seen[name] = true
+        visit(prerequisite)
+        order[#order + 1] = name
+      end
+    end
+  end
+  visit(tech)
+  return order
+end
+
+-- One technology as the tech tree screen shows it, without queueing it:
+-- whether it is researched, queued, available or locked, its cost, what it
+-- unlocks, its prerequisites, what is still needed before it and where it
+-- leads.
+local function show_tech(force, tech)
+  local queued = queued_names(force)
+  local view = tech_view(tech)
+  local current = force.current_research
+  if tech.researched then
+    view.state = "researched"
+  elseif current and current.name == tech.name then
+    view.state = "current"
+  elseif queued[tech.name] then
+    view.state = "queued"
+  elseif #missing_prerequisites(tech, queued) == 0 then
+    view.state = "available"
+  else
+    view.state = "locked"
+  end
+  local prerequisites = {}
+  for name in pairs(tech.prerequisites) do
+    prerequisites[#prerequisites + 1] = name
+  end
+  table.sort(prerequisites)
+  view.prerequisites = prerequisites
+  view.needs = still_needed(tech, queued)
+  return view
+end
+
+-- The engine's research queue holds at most this many technologies, the
+-- current one included (probed on 2.1.24: add_research refuses an eighth).
+local RESEARCH_QUEUE_MAX = 7
 
 -- With no technology named, what is being researched and what can be.
 -- Naming one adds it to the end of the research queue, as clicking it does;
 -- `cancel` takes it out of the queue, and the engine drops with it the
--- technologies queued behind it (probed).
+-- technologies queued behind it (probed); `show` describes it without
+-- touching the queue. Changing the queue returns the queue alone.
 local function research(params)
   local force = body().force
   local name = optional_string_param(params, "tech")
   if not name then
-    return research_status(force)
+    return research_status(force, params.researched == true)
   end
   local tech = force.technologies[name]
   if not tech then
     reject("no technology called " .. name)
   end
   ---@cast tech LuaTechnology
+  if params.show then
+    return show_tech(force, tech)
+  end
   if params.cancel then
     local queue, found = {}, false
     for _, queued in pairs(force.research_queue or {}) do
@@ -1424,7 +1508,7 @@ local function research(params)
       reject(name .. " is not in the research queue")
     end
     force.research_queue = queue
-    return research_status(force)
+    return queue_view(force)
   end
   if tech.researched then
     reject(name .. " is already researched")
@@ -1449,10 +1533,19 @@ local function research(params)
       string.format("%s needs %s researched or queued first", name, table.concat(missing, ", "))
     )
   end
+  if #(force.research_queue or {}) >= RESEARCH_QUEUE_MAX then
+    reject(
+      string.format(
+        "the research queue holds at most %d technologies and is full; queue %s once one finishes",
+        RESEARCH_QUEUE_MAX,
+        name
+      )
+    )
+  end
   if not force.add_research(tech) then
     reject("the research queue would not take " .. name)
   end
-  return research_status(force)
+  return queue_view(force)
 end
 
 -- Crafting -------------------------------------------------------------------
@@ -1635,6 +1728,31 @@ local function inventory_list(character)
     return a.name < b.name
   end)
   return items
+end
+
+-- What the agent carries, all of it or just the named items (0 for one it
+-- has none of).
+local function inventory(params)
+  local character = body()
+  local names = params.items
+  if names == nil then
+    return { inventory = inventory_list(character) }
+  end
+  if type(names) ~= "table" then
+    bad_params("items must be a list of item names")
+  end
+  local main = character.get_main_inventory() --[[@as LuaInventory]]
+  local items = {}
+  for _, name in ipairs(names) do
+    if type(name) ~= "string" then
+      bad_params("items must be a list of item names")
+    end
+    if not prototypes.item[name] then
+      reject("there is no item called " .. name)
+    end
+    items[#items + 1] = { name = name, count = main.get_item_count(name) }
+  end
+  return { inventory = items }
 end
 
 local function running_jobs()
@@ -1930,6 +2048,7 @@ end
 -- Agent methods, called with the params table (empty when the call had none).
 M.methods = {
   observe = observe,
+  inventory = inventory,
   map = map,
   walk = walk,
   mine = mine,

@@ -49,6 +49,15 @@ enum Command {
         #[arg(long, default_value_t = 10.0, value_parser = parse_finite)]
         radius: f64,
     },
+    /// What you carry: every item with its count, or only the items you
+    /// name (0 for one you have none of).
+    #[command(
+        after_help = "Examples:\n  fac inventory\n  fac inventory coal iron-plate copper-plate"
+    )]
+    Inventory {
+        /// Item names, e.g. coal (default: everything).
+        items: Vec<String>,
+    },
     /// Resource patches and water on the explored map, nearest first: ore,
     /// stone, coal, oil, water. Walking reveals the area around the agent.
     #[command(after_help = "Examples:\n  fac map")]
@@ -203,19 +212,28 @@ enum Command {
         /// Recipe name, e.g. iron-gear-wheel.
         recipe: String,
     },
-    /// Research: with no technology, show the current research, the queue,
-    /// what can be researched next and its cost. With one, add it to the
-    /// end of the queue. Labs need power and science packs; some early
-    /// technologies instead unlock when you craft or mine something.
+    /// Research: with no technology, show the current research and its
+    /// progress, the queue, what can be researched next with its cost and
+    /// where each leads (`leads_to`), and how many technologies are
+    /// researched. With one, add it to the end of the queue (at most 7
+    /// technologies, the current one included) and show the queue. Labs
+    /// need power and science packs; some early technologies instead
+    /// unlock when you craft or mine something.
     #[command(
-        after_help = "Examples:\n  fac research\n  fac research automation\n  fac research automation --cancel"
+        after_help = "Examples:\n  fac research\n  fac research automation\n  fac research automation --cancel\n  fac research chemical-science-pack --show   # look it up without queueing\n  fac research --researched                   # also list what is researched\n\n--show gives a technology's state (researched, current, queued, available or\nlocked), cost, unlocks, prerequisites, `needs` (every prerequisite still to\nresearch, in an order you can queue them) and `leads_to`."
     )]
     Research {
         /// Technology name, e.g. automation.
         tech: Option<String>,
         /// Take it out of the research queue instead.
-        #[arg(long, requires = "tech")]
+        #[arg(long, requires = "tech", conflicts_with = "show")]
         cancel: bool,
+        /// Look the technology up without queueing it.
+        #[arg(long, requires = "tech")]
+        show: bool,
+        /// Also list the names of the researched technologies.
+        #[arg(long, conflicts_with = "tech")]
+        researched: bool,
     },
     /// Launch the rocket from a rocket silo in reach, as its Launch button
     /// does. The rocket must be built (all rocket parts made) and standing
@@ -426,6 +444,14 @@ async fn main() -> ExitCode {
         Command::Observe { radius } => {
             agent_call(&cli.socket, "observe", json!({ "radius": radius })).await
         }
+        Command::Inventory { items } => {
+            let params = if items.is_empty() {
+                Value::Null
+            } else {
+                json!({ "items": items })
+            };
+            agent_call(&cli.socket, "inventory", params).await
+        }
         Command::Map => agent_call(&cli.socket, "map", Value::Null).await,
         Command::Walk {
             to: (x, y),
@@ -496,8 +522,15 @@ async fn main() -> ExitCode {
             let params = json!({ "x": x, "y": y, "recipe": recipe });
             agent_call(&cli.socket, "set_recipe", params).await
         }
-        Command::Research { tech, cancel } => {
-            let params = json!({ "tech": tech, "cancel": cancel });
+        Command::Research {
+            tech,
+            cancel,
+            show,
+            researched,
+        } => {
+            let params = json!({
+                "tech": tech, "cancel": cancel, "show": show, "researched": researched,
+            });
             agent_call(&cli.socket, "research", params).await
         }
         Command::Launch { at: (x, y) } => {

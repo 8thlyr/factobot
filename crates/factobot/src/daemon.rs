@@ -579,6 +579,7 @@ async fn call_command(state: &State, command: &str) -> Result<(Value, u64), Erro
 /// Agent methods the mod implements; the daemon passes them through.
 const AGENT_METHODS: &[&str] = &[
     "observe",
+    "inventory",
     "map",
     "walk",
     "mine",

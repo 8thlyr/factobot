@@ -771,7 +771,10 @@ def test_a_hand_crafted_lab_unlocks_red_science(world: World) -> None:
     # The engine checks research triggers periodically, not on the craft's tick.
     world.run_ticks(60)
 
-    assert "automation-science-pack" in world.agent.call("research")["researched"]
+    assert (
+        "automation-science-pack"
+        in world.agent.call("research", {"researched": True})["researched_names"]
+    )
     assert world.lua("game.forces.player.recipes['automation-science-pack'].enabled") is True
 
 
@@ -841,6 +844,57 @@ def test_research_follows_the_tech_tree(world: World) -> None:
     # Taking out a prerequisite takes out what was queued behind it.
     assert left["queue"] == ["automation"]
     assert left["current"]["name"] == "automation"
+
+
+def test_research_shows_where_technologies_lead_without_queueing(world: World) -> None:
+    research(world, "electronics", "steam-power", "automation-science-pack", "oil-gathering")
+
+    state = world.agent.call("research")
+    oil = next(tech for tech in state["available"] if tech["name"] == "oil-processing")
+    assert {"plastics", "sulfur-processing"} <= set(oil["leads_to"])
+    # The researched technologies are a count unless asked for.
+    assert state["researched"] == 4
+    assert "researched_names" not in state
+    assert set(world.agent.call("research", {"researched": True})["researched_names"]) == {
+        "electronics",
+        "steam-power",
+        "automation-science-pack",
+        "oil-gathering",
+    }
+
+    chemical = world.agent.call("research", {"tech": "chemical-science-pack", "show": True})
+
+    assert world.agent.call("research")["queue"] == []
+    assert chemical["state"] == "locked"
+    assert chemical["prerequisites"] == ["advanced-circuit", "sulfur-processing"]
+    needs = chemical["needs"]
+    assert {"oil-processing", "plastics", "advanced-circuit", "sulfur-processing"} <= set(needs)
+    assert "oil-gathering" not in needs
+    # Each comes after its own prerequisites: the order to queue them in.
+    assert needs.index("oil-processing") < needs.index("plastics") < needs.index("advanced-circuit")
+    assert needs[-1] in ("advanced-circuit", "sulfur-processing")
+    assert chemical["cost"]["units"] > 0
+
+
+def test_queueing_research_returns_the_queue_and_names_the_cap(world: World) -> None:
+    research(world, "electronics", "steam-power", "automation-science-pack")
+    techs = [
+        "automation",
+        "logistics",
+        "gun-turret",
+        "military",
+        "logistic-science-pack",
+        "electric-mining-drill",
+        "repair-pack",
+    ]
+    queued = [world.agent.call("research", {"tech": tech}) for tech in techs]
+    assert all(set(result) == {"current", "queue"} for result in queued)
+    assert queued[-1]["queue"] == techs
+
+    assert "holds at most 7 technologies and is full" in rejected(
+        world, "research", {"tech": "stone-wall"}
+    )
+    assert "stone-wall" not in world.agent.call("research")["queue"]
 
 
 def test_an_assembler_makes_what_it_is_told(world: World) -> None:
@@ -985,6 +1039,19 @@ def cli(world: World, *args: str) -> dict[str, Any]:
         [os.environ["FACTOBOT_FAC"], *args], env=env, capture_output=True, text=True, timeout=60
     )
     return json.loads(ran.stdout)
+
+
+def test_inventory_lists_what_the_agent_carries(world: World) -> None:
+    give(world, "coal", 7)
+    give(world, "iron-plate", 30)
+
+    everything = cli(world, "inventory")["result"]["inventory"]
+    some = cli(world, "inventory", "iron-plate", "copper-plate")["result"]["inventory"]
+    unknown = cli(world, "inventory", "iron-plates")
+
+    assert everything == [{"name": "coal", "count": 7}, {"name": "iron-plate", "count": 30}]
+    assert some == [{"name": "iron-plate", "count": 30}, {"name": "copper-plate", "count": 0}]
+    assert unknown["error"]["code"] == "rejected"
 
 
 TICKS_PER_FISH = 48  # fish mining time 0.4 s at the character's mining speed 0.5
