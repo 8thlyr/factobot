@@ -104,8 +104,6 @@ OMP_FLAGS = [
     "yolo",
 ]
 
-# Seconds the agent gets to exit after SIGTERM before it is killed.
-AGENT_STOP_GRACE = 10.0
 # Seconds to wait for the runner's own stop signal once the agent or the daemon
 # has gone from one: systemd and a closed terminal signal every process of the
 # run, in no set order.
@@ -676,9 +674,9 @@ def _supervise(
         allow=harness.allow,
     ) as agent:
         # Stop the agent however the loop ends, including when a harness call raises,
-        # so a dead daemon never leaves an agent running unattended. bwrap's
-        # --die-with-parent and its own PID namespace take the agent's
-        # children down with it.
+        # so a dead daemon never leaves an agent running unattended. `agent` is
+        # bwrap, whose --die-with-parent and PID namespace kill the agent and its
+        # children at once, so a SIGTERM would give the harness no grace anyway.
         try:
             while True:
                 try:
@@ -701,12 +699,8 @@ def _supervise(
                     return None, reached
         finally:
             if agent.poll() is None:
-                agent.terminate()
-                try:
-                    agent.wait(timeout=AGENT_STOP_GRACE)
-                except subprocess.TimeoutExpired:
-                    agent.kill()
-                    agent.wait()
+                agent.kill()
+                agent.wait()
 
 
 # The player force's researched technologies, with the tick they were read at.

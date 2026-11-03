@@ -73,14 +73,12 @@ class BrokenWorld:
         return []
 
 
-@pytest.mark.parametrize("ignores_sigterm", [False, True], ids=["terminated", "killed"])
 def test_agent_is_stopped_and_home_removed_when_harness_call_raises(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ignores_sigterm: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     agent_name = f"factobot-test-agent-{uuid.uuid4().hex}"
     agent = tmp_path / "agent"
-    trap = "trap '' TERM\n" if ignores_sigterm else ""
-    agent.write_text(f"#!/bin/bash\n{trap}exec -a {agent_name} sleep 600\n")
+    agent.write_text(f"#!/bin/bash\nexec -a {agent_name} sleep 600\n")
     agent.chmod(0o755)
 
     homes = tmp_path / "tmp"
@@ -89,7 +87,6 @@ def test_agent_is_stopped_and_home_removed_when_harness_call_raises(
     fac = tmp_path / "fac"
     fac.touch()
     monkeypatch.setattr(playtest, "find_agent_fac", lambda: fac)
-    monkeypatch.setattr(playtest, "AGENT_STOP_GRACE", 0.5)
     socket_dir = tmp_path / "socket"
     socket_dir.mkdir()
 
