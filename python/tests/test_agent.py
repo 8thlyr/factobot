@@ -187,6 +187,45 @@ def test_a_walk_into_a_building_says_so(world: World) -> None:
     assert "assembling-machine-1 at 10.5, 0.5" in failed["error"]
 
 
+def test_a_walk_off_the_explored_map_says_nothing_of_what_blocks_it(world: World) -> None:
+    # Chunk 0,-13 lies past the explored start area: a building and a ring
+    # of walls there are as unseen to the agent as to a player.
+    world.lua(
+        """
+local s = game.surfaces[1]
+s.request_to_generate_chunks({16, -400}, 1)
+s.force_generate_chunk_requests()
+local area = {{0, -416}, {32, -384}}
+for _, e in pairs(s.find_entities_filtered{area = area}) do e.destroy() end
+local tiles = {}
+for x = 0, 31 do
+  for y = -416, -385 do tiles[#tiles + 1] = {name = "grass-1", position = {x, y}} end
+end
+s.set_tiles(tiles)
+"""
+    )
+    assert world.lua("storage.agent.explored['0,-13'] == nil")
+    put(world, "assembling-machine-1", 8.5, -400.5)
+    for d in range(-2, 3):
+        for x, y in ((20 + d, -402), (20 + d, -398), (18, -400 + d), (22, -400 + d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+
+    try:
+        for target in ({"x": 8.5, "y": -400.5}, {"x": 20.5, "y": -399.5}):
+            walk = world.agent.call("walk", {**target, "within": 0})
+            failed = run_until_done(world, walk["id"], 6000)
+
+            assert failed["state"] == "failed"
+            assert failed["error"] == "no path: nothing walkable reaches that point"
+    finally:
+        # The lab's reset clears only around the origin; later tests count
+        # buildings across the whole surface.
+        world.lua(
+            "for _, e in pairs(game.surfaces[1].find_entities_filtered"
+            "{area = {{0, -416}, {32, -384}}}) do e.destroy() end"
+        )
+
+
 def test_a_walk_that_gets_boxed_in_fails_as_stuck(world: World) -> None:
     walk = world.agent.call("walk", {"x": 30, "y": 0, "within": 0})
     world.run_ticks(30)
