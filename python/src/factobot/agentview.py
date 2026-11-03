@@ -145,10 +145,17 @@ class View:
 
 
 def newest_run(root: Path) -> Path:
-    runs = sorted(root.glob("*/transcript.jsonl"), key=lambda path: path.stat().st_mtime)
+    # A run directory exists from the moment the playtest starts, while the
+    # world is still booting; its transcript appears only once the agent
+    # starts. Pick the newest directory, not the newest transcript, so a run
+    # that is still booting is not passed over for the previous one.
+    runs = sorted(
+        (path for path in root.glob("*/") if path.is_dir()),
+        key=lambda path: path.stat().st_mtime,
+    )
     if not runs:
         raise SystemExit(f"no playtest runs under {root}")
-    return runs[-1].parent
+    return runs[-1]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -175,7 +182,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     run = args.run or newest_run(Path("target/playtests"))
-    if not (run / "transcript.jsonl").exists():
+    if not run.is_dir():
+        raise SystemExit(f"{run} is not a playtest run directory")
+    if args.no_follow and not (run / "transcript.jsonl").exists():
         raise SystemExit(f"{run} has no transcript.jsonl")
     transcript = Follower(run / "transcript.jsonl")
     calls = Follower(run / "world" / "calls.jsonl")
@@ -186,6 +195,8 @@ def main(argv: list[str] | None = None) -> int:
         result_lines=args.result_lines,
     )
     view.line(BOLD, f"watching {run}")
+    if not (run / "transcript.jsonl").exists():
+        view.line(DIM, "no transcript yet: the world is still booting, waiting for the agent")
     try:
         # What happened before we started has no tick to show: the transcript
         # carries no times, so print it bare, then tick each event seen live.
