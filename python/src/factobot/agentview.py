@@ -3,11 +3,13 @@
     python -m factobot.agentview                      # newest run in target/playtests
     python -m factobot.agentview target/playtests/red-science-20261102-230056
 
-Reads the run's `transcript.jsonl` (Claude Code's stream-json events) and the
-world's `calls.jsonl`. It prints what the agent has done so far, then follows
-the run, prefixing each new line with the game tick of the latest `fac` call.
-It only reads files, so it can watch from another terminal on the same host
-while the run goes on.
+Reads the run's `transcript.jsonl` (the harness's stdout: Claude Code's
+stream-json or omp's JSON events, told apart by their shape) and the world's
+`calls.jsonl`. For a harness whose output it does not know, it shows each
+`fac` call from `calls.jsonl` instead, so any agent can be watched. It prints
+what the agent has done so far, then follows the run, prefixing each new line
+with the game tick of the latest `fac` call. It only reads files, so it can
+watch from another terminal on the same host while the run goes on.
 """
 
 from __future__ import annotations
@@ -21,6 +23,10 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, TextIO
+
+# Event types that mark a transcript as Claude Code's stream-json or omp's JSON mode.
+CLAUDE_EVENTS = {"system", "assistant", "user", "result"}
+OMP_EVENTS = {"session", "agent_start", "message_end", "tool_execution_end", "agent_end"}
 
 RESET = "\033[0m"
 BOLD = "\033[1m"
@@ -49,7 +55,7 @@ class Follower:
         self.offset += len(data)
         *lines, self.partial = (self.partial + data).split(b"\n")
         for line in lines:
-            # Claude Code's stdout also carries the odd non-JSON line from host hooks.
+            # A harness's stdout can carry the odd non-JSON line (warnings, hooks).
             if not line.startswith(b"{"):
                 continue
             try:
@@ -67,6 +73,8 @@ class View:
         self.width = width
         self.result_lines = result_lines
         self.tick: int | None = None
+        # "claude" or "omp" once the transcript shows which; None shows the call log.
+        self.harness: str | None = None
 
     def paint(self, style: str, text: str) -> str:
         return f"{style}{text}{RESET}" if self.color else text
@@ -83,8 +91,27 @@ class View:
     def call(self, call: dict[str, Any]) -> None:
         if isinstance(call.get("tick"), int):
             self.tick = call["tick"]
+        # With no transcript this view can read, the call log is the agent's story.
+        if self.harness is None and call.get("surface") == "agent":
+            params = call.get("params")
+            params_text = json.dumps(params, separators=(",", ":")) if params else ""
+            self.line(CYAN, f"fac {call.get('method')} {params_text}".rstrip())
+            style, text = self.summarize(json.dumps(call.get("response")))
+            self.line(style, f"  {text}")
 
     def event(self, event: dict[str, Any]) -> None:
+        kind = event.get("type")
+        if self.harness is None:
+            if kind in CLAUDE_EVENTS:
+                self.harness = "claude"
+            elif kind in OMP_EVENTS:
+                self.harness = "omp"
+        if self.harness == "claude":
+            self.claude_event(event)
+        elif self.harness == "omp":
+            self.omp_event(event)
+
+    def claude_event(self, event: dict[str, Any]) -> None:
         kind = event.get("type")
         if kind == "system" and event.get("subtype") == "init":
             self.line(BOLD, f"agent started: {event.get('model')}")
@@ -97,7 +124,7 @@ class View:
             content = event.get("message", {}).get("content", [])
             for block in content if isinstance(content, list) else []:
                 if block.get("type") == "tool_result":
-                    self.result(block)
+                    self.result(block.get("content"), is_error=bool(block.get("is_error")))
         elif kind == "result":
             cost = event.get("total_cost_usd")
             cost_text = f", ${cost:.2f}" if isinstance(cost, int | float) else ""
@@ -105,23 +132,41 @@ class View:
             if event.get("result"):
                 self.line(BOLD, str(event["result"]))
 
+    def omp_event(self, event: dict[str, Any]) -> None:
+        # omp streams every token as `message_update`; the finished message
+        # (`message_end`) and the tool's result (`tool_execution_end`) carry it all.
+        kind = event.get("type")
+        message = event.get("message")
+        if kind == "session":
+            self.line(BOLD, "agent started: omp")
+        elif kind == "message_end" and isinstance(message, dict):
+            if message.get("role") == "assistant":
+                for block in message.get("content", []):
+                    self.assistant(block)
+        elif kind == "tool_execution_end":
+            result = event.get("result")
+            content = result.get("content") if isinstance(result, dict) else result
+            self.result(content, is_error=bool(event.get("isError")))
+        elif kind == "agent_end":
+            self.line(BOLD, "agent finished")
+
     def assistant(self, block: dict[str, Any]) -> None:
         if block.get("type") == "text" and block.get("text", "").strip():
             self.line(BOLD, block["text"].strip())
         elif block.get("type") == "thinking" and block.get("thinking", "").strip():
-            # Recent models return empty thinking blocks; show it when there is some.
+            # Claude Code gives recent models' thinking blocks as empty; show it when there is some.
             self.line(DIM, block["thinking"].strip())
-        elif block.get("type") == "tool_use":
-            tool_input = block.get("input", {})
+        elif block.get("type") in ("tool_use", "toolCall"):
+            # Claude Code's tool_use carries `input`, omp's toolCall `arguments`.
+            tool_input = block.get("input", block.get("arguments", {}))
             command = tool_input.get("command") if isinstance(tool_input, dict) else None
             self.line(CYAN, f"$ {command}" if command else f"{block.get('name')} {tool_input}")
 
-    def result(self, block: dict[str, Any]) -> None:
-        content = block.get("content")
+    def result(self, content: Any, *, is_error: bool) -> None:
         if isinstance(content, list):
             content = "\n".join(part.get("text", "") for part in content if isinstance(part, dict))
         lines = [line for line in str(content or "").splitlines() if line.strip()]
-        if block.get("is_error"):
+        if is_error:
             self.line(RED, "\n".join(["error:", *lines[: self.result_lines]]))
             return
         for line in lines[: self.result_lines]:
@@ -202,7 +247,14 @@ def main(argv: list[str] | None = None) -> int:
         # carries no times, so print it bare, then tick each event seen live.
         for event in transcript.read():
             view.event(event)
+        if view.harness is None:
+            for call in calls.read():
+                view.call(call)
         while not args.no_follow:
+            if view.harness is None:
+                # Learn the harness before showing calls a known one also shows.
+                for event in transcript.read():
+                    view.event(event)
             for call in calls.read():
                 view.call(call)
             for event in transcript.read():
