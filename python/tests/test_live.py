@@ -65,6 +65,18 @@ def test_calls_are_logged_with_game_ticks(world: World) -> None:
     assert entry["tick"] == entry["response"]["result"]["game"]["tick"]
 
 
+def test_rejected_calls_are_logged_with_game_ticks(world: World) -> None:
+    before = world.agent.status()["game"]["tick"]
+    with pytest.raises(FactobotError):
+        world.agent.call("craft", {"recipe": "no-such-recipe"})
+    entry = world.calls()[-1]
+    after = world.agent.status()["game"]["tick"]
+
+    assert entry["method"] == "craft"
+    assert entry["response"]["error"]["code"] == "rejected"
+    assert before <= entry["tick"] <= after
+
+
 def test_world_is_base_game_peaceful_without_enemy_bases(world: World) -> None:
     assert world.lua("game.surfaces[1].peaceful_mode") is True
     enemies = world.lua('game.surfaces[1].count_entities_filtered{force="enemy"}')
