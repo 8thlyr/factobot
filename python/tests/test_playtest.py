@@ -225,6 +225,12 @@ def test_world_that_fails_to_boot_after_a_stop_still_writes_the_summary(
         yield SavingWorld(tmp_path / "agent.sock")
 
     monkeypatch.setattr(playtest, "start_world", start_world)
+    # A reused --out: an earlier run's transcript must not leak into this summary.
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "transcript.jsonl").write_text(
+        json.dumps({"type": "result", "num_turns": 42, "total_cost_usd": 1.5, "result": "old"})
+        + "\n"
+    )
 
     def run() -> dict[str, Any]:
         return playtest.run_playtest(
@@ -256,6 +262,9 @@ def test_world_that_fails_to_boot_after_a_stop_still_writes_the_summary(
     assert summary["start_tick"] is None
     assert summary["end_tick"] is None
     assert summary["packs"] is None
+    assert summary["turns"] is None
+    assert summary["cost_usd"] is None
+    assert summary["final_answer"] is None
 
 
 def start_runner(tmp_path: Path) -> tuple[subprocess.Popen[bytes], int]:

@@ -145,6 +145,10 @@ def run_playtest(
         wrapper.chmod(0o755)
 
         transcript = out_dir / "transcript.jsonl"
+        # A reused --out may hold an earlier run's transcript. Remove it now, so a
+        # stop during boot, which never opens a new one, can't report that run's
+        # turns, cost and answer as this one's.
+        transcript.unlink(missing_ok=True)
         started = time.monotonic()
         # Unset until the world first answers; a stop during boot can leave them so.
         start: dict[str, Any] | None = None
