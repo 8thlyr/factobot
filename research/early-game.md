@@ -69,7 +69,8 @@ Hand time = mining_time / 0.5. Measured times agree within 1 tick, with 1 extra 
 | Target | mining_time | Hand time | Yield | Items/s | Fuel gathered | Source |
 |---|---|---|---|---|---|---|
 | Iron, copper, coal, stone ore | 1 | 2.0 s (measured 2.02 s) | 1 | 0.495 | Coal: 1.98 MW | [resources.lua L79-135][res] |
-| Tree (living, and `dry-tree`) | 0.55 | 1.1 s (measured 66 ticks) | 4 wood | 3.64 | 7.27 MW | [trees.lua L4881][trees], [L4987](https://github.com/wube/factorio-data/blob/acf5a342afcb66c066b9d88d202e8622112da117/base/prototypes/entity/trees.lua#L4987) |
+| Tree (living) | 0.55 | 1.1 s (measured 66 ticks) | 4 wood | 3.64 | 7.27 MW | [trees.lua L4881][trees] |
+| `dry-tree` | 0.5 | 1.0 s | 4 wood | 4.0 | 8 MW | [trees.lua L4987](https://github.com/wube/factorio-data/blob/acf5a342afcb66c066b9d88d202e8622112da117/base/prototypes/entity/trees.lua#L4987) |
 | Dead trees (`dead-tree-desert`, `dead-grey-trunk`, `dead-dry-hairy-tree`, `dry-hairy-tree`) | 0.5 | 1.0 s | 2 wood | 2.0 | 4 MW | [trees.lua L5084-5412](https://github.com/wube/factorio-data/blob/acf5a342afcb66c066b9d88d202e8622112da117/base/prototypes/entity/trees.lua#L5084) |
 | Big rock | 2 | 4.0 s (measured 241 ticks) | 20 stone (fixed) | 5.0 | none | [decoratives.lua L4475][bigrock] |
 | Big sand rock | 2 | 4.0 s | 19 to 25 stone (mean 22) | 5.5 | none | [decoratives.lua L5092][sandrock] |
