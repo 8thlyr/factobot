@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from factobot.agentview import View, main, newest_run
+from factobot.agentview import Follower, View, main, newest_run
 
 
 def render(events: list[dict[str, Any]], calls: list[dict[str, Any]]) -> list[str]:
@@ -96,6 +96,55 @@ def test_known_harness_leaves_the_call_log_to_its_transcript() -> None:
     assert render([{"type": "system", "subtype": "init", "model": "m"}], [CALL]) == [
         "agent started: m"
     ]
+
+
+def test_claude_tool_calls_and_results() -> None:
+    lines = render(
+        [
+            {"type": "system", "subtype": "init", "model": "m"},
+            {
+                "type": "assistant",
+                "message": {
+                    "content": [
+                        {"type": "tool_use", "name": "Bash", "input": {"command": "fac status"}},
+                        {"type": "tool_use", "name": "Skill", "input": {"skill": "s"}},
+                    ]
+                },
+            },
+            {
+                "type": "user",
+                "message": {
+                    "content": [
+                        {"type": "tool_result", "content": '{"ok":true,"result":1}\na\nb\nc'},
+                        {"type": "tool_result", "content": "denied", "is_error": True},
+                    ]
+                },
+            },
+        ],
+        [],
+    )
+    assert lines == [
+        "agent started: m",
+        "$ fac status",
+        "Skill {'skill': 's'}",
+        "ok 1",
+        "a",
+        "b",
+        "... 1 more line",
+        "error:",
+        "denied",
+    ]
+
+
+def test_follower_holds_a_partial_line_until_its_newline(tmp_path: Path) -> None:
+    path = tmp_path / "t.jsonl"
+    follower = Follower(path)
+    assert list(follower.read()) == []
+    path.write_bytes(b'not json\n{"type":"a"}\n{"type":')
+    assert list(follower.read()) == [{"type": "a"}]
+    with path.open("ab") as file:
+        file.write(b'"b"}\n')
+    assert list(follower.read()) == [{"type": "b"}]
 
 
 def test_malformed_messages_are_skipped() -> None:
