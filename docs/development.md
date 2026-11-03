@@ -18,7 +18,7 @@ mise run fetch-factorio             # free headless server into ~/.cache/factobo
 mise run check                      # everything CI runs
 ```
 
-`mise tasks` lists the rest: `fmt`, `lint`, `test`, `test-live`, `luals-types`, `dev`, `playtest`. `lint` generates lua-language-server types for the pinned Factorio API with FMTK (into `target/factorio-luals`), so a misspelled field or method on a game object fails lint before it reaches the game.
+`mise tasks` lists the rest: `fmt`, `lint`, `test`, `test-live`, `luals-types`, `dev`, `playtest`, `agent-view`. `lint` generates lua-language-server types for the pinned Factorio API with FMTK (into `target/factorio-luals`), so a misspelled field or method on a game object fails lint before it reaches the game.
 
 Screenshots, the live viewer and the camera tests also need Xvfb and Mesa (`sudo pacman -S --needed xorg-server-xvfb mesa` on Arch) and the graphical client: `mise run fetch-factorio -- --client` (needs `FACTORIO_TOKEN`). The CI runner on anvil has a copy of the client in `/home/actions-factobot/.cache/factobot/factorio/`; refresh it there when `FACTORIO_VERSION` changes.
 
@@ -70,6 +70,8 @@ Clients load in about 5 s from a shared sprite atlas cache, kept in `atlas-cache
 ### Playtests
 
 `mise run playtest -- playtests/smoke.md --model sonnet` boots a fresh world and runs Claude Code headless against it. A `.lua` file of the same name next to the task (`playtests/power-and-research.lua`) runs in the world first, to give the agent items or research so the playtest covers only the new commands. The agent works in an empty temporary directory, and its only allowed tool is running `fac ...`. Its `fac` refuses `dev`, `daemon`, `watch` and `--dev-socket`, and its sandbox gets the agent socket only, with no host settings, CLAUDE.md, skills or MCP servers. The run directory (`target/playtests/<task>-<time>/`) holds `transcript.jsonl`, the world's `calls.jsonl`, and `summary.json` with turns, cost, `fac` calls and errors, and the final answer. Use it on each new command to see whether an agent can find and use it from `--help` alone. This is a development check, not the benchmark sandbox.
+
+`mise run agent-view` follows the newest run under `target/playtests/` from a second terminal on the same host (`mise run agent-view -- RUN_DIR` picks one): the agent's messages, each `fac` command it runs and the first lines of what it returned, with errors in red. It prints the run so far, then follows it and prefixes each new line with the game tick of the latest `fac` call. It only reads the run's files, so stopping it leaves the run alone. The agent's reasoning does not show: Claude Code's stream-json gives recent models' thinking blocks as empty, so the agent's short messages between commands are all there is.
 
 ### Benchmark runs
 

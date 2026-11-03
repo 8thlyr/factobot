@@ -1,0 +1,207 @@
+"""Follow a playtest agent live: what it says, the `fac` commands it runs and what they return.
+
+    python -m factobot.agentview                      # newest run in target/playtests
+    python -m factobot.agentview target/playtests/red-science-20261102-230056
+
+Reads the run's `transcript.jsonl` (Claude Code's stream-json events) and the
+world's `calls.jsonl`. It prints what the agent has done so far, then follows
+the run, prefixing each new line with the game tick of the latest `fac` call.
+It only reads files, so it can watch from another terminal on the same host
+while the run goes on.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sys
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any, TextIO
+
+RESET = "\033[0m"
+BOLD = "\033[1m"
+DIM = "\033[2m"
+RED = "\033[31m"
+GREEN = "\033[32m"
+YELLOW = "\033[33m"
+CYAN = "\033[36m"
+
+
+class Follower:
+    """Yields the complete JSON objects appended to a JSONL file since the last read."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.offset = 0
+        self.partial = b""
+
+    def read(self) -> Iterator[dict[str, Any]]:
+        try:
+            with self.path.open("rb") as file:
+                file.seek(self.offset)
+                data = file.read()
+        except FileNotFoundError:
+            return
+        self.offset += len(data)
+        *lines, self.partial = (self.partial + data).split(b"\n")
+        for line in lines:
+            # Claude Code's stdout also carries the odd non-JSON line from host hooks.
+            if not line.startswith(b"{"):
+                continue
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict):
+                yield event
+
+
+class View:
+    def __init__(self, out: TextIO, *, color: bool, width: int, result_lines: int) -> None:
+        self.out = out
+        self.color = color
+        self.width = width
+        self.result_lines = result_lines
+        self.tick: int | None = None
+
+    def paint(self, style: str, text: str) -> str:
+        return f"{style}{text}{RESET}" if self.color else text
+
+    def line(self, style: str, text: str) -> None:
+        prefix = f"{self.tick:>8} " if self.tick is not None else " " * 9
+        room = max(self.width - len(prefix), 20)
+        for i, part in enumerate(text.splitlines() or [""]):
+            if len(part) > room:
+                part = part[: room - 1] + "…"
+            lead = prefix if i == 0 else " " * len(prefix)
+            self.out.write(self.paint(DIM, lead) + self.paint(style, part) + "\n")
+
+    def call(self, call: dict[str, Any]) -> None:
+        if isinstance(call.get("tick"), int):
+            self.tick = call["tick"]
+
+    def event(self, event: dict[str, Any]) -> None:
+        kind = event.get("type")
+        if kind == "system" and event.get("subtype") == "init":
+            self.line(BOLD, f"agent started: {event.get('model')}")
+        elif kind == "system" and event.get("subtype") == "permission_denied":
+            self.line(YELLOW, f"denied: {event.get('tool_name')}")
+        elif kind == "assistant":
+            for block in event.get("message", {}).get("content", []):
+                self.assistant(block)
+        elif kind == "user":
+            content = event.get("message", {}).get("content", [])
+            for block in content if isinstance(content, list) else []:
+                if block.get("type") == "tool_result":
+                    self.result(block)
+        elif kind == "result":
+            cost = event.get("total_cost_usd")
+            cost_text = f", ${cost:.2f}" if isinstance(cost, int | float) else ""
+            self.line(BOLD, f"agent finished: {event.get('num_turns')} turns{cost_text}")
+            if event.get("result"):
+                self.line(BOLD, str(event["result"]))
+
+    def assistant(self, block: dict[str, Any]) -> None:
+        if block.get("type") == "text" and block.get("text", "").strip():
+            self.line(BOLD, block["text"].strip())
+        elif block.get("type") == "thinking" and block.get("thinking", "").strip():
+            # Recent models return empty thinking blocks; show it when there is some.
+            self.line(DIM, block["thinking"].strip())
+        elif block.get("type") == "tool_use":
+            tool_input = block.get("input", {})
+            command = tool_input.get("command") if isinstance(tool_input, dict) else None
+            self.line(CYAN, f"$ {command}" if command else f"{block.get('name')} {tool_input}")
+
+    def result(self, block: dict[str, Any]) -> None:
+        content = block.get("content")
+        if isinstance(content, list):
+            content = "\n".join(part.get("text", "") for part in content if isinstance(part, dict))
+        lines = [line for line in str(content or "").splitlines() if line.strip()]
+        if block.get("is_error"):
+            self.line(RED, "\n".join(["error:", *lines[: self.result_lines]]))
+            return
+        for line in lines[: self.result_lines]:
+            style, text = self.summarize(line)
+            self.line(style, f"  {text}")
+        if (hidden := len(lines) - self.result_lines) > 0:
+            self.line(DIM, f"  ... {hidden} more line{'s' if hidden > 1 else ''}")
+
+    @staticmethod
+    def summarize(line: str) -> tuple[str, str]:
+        """Style and text for one line of output: a `fac` response as `ok …` or `error …`."""
+        try:
+            response = json.loads(line)
+        except json.JSONDecodeError:
+            return DIM, line
+        if not isinstance(response, dict) or "ok" not in response:
+            return DIM, line
+        if response["ok"]:
+            return GREEN, f"ok {json.dumps(response.get('result'), separators=(',', ':'))}"
+        return RED, f"error {json.dumps(response.get('error'), separators=(',', ':'))}"
+
+
+def newest_run(root: Path) -> Path:
+    runs = sorted(root.glob("*/transcript.jsonl"), key=lambda path: path.stat().st_mtime)
+    if not runs:
+        raise SystemExit(f"no playtest runs under {root}")
+    return runs[-1].parent
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m factobot.agentview",
+        description="Follow a playtest agent: its messages, the fac commands it runs and "
+        "their results, each line prefixed with the game tick. Ctrl+C stops watching; "
+        "the run goes on.",
+        epilog="Example: python -m factobot.agentview target/playtests/red-science-20261102-230056",
+    )
+    parser.add_argument(
+        "run",
+        nargs="?",
+        type=Path,
+        help="playtest run directory [default: the newest under target/playtests]",
+    )
+    parser.add_argument("--no-follow", action="store_true", help="print what is there and exit")
+    parser.add_argument(
+        "--result-lines",
+        type=int,
+        default=3,
+        help="lines of each command's output to show [default: 3]",
+    )
+    args = parser.parse_args(argv)
+
+    run = args.run or newest_run(Path("target/playtests"))
+    if not (run / "transcript.jsonl").exists():
+        raise SystemExit(f"{run} has no transcript.jsonl")
+    transcript = Follower(run / "transcript.jsonl")
+    calls = Follower(run / "world" / "calls.jsonl")
+    view = View(
+        sys.stdout,
+        color=sys.stdout.isatty() and "NO_COLOR" not in os.environ,
+        width=shutil.get_terminal_size().columns,
+        result_lines=args.result_lines,
+    )
+    view.line(BOLD, f"watching {run}")
+    try:
+        # What happened before we started has no tick to show: the transcript
+        # carries no times, so print it bare, then tick each event seen live.
+        for event in transcript.read():
+            view.event(event)
+        while not args.no_follow:
+            for call in calls.read():
+                view.call(call)
+            for event in transcript.read():
+                view.event(event)
+            sys.stdout.flush()
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
