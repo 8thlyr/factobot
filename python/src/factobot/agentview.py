@@ -184,7 +184,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     run = args.run or newest_run(Path("target/playtests"))
-    if not run.is_dir():
+    # playtest.py makes world/ as the run starts and transcript.jsonl once the
+    # agent starts; a directory with neither is not a run and never will be.
+    if not run.is_dir() or not ((run / "world").is_dir() or (run / "transcript.jsonl").exists()):
         raise SystemExit(f"{run} is not a playtest run directory")
     if args.no_follow and not (run / "transcript.jsonl").exists():
         raise SystemExit(f"{run} has no transcript.jsonl")

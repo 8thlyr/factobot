@@ -1,11 +1,13 @@
-"""Which run `agentview` attaches to by default."""
+"""Which run `agentview` attaches to."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
 
-from factobot.agentview import newest_run
+import pytest
+
+from factobot.agentview import main, newest_run
 
 
 def test_newest_run_picks_a_run_still_booting(tmp_path: Path) -> None:
@@ -36,3 +38,10 @@ def test_newest_run_prefers_a_live_run_over_one_that_just_finished(tmp_path: Pat
     os.utime(older, (3_000, 3_000))
 
     assert newest_run(tmp_path) == live
+
+
+def test_a_directory_that_is_not_a_run_fails_instead_of_waiting(tmp_path: Path) -> None:
+    (tmp_path / "x").mkdir()
+
+    with pytest.raises(SystemExit, match="is not a playtest run directory"):
+        main([str(tmp_path)])
