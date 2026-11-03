@@ -395,7 +395,7 @@ How it applies to the agent: we can't reroll, so treat the seed as a route probl
 
 Total with prod3 is about 241k iron plates, 179k copper plates and about 21k steel.
 
-The largest machine load is steel. It takes 310k furnace-seconds at speed 1 for science alone, i.e. 43 steel-furnace-hours. Purple is the big consumer: 30 rails per 3 packs, and each electric furnace needs 10 steel.
+Steel is the costliest plate per unit: 16 s per plate, 20% of all smelting time ([production-chains.md §1](production-chains.md)). It takes 310k furnace-seconds at speed 1 for science alone, i.e. 43 steel-furnace-hours. Purple is the big consumer: 30 rails per 3 packs, and each electric furnace needs 10 steel.
 
 Oil needs about 490k crude in total. Over 5 h that is about 27 crude/s, i.e. 270% total yield and 1.4 refineries at 20 crude/s each.
 
