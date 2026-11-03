@@ -1,4 +1,4 @@
-# Daemon protocol, version 1
+# Daemon protocol, version 2
 
 Every factobot client (the `fac` CLI, the Python package, the MCP server) talks to the daemon with this protocol. The Rust types in `crates/factobot/src/protocol.rs` are the reference implementation; change both together and bump the version on any breaking change.
 
@@ -27,7 +27,7 @@ The daemon creates a missing socket directory with mode 0700. It appends every c
 ## Request
 
 ```json
-{"v": 1, "id": 7, "method": "status", "params": null}
+{"v": 2, "id": 7, "method": "status", "params": null}
 ```
 
 | Field | Type | Meaning |
@@ -40,8 +40,8 @@ The daemon creates a missing socket directory with mode 0700. It appends every c
 ## Response
 
 ```json
-{"v": 1, "id": 7, "ok": true, "result": {}}
-{"v": 1, "id": 7, "ok": false, "error": {"code": "unknown_method", "message": "unknown method \"jump\""}}
+{"v": 2, "id": 7, "ok": true, "result": {}}
+{"v": 2, "id": 7, "ok": false, "error": {"code": "unknown_method", "message": "unknown method \"jump\""}}
 ```
 
 | Error code | Meaning |
@@ -60,19 +60,19 @@ No params. Returns:
 
 ```json
 {
-  "daemon": {"version": "0.1.0", "protocol": 1},
+  "daemon": {"version": "0.1.0", "protocol": 2},
   "game": {
     "tick": 227,
     "tick_paused": false,
     "speed": 1,
     "game_version": "2.1.24",
-    "mod_version": "0.4.0",
+    "mod_version": "0.5.0",
     "connected_players": 0
   }
 }
 ```
 
-The other agent methods act through the agent's body, a playerless `character` (decisions 30 to 37 and 39 to 42). Positions are map tiles `{"x", "y"}`, x east and y south. Every collection in a result is a JSON list, empty or not.
+The other agent methods act through the agent's body, a playerless `character` (decisions 30 to 37, 39 to 42 and 49). Positions are map tiles `{"x", "y"}`, x east and y south. Every collection in a result is a JSON list, empty or not.
 
 ### Jobs
 
@@ -88,21 +88,22 @@ A job is `{"id", "kind", "state", "started_tick", "ended_tick", "error"}` plus f
 
 | Method | Params | Result |
 |---|---|---|
-| `observe` | `{"radius"}` 1 to 32, default 10 | `{"position", "reach": {"build", "interact", "mine"}, "inventory": [{"name", "count"}], "crafting": [{"recipe", "count", "prerequisite"}], "jobs": [running jobs], "radius", "entities": [{"name", "type", "position", "distance", "item"}], "entities_not_shown", "resources": [{"name", "tiles", "amount", "nearest", "distance"}]}`. Entities are the nearest 50 within the radius other than resources and the agent; `item` names the item of an `item-on-ground`. Resources are summed per kind; water tiles are listed among them as `water`, with no `amount`. |
+| `observe` | `{"radius"}` 1 to 32, default 10 | `{"position", "reach": {"build", "interact", "mine"}, "inventory": [{"name", "count"}], "crafting": [{"recipe", "count", "prerequisite"}], "jobs": [running jobs], "radius", "entities": [{"name", "type", "position", "distance", "item", "underground", "paired_with"}], "entities_not_shown", "resources": [{"name", "tiles", "amount", "nearest", "distance"}]}`. Entities are the nearest 50 within the radius other than resources and the agent, fish in the water (type `fish`) included; `item` names the item of an `item-on-ground`; an underground belt shows `underground` and `paired_with` as `inspect` does. Resources are summed per kind; water tiles are listed among them as `water`, with no `amount`. |
 | `map` | none | `{"position", "patches": [{"name", "tiles", "amount", "nearest", "distance", "center", "area": {"left_top", "right_bottom"}}]}`: resource patches and water (`name` `water`, no `amount`) in explored chunks, nearest first. Tiles in touching chunks count as one patch. Explored chunks are freeplay's starting area (200 tiles around spawn) and the 5x5 chunks around every chunk the agent has entered. |
 | `walk` | `{"x", "y", "within"}`; `within` 0 to 10, default 1; the target at most 500 tiles away | The job. The route comes from the game's pathfinder; the job ends within about `within` tiles of the target, fails with `no path` when nothing walkable reaches it or the pathfinder gives no route in 10 seconds, and fails with `stuck` after 2 seconds without progress. |
-| `mine` | `{"x", "y", "count"}`; `count` 1 to 1000, default 1 | The job. Mines what the agent would select at that point. Resources, trees and rocks must be within `reach.mine` of their collision box; the agent's own buildings and items on the ground within `reach.interact` of their bounding box, else `rejected` (a point too far away for either is rejected without saying what is there). A mined building comes back to the inventory with everything it held. Fluids such as crude oil can't be mined by hand. Resources stop after `count` units, everything else when it is gone; a full inventory fails the job. |
+| `mine` | `{"x", "y", "count"}`; `count` 1 to 1000, default 1 | The job. Mines what the agent would select at that point. Resources, trees and rocks must be within `reach.mine` of their collision box; fish, the agent's own buildings and items on the ground within `reach.interact` of their bounding box, else `rejected` (a point too far away for either is rejected without saying what is there). A fish gives 5 `raw-fish` after 0.8 s. A mined building comes back to the inventory with everything it held. Fluids such as crude oil can't be mined by hand. Resources stop after `count` units, everything else when it is gone; a full inventory fails the job. |
 | `craft` | `{"recipe", "count"}`; `count` 1 to 1000, default 1 | The job. `rejected` when the recipe is unknown, locked, needs a machine, or there are not enough ingredients for `count` crafts (intermediates included). |
 | `job` | `{"id"}` | The job. |
 | `jobs` | none | `{"running": [jobs]}` |
 | `cancel` | `{"id"}` | The cancelled walk or mine job. Crafts can't be cancelled. |
-| `place` | `{"item", "x", "y", "direction"}`; `direction` `north` (default), `east`, `south` or `west` | The placed building, as `inspect` shows it but without `distance`. Instant. The position snaps to the tile grid as the cursor does. `rejected` when the agent has none of the item, it isn't a building, its nearest edge would be more than `reach.build` away, or the game's manual build check fails (overlap, including with the agent; water; a mining drill with nothing to mine under it; an offshore pump not on the shore facing the water), with the reason. |
-| `insert` | `{"x", "y", "item", "count"}`; `count` default all the agent carries | `{"inserted", "entity"}`. Instant. Into one of the agent's buildings within `reach.interact`; the game puts the item where it belongs (fuel slot, furnace input, chest) and `rejected` when the building can't take it. The gun and armor the agent has equipped stay on it and don't count as carried. |
+| `place` | `{"item", "x", "y", "direction", "belt_type"}`; `direction` `north` (default), `east`, `south` or `west`; `belt_type` `input` (default) or `output`, for underground belts only | The placed building, as `inspect` shows it but without `distance`. Instant. The position snaps to the tile grid as the cursor does. An underground belt is the entrance (`input`) or the exit (`output`) of a pair; both ends take the direction items travel, and the exit goes further along that way (at most 4 tiles between the ends for `underground-belt`). `rejected` when the agent has none of the item, it isn't a building, its nearest edge would be more than `reach.build` away, or the game's manual build check fails (overlap, including with the agent; water; a mining drill with nothing to mine under it; an offshore pump not on the shore facing the water), with the reason. `belt_type` on anything but an underground belt is `bad_request`. |
+| `insert` | `{"x", "y", "item", "count"}`; `count` default all the agent carries | `{"inserted", "entity"}`. Instant. Into one of the agent's buildings within `reach.interact`; the game puts the item where it belongs (fuel slot, furnace input, chest, assembler input, module slots, a rocket silo's input or its rocket's payload) and `rejected` when the building can't take it. Modules go only where the machine and its recipe allow all their effects; the rejection says which effect is refused, or that the module slots are full or missing. A rocket silo takes its payload (`raw-fish`, `satellite`) while the rocket is still being built. The gun and armor the agent has equipped stay on it and don't count as carried. |
 | `take` | `{"x", "y", "item", "count"}`; both optional | `{"taken": [{"name", "count"}], "inventory_full", "entity"}`. Instant. With no `item`, takes everything in the building's output inventories (`chest`, `crafter_output`, `burnt_result`); with one, that item from any inventory. `count` caps the total. |
-| `rotate` | `{"x", "y"}` | The building, as `inspect` shows it but without `distance`, turned a quarter clockwise. `rejected` when it can't turn. |
-| `inspect` | `{"x", "y"}` within 32 tiles | `{"name", "type", "position", "distance", "direction", "status", "inventories": [{"name", "slots", "items"}], "recipe", "progress", "burning", "mining", "drops_into", "drops_at", "fluids": [{"name", "amount"}], "pipes_to": [{"name", "position"}], "amount", "item"}`; fields that don't apply to the entity are left out. `status` is the game's entity status (`working`, `no_fuel`, `no_power`, `no_input_fluid`, `no_ingredients`, `waiting_for_space_in_destination`, ...). A drill or inserter shows `drops_into` the entity its output goes into, or else `drops_at`, where it lands on the ground. An entity with fluid boxes shows its `fluids` and the entities its pipe connections join (`pipes_to`). `amount` is what a resource tile has left; `item` names the item of an `item-on-ground`. |
+| `rotate` | `{"x", "y"}` | The building, as `inspect` shows it but without `distance`, turned a quarter clockwise. An underground belt turns around instead, as in the game: an entrance becomes an exit facing the opposite way, and an exit an entrance; one end of a joined pair turns the other with it. `rejected` when it can't turn. |
+| `inspect` | `{"x", "y"}` within 32 tiles | `{"name", "type", "position", "distance", "direction", "status", "inventories": [{"name", "slots", "items"}], "recipe", "progress", "burning", "mining", "drops_into", "drops_at", "fluids": [{"name", "amount"}], "pipes_to": [{"name", "position"}], "amount", "item", "rocket": {"status", "parts", "parts_required", "payload": [{"name", "count"}]}, "underground", "paired_with": {"name", "position"}}`; fields that don't apply to the entity are left out. `status` is the game's entity status (`working`, `no_fuel`, `no_power`, `no_input_fluid`, `no_ingredients`, `waiting_for_space_in_destination`, ...). A drill or inserter shows `drops_into` the entity its output goes into, or else `drops_at`, where it lands on the ground. An entity with fluid boxes shows its `fluids` and the entities its pipe connections join (`pipes_to`). `amount` is what a resource tile has left; `item` names the item of an `item-on-ground`. A rocket silo shows `rocket`: `status` is the game's silo status (`building_rocket`, then the rocket rising through `doors_opening`, `rocket_rising` and `arms_advance` to `rocket_ready`, then `launch_starting` and on through `rocket_flying` to `doors_closing`), `parts` the rocket parts made toward the rocket being built (back to 0 once it stands in the silo), and `payload` what the rocket will carry. An underground belt shows which end it is, `underground` (`input` or `output`), and the other end of its pair, `paired_with`, once there is one. |
 | `set_recipe` | `{"x", "y", "recipe"}` | `{"returned": [{"name", "count"}], "entity"}`. Instant. Sets what one of the agent's assembling machines within `reach.interact` makes; ingredients it held that the new recipe doesn't use come back to the inventory (spilled at the agent's feet if it is full). `rejected` for other buildings, unknown or locked recipes, and recipes the machine can't make. |
 | `research` | `{"tech", "cancel"}`, both optional | `{"current": {"name", "progress"}, "queue", "available": [{"name", "unlocks", "cost": {"units", "packs_per_unit": [{"name", "count"}], "seconds_per_unit"}, "trigger"}], "researched"}`. `current` is left out when nothing is being researched; its `progress` runs from 0 to 1. With no `tech`, only the state: `available` lists technologies whose prerequisites are researched or queued; each has a lab `cost` or, for the ones that unlock when the force crafts or mines something, a `trigger` in words (`craft 1 lab`). With `tech`, adds it to the end of the research queue, behind any of its prerequisites already there; with `cancel: true`, takes it out, along with whatever was queued behind it as a prerequisite. `rejected` for unknown technologies, trigger technologies, prerequisites neither researched nor queued (named), researched ones, ones already in the queue, a `cancel` of one not in the queue, and a technology the engine's queue won't take. |
+| `launch` | `{"x", "y"}` | `{"launched": [{"name", "count"}], "entity"}`. Instant. Launches the rocket from one of the agent's rocket silos within `reach.interact`, as the silo's Launch button does. `rejected` when it isn't a rocket silo, the rocket isn't built yet (the message gives the parts, such as 37/100), it is still rising into launch position, a launch is already under way, or the rocket has no payload (the game's button doesn't launch an empty rocket). The game counts the launch when the rocket reaches space, about 19 s later. |
 | `wait` | `{"id", "timeout"}`; `timeout` 0 to 600 s, default 60 | The job once it is no longer running, or when `timeout` seconds of real time have passed (then still `running`). Handled by the daemon, which polls the job; the game keeps running. |
 
 ## Dev methods
@@ -111,11 +112,11 @@ A job is `{"id", "kind", "state", "started_tick", "ended_tick", "error"}` plus f
 |---|---|---|
 | `lua` | `{"code": "<lua>"}` | The value of the code. Expressions return their value (`game.tick`); statements need `return`. Game objects come back as text such as `"[LuaSurface: nauvis]"`. Runtime and syntax errors are `game_error`. |
 | `world_hash` | none | `{"tick", "entities", "hash"}`: an order-independent fingerprint of every entity on the main surface. Same seed plus same inputs at the same ticks gives the same hash. |
-| `milestones` | none | `{"tick", "packs": [{"name", "made_by_hand", "made_by_machine", "used_by_labs", "first_automated_research", "machine_made_by_minute"}]}`, one entry per science pack in the lab's order (decision 43). `made_by_machine` is the force's production of the pack less what the agent hand-crafted; `used_by_labs` is what labs have used up. `first_automated_research` is the tick on which labs first used up more packs than were ever hand-crafted, so one of them was machine-made; it is left out until then, and the mod notices it at the start of the next tick. `machine_made_by_minute[k]` is how many packs machines had made by the start of tick 3600·(k+1). |
+| `milestones` | none | `{"tick", "packs": [{"name", "made_by_hand", "made_by_machine", "used_by_labs", "first_automated_research", "machine_made_by_minute"}], "rocket_launched_tick"}`, one entry per science pack in the lab's order (decision 43). `made_by_machine` is the force's production of the pack less what the agent hand-crafted; `used_by_labs` is what labs have used up. `first_automated_research` is the tick on which labs first used up more packs than were ever hand-crafted, so one of them was machine-made; it is left out until then, and the mod notices it at the start of the next tick. `machine_made_by_minute[k]` is how many packs machines had made by the start of tick 3600·(k+1). `rocket_launched_tick` is the tick the first rocket reached space (the game's `on_rocket_launched`, decision 49), or null before then. |
 | `snapshot` | `{"path": "<absolute .zip>"}` | `{"path"}`. The server quits (saving), the save is copied to `path`, and the server starts again from it. |
 | `reload` | none | `{}`. Restarts the server from its current state so mod code changes load. Factorio's `game.reload_mods()` does nothing in multiplayer, and the headless server is multiplayer. |
 | `screenshot` | `{"x", "y", "zoom", "width", "height", "path"}`, all optional (defaults: map origin, zoom 1, 1280x720, `<run dir>/screenshots/`) | `{"path", "tick", "width", "height"}`. Renders the map with the camera client, without GUI, at noon lighting. Needs a daemon started with `--camera`; otherwise `unavailable`. |
 
 ## Daemon to mod
 
-Internal to the daemon, documented here because the mod must match. The daemon sends `/factobot <method> <params as JSON>` (agent and harness methods) or `/factobot-dev <lua>` (the `lua` dev method) over RCON. The mod prints one JSON line, `{"ok": true, "result": ..., "tick": N}` or `{"ok": false, "error": "<message>", "code": "<code>", "tick": N}`, and refuses calls from players. `code` is `rejected`, `bad_request` or `unavailable` when the caller or the world state caused the error, and absent for mod bugs, which the daemon reports as `game_error`. Lua writes an empty list as `{}`, so the daemon turns every empty object in an agent result or the dev `milestones` result into `[]`.
+Internal to the daemon, documented here because the mod must match. The daemon sends `/factobot <method> <params as JSON>` (agent and harness methods) or `/factobot-dev <lua>` (the `lua` dev method) over RCON. The mod prints one JSON line, `{"ok": true, "result": ..., "tick": N}` or `{"ok": false, "error": "<message>", "code": "<code>", "tick": N}`, and refuses calls from players. `code` is `rejected`, `bad_request` or `unavailable` when the caller or the world state caused the error, and absent for mod bugs, which the daemon reports as `game_error`. Lua writes an empty list as `{}`, so the daemon turns every empty object in an agent result or the dev `milestones` result into `[]`. Lua can't write a null either, so the daemon adds `rocket_launched_tick: null` to the `milestones` result when the mod leaves it out.

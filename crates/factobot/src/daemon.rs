@@ -369,7 +369,7 @@ async fn handle(state: &State, surface: Surface, request: &Request) -> Outcome {
         (Surface::Dev, "milestones") => split(
             call_mod(state, "milestones", &Value::Null)
                 .await
-                .map(|(result, tick)| (empty_tables_as_lists(result), tick)),
+                .map(|(result, tick)| (milestones_result(result), tick)),
         ),
         (Surface::Dev, "screenshot") => (screenshot(state, &request.params).await, None),
         (Surface::Dev, "lua") => match request.params.get("code").and_then(Value::as_str) {
@@ -593,6 +593,7 @@ const AGENT_METHODS: &[&str] = &[
     "inspect",
     "set_recipe",
     "research",
+    "launch",
 ];
 
 const WAIT_DEFAULT_S: f64 = 60.0;
@@ -638,4 +639,15 @@ fn empty_tables_as_lists(value: Value) -> Value {
         Value::Array(items) => Value::Array(items.into_iter().map(empty_tables_as_lists).collect()),
         other => other,
     }
+}
+
+/// The mod's `milestones` result with empty tables as lists and
+/// `rocket_launched_tick` set to null until a rocket has launched: Lua
+/// leaves a nil field out of its JSON.
+fn milestones_result(result: Value) -> Value {
+    let mut result = empty_tables_as_lists(result);
+    if let Value::Object(map) = &mut result {
+        map.entry("rocket_launched_tick").or_insert(Value::Null);
+    }
+    result
 }

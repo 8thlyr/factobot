@@ -36,7 +36,9 @@ end
 
 -- `hand` counts packs made by hand per pack, `first_automated` holds the
 -- tick per pack, and `by_minute` the cumulative machine-made count per pack
--- at the end of each game minute.
+-- at the end of each game minute. `rocket_launched` is the tick of the
+-- first rocket launch; saves from before 0.5.0 don't have it, which is
+-- right, since no agent could launch a rocket before then.
 local function fresh(hand)
   local by_minute = {}
   for _, name in ipairs(packs()) do
@@ -107,10 +109,18 @@ function M.on_tick(event)
   end
 end
 
+-- The game counts a rocket as launched when it reaches space, about 19 s
+-- after the launch order, which is when on_rocket_launched fires (probed).
+-- Only the first one counts.
+function M.on_rocket_launched(event)
+  local s = state()
+  s.rocket_launched = s.rocket_launched or event.tick
+end
+
 -- For the harness (dev socket only): per pack, how many were made by hand
 -- and by machines, how many labs used, the tick labs first researched with
 -- a machine-made one, and machine-made packs so far at the end of each game
--- minute.
+-- minute; and the tick of the first rocket launch.
 function M.report()
   local s = state()
   local made = statistics()
@@ -126,7 +136,9 @@ function M.report()
       machine_made_by_minute = s.by_minute[name] or {},
     }
   end
-  return { tick = game.tick, packs = result }
+  -- Lua can't write a JSON null; the daemon adds rocket_launched_tick: null
+  -- while there is none.
+  return { tick = game.tick, packs = result, rocket_launched_tick = s.rocket_launched }
 end
 
 return M

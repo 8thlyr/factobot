@@ -1,4 +1,4 @@
--- The agent's body and its actions (decisions 30 to 37 and 39 to 41).
+-- The agent's body and its actions (decisions 30 to 37, 39 to 41 and 49).
 --
 -- The agent is a `character` entity with no player attached. Its actions run
 -- as jobs in game time: `walk` and `mine` use the body, so a new one cancels
@@ -28,6 +28,9 @@ local CRAFT_MAX_COUNT = 1000
 local WALK_MAX_WITHIN = 10
 -- Mined with the shorter resource reach, as the engine does (probed).
 local NATURAL = { resource = true, tree = true, ["simple-entity"] = true }
+-- Fish are mined from the water's edge with interaction reach, as buildings
+-- are (probed: the engine mines a fish 9.5 tiles from its box but not 10.5).
+local FISH = "fish"
 
 -- Errors the agent caused carry a code the daemon passes on.
 local function fail(code, message)
@@ -527,7 +530,8 @@ local function mine(params)
   end
   ---@cast entity LuaEntity
   local natural = NATURAL[entity.type]
-  if not (natural or entity.type == "item-entity" or is_own(character, entity)) then
+  local fish = entity.type == FISH
+  if not (natural or fish or entity.type == "item-entity" or is_own(character, entity)) then
     reject(entity.name .. " can't be mined by hand")
   end
   local mineable = entity.prototype.mineable_properties
@@ -551,8 +555,8 @@ local function mine(params)
       )
     end
   elseif not character.can_reach_entity(entity) then
-    -- Buildings and items on the ground: the engine's own reach check, to
-    -- the bounding box (probed: it also stops mining beyond it).
+    -- Buildings, fish and items on the ground: the engine's own reach
+    -- check, to the bounding box (probed: it also stops mining beyond it).
     reject(
       string.format(
         "%s is %.2f tiles away; you can reach %.1f tiles",
@@ -593,6 +597,10 @@ local function step_mine(character, job)
     end_mine(character, job, "done")
   elseif job.product and not character.can_insert({ name = job.product, count = 1 }) then
     end_mine(character, job, "failed", "inventory full")
+  elseif entity.type == FISH and not character.mining_state.mining then
+    -- Fish swim (probed: a new fish drifts for a second or so), and the
+    -- engine stops mining one that leaves reach.
+    end_mine(character, job, "failed", "the fish swam out of reach")
   else
     job.mined = M.mined_so_far(character, job)
   end
@@ -619,6 +627,12 @@ local STATUS_NAMES = {}
 for name, value in pairs(defines.entity_status) do
   STATUS_NAMES[value] = name
 end
+local SILO_STATUS_NAMES = {}
+for name, value in pairs(defines.rocket_silo_status) do
+  SILO_STATUS_NAMES[value] = name
+end
+-- Entity types that have a recipe.
+local CRAFTERS = { ["assembling-machine"] = true, furnace = true, ["rocket-silo"] = true }
 -- Inventories `take` empties when no item is named: what a machine made.
 local OUTPUTS = { chest = true, crafter_output = true, burnt_result = true }
 local TRANSFER_MAX_COUNT = 100000
@@ -671,6 +685,14 @@ local function inventories_of(entity)
   return list
 end
 
+-- Which end of a pair an underground belt is (`input` where items go under,
+-- `output` where they come up) and the other end it is joined to, if any.
+local function underground_ends(entity)
+  local partner = entity.underground_belt_neighbour
+  return entity.belt_to_ground_type,
+    partner and { name = partner.name, position = point(partner.position) } or nil
+end
+
 -- What an entity looks like up close: what it holds, what it is doing and
 -- where its output goes.
 local function entity_view(entity)
@@ -682,7 +704,7 @@ local function entity_view(entity)
     status = entity.status and STATUS_NAMES[entity.status] or nil,
     inventories = inventories_of(entity),
   }
-  if entity.type == "assembling-machine" or entity.type == "furnace" then
+  if CRAFTERS[entity.type] then
     local recipe = entity.get_recipe()
     view.recipe = recipe and recipe.name or nil
     -- An idle furnace has no recipe; it remembers the one it last smelted.
@@ -691,6 +713,20 @@ local function entity_view(entity)
       view.recipe = type(previous.name) == "string" and previous.name or previous.name.name
     end
     view.progress = round(entity.crafting_progress)
+  end
+  if entity.type == "rocket-silo" then
+    -- `parts` counts toward the rocket being built; it is back at 0 once the
+    -- rocket stands in the silo.
+    local payload = entity.get_inventory(defines.inventory.rocket_silo_rocket)
+    view.rocket = {
+      status = SILO_STATUS_NAMES[entity.rocket_silo_status],
+      parts = entity.rocket_parts,
+      parts_required = entity.prototype.rocket_parts_required,
+      payload = payload and item_list(payload.get_contents()) or {},
+    }
+  end
+  if entity.type == "underground-belt" then
+    view.underground, view.paired_with = underground_ends(entity)
   end
   if entity.burner then
     -- The burning item, with its prototype under `name` (probed on 2.1).
@@ -736,7 +772,7 @@ local function reachable_entity(character, params)
   local target = position_param(params)
   check_point_reach(character, target)
   local entity = entity_at(character, target)
-  if not entity or entity.type == "item-entity" or NATURAL[entity.type] then
+  if not entity or entity.type == "item-entity" or entity.type == FISH or NATURAL[entity.type] then
     reject(string.format("no building at %.2f, %.2f", target.x, target.y))
   end
   ---@cast entity LuaEntity
@@ -892,6 +928,15 @@ local function place(params)
   if not direction then
     bad_params("direction must be north, east, south or west")
   end
+  -- An underground belt is an entrance or an exit; both face the way items
+  -- travel. create_entity makes an entrance unless told otherwise.
+  local belt_type = optional_string_param(params, "belt_type")
+  if belt_type and prototype.type ~= "underground-belt" then
+    bad_params("belt_type is only for underground belts")
+  end
+  if belt_type and belt_type ~= "input" and belt_type ~= "output" then
+    bad_params("belt_type must be input or output")
+  end
   local target = position_param(params)
   local quarter = direction == DIRECTIONS.east or direction == DIRECTIONS.west
   local width = quarter and prototype.tile_height or prototype.tile_width
@@ -936,6 +981,7 @@ local function place(params)
   end
   spec.build_check_type = nil
   spec.raise_built = true
+  spec.type = belt_type
   local entity = surface.create_entity(spec)
   if not entity then
     reject(string.format("can't place %s at %s, %s", item_name, position.x, position.y))
@@ -984,6 +1030,51 @@ local function move_items(stack, target, count)
   return moved
 end
 
+-- Why a building won't take an item, as near as the mod can tell. The game
+-- does the routing and the refusing (probed: it puts modules in module slots
+-- only where the machine and its recipe allow every effect they have, and a
+-- rocket silo's payload into the rocket even while the rocket is built).
+local function insert_problem(entity, item)
+  local refused = string.format("%s doesn't take %s, or has no room for it", entity.name, item)
+  local prototype = prototypes.item[item]
+  if prototype.type == "module" then
+    local slots = entity.get_module_inventory()
+    if not slots or #slots == 0 then
+      return string.format("%s has no module slots", entity.name)
+    end
+    local allowed = entity.prototype.allowed_effects or {}
+    local recipe = CRAFTERS[entity.type] and entity.get_recipe()
+    local by_recipe = recipe and recipe.prototype.allowed_effects or {}
+    local effects = {}
+    for effect, value in pairs(prototype.module_effects or {}) do
+      if value ~= 0 and not (allowed[effect] and (not recipe or by_recipe[effect])) then
+        effects[#effects + 1] = effect
+      end
+    end
+    table.sort(effects)
+    if #effects > 0 then
+      return string.format(
+        "%s%s doesn't allow %s, which %s has",
+        entity.name,
+        recipe and (" making " .. recipe.name) or "",
+        table.concat(effects, " or "),
+        item
+      )
+    end
+    if not slots.find_empty_stack() then
+      return string.format("all %d module slots of %s are full", #slots, entity.name)
+    end
+  end
+  if entity.type == "rocket-silo" then
+    local payload = entity.get_inventory(defines.inventory.rocket_silo_rocket)
+    if payload and not payload.is_empty() then
+      local held = item_list(payload.get_contents())[1]
+      return string.format("%s; the rocket already carries %d %s", refused, held.count, held.name)
+    end
+  end
+  return refused
+end
+
 local function insert(params)
   local character = body()
   local entity = reachable_entity(character, params)
@@ -1007,7 +1098,7 @@ local function insert(params)
     reject(string.format("you have %d %s, not %d", have, item, count))
   end
   if not entity.can_insert({ name = item, count = 1 }) then
-    reject(string.format("%s doesn't take %s, or has no room for it", entity.name, item))
+    reject(insert_problem(entity, item))
   end
   local inserted = 0
   local full = false
@@ -1078,6 +1169,66 @@ local function rotate(params)
     reject(entity.name .. " can't be rotated")
   end
   return entity_view(entity)
+end
+
+-- Silo states between a finished rocket and one ready to launch: the doors
+-- open and the rocket rises (it needs power to).
+local RISING = {}
+for _, name in ipairs({
+  "create_rocket",
+  "lights_blinking_open",
+  "doors_opening",
+  "doors_opened",
+  "rocket_rising",
+  "arms_advance",
+}) do
+  RISING[defines.rocket_silo_status[name]] = true
+end
+
+-- Launch the rocket standing in one of the agent's silos, as the Launch
+-- button in the silo's window does. The game's button refuses an empty
+-- rocket, but LuaEntity.launch_rocket launches one (probed), so the mod
+-- checks for a payload itself. The game counts the launch (and the rocket
+-- milestone) when the rocket reaches space, about 19 seconds later.
+local function launch(params)
+  local character = body()
+  local silo = reachable_entity(character, params)
+  if silo.type ~= "rocket-silo" then
+    reject(silo.name .. " is not a rocket silo; rockets launch from a rocket-silo")
+  end
+  local status = silo.rocket_silo_status
+  if status == defines.rocket_silo_status.building_rocket then
+    reject(
+      string.format(
+        "the rocket is not built yet: %d/%d rocket parts",
+        silo.rocket_parts,
+        silo.prototype.rocket_parts_required
+      )
+    )
+  elseif RISING[status] then
+    reject(
+      string.format(
+        "the rocket is still rising into launch position (%s); it is ready in a few seconds if the silo has power",
+        SILO_STATUS_NAMES[status]
+      )
+    )
+  elseif status ~= defines.rocket_silo_status.rocket_ready then
+    reject(
+      string.format("a launch from this silo is already under way (%s)", SILO_STATUS_NAMES[status])
+    )
+  end
+  local payload = silo.get_inventory(defines.inventory.rocket_silo_rocket)
+  if not payload or payload.is_empty() then
+    reject(
+      "the rocket has no payload and the game won't launch an empty rocket; insert one into the silo first, such as raw-fish or a satellite"
+    )
+  end
+  ---@cast payload LuaInventory
+  local launched = item_list(payload.get_contents())
+  if not silo.launch_rocket() then
+    reject("the game would not launch the rocket")
+  end
+  return { launched = launched, entity = entity_view(silo) }
 end
 
 -- Look at one entity up close, anywhere the agent can see.
@@ -1523,7 +1674,7 @@ local function observe(params)
         summary.nearest = point(entity.position)
       end
     elseif entity ~= character then
-      entities[#entities + 1] = {
+      local entry = {
         name = entity.name,
         type = entity.type,
         position = point(entity.position),
@@ -1531,6 +1682,10 @@ local function observe(params)
         -- An item on the ground is an `item-on-ground`; this says which item.
         item = entity.type == "item-entity" and entity.stack.name or nil,
       }
+      if entity.type == "underground-belt" then
+        entry.underground, entry.paired_with = underground_ends(entity)
+      end
+      entities[#entities + 1] = entry
     end
   end
   table.sort(entities, function(a, b)
@@ -1789,6 +1944,7 @@ M.methods = {
   inspect = inspect,
   set_recipe = set_recipe,
   research = research,
+  launch = launch,
 }
 
 return M

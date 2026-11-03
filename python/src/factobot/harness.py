@@ -66,7 +66,7 @@ class World:
         return self.dev.call("world_hash")
 
     def milestones(self) -> dict[str, Any]:
-        """Science milestones the harness scores from (protocol `milestones`)."""
+        """Science and rocket milestones the harness scores from (protocol `milestones`)."""
         return self.dev.call("milestones")
 
     def snapshot(self, path: str | os.PathLike[str]) -> Path:

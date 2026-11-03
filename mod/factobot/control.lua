@@ -180,8 +180,9 @@ script.on_event(defines.events.on_tick, function(event)
   agent.on_tick()
 end)
 script.on_event(defines.events.on_script_path_request_finished, agent.on_path)
+script.on_event(defines.events.on_rocket_launched, milestones.on_rocket_launched)
 
--- Science milestones for the harness (dev socket only).
+-- Science and rocket milestones for the harness (dev socket only).
 methods.milestones = milestones.report
 
 -- Whether a player of this name is connected (the daemon waits on this
