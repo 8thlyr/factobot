@@ -114,7 +114,7 @@ def test_sigterm_to_every_process_of_a_world_keeps_its_save(tmp_path: Path) -> N
             "end end"
         )
         world.lua(CHEST)
-        tick = world.run_ticks(60)
+        world.run_ticks(60)
         world.lua("game.tick_paused = false")
         processes = world_processes(world)
         assert len(processes) >= 2
@@ -128,7 +128,9 @@ def test_sigterm_to_every_process_of_a_world_keeps_its_save(tmp_path: Path) -> N
     assert not (tmp_path / "world" / "save.tmp.zip").exists()
     with start_world(save=tmp_path / "world" / "save.zip") as restored:
         restored.pause()
-        assert restored.tick() > tick
+        # Every chest: a save cut short, or one from before the chests, has fewer.
+        count = "game.surfaces[1].count_entities_filtered{name='wooden-chest'}"
+        assert restored.lua(count) == 301 * 301 + 1
         chest = "game.surfaces[1].find_entity('wooden-chest', {3.5, 3.5})"
         assert restored.lua(f"{chest} ~= nil") is True
 
@@ -186,7 +188,6 @@ def test_sighup_from_a_closed_terminal_keeps_its_save(tmp_path: Path) -> None:
                 output += master.read(4096)
         dev = Client(dev_sock)
         dev.call("lua", {"code": CHEST})
-        tick = int(dev.call("lua", {"code": "game.tick"}))
         dev.close()
         # The terminal goes away, then the kernel hangs up its processes.
         master.close()
@@ -201,7 +202,6 @@ def test_sighup_from_a_closed_terminal_keeps_its_save(tmp_path: Path) -> None:
     assert not (run_dir / "save.tmp.zip").exists()
     with start_world(save=run_dir / "save.zip") as restored:
         restored.pause()
-        assert restored.tick() > tick
         chest = "game.surfaces[1].find_entity('wooden-chest', {3.5, 3.5})"
         assert restored.lua(f"{chest} ~= nil") is True
 

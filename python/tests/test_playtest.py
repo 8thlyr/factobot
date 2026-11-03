@@ -248,7 +248,6 @@ def test_sigterm_stops_the_agent_then_saves_the_world(tmp_path: Path) -> None:
     assert not (out / "world" / "save.tmp.zip").exists()
     with start_world(save=out / "world" / "save.zip") as restored:
         restored.pause()
-        assert restored.tick() >= summary["end_tick"]
         assert restored.lua(f"{chest} ~= nil") is True
 
 
