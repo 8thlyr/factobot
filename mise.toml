@@ -74,12 +74,20 @@ description = "Watch a world served on another host in a window here: HOST=anvil
 run = "cargo build && target/debug/fac watch ${HOST:-anvil}"
 
 [tasks.playtest]
-description = "Run Claude Code against a fresh world with only fac: mise run playtest -- playtests/smoke.md"
+description = "Run an agent (Claude Code, omp or any command) against a fresh world, sandboxed with only fac: mise run playtest -- playtests/smoke.md [--agent omp]"
 run = "cargo build --locked && FACTOBOT_FAC=$PWD/target/debug/fac uv run --project python python -m factobot.playtest"
 
 [tasks.playtest-red]
-description = "Claude Code from a fresh map to automated red science, watchable from another host (prints the HOST:PORT for `mise run watch`); MODEL= and SEED= pick the model and map"
-run = "cargo build --locked && FACTOBOT_FAC=$PWD/target/debug/fac uv run --project python python -m factobot.playtest playtests/red-science.md --model ${MODEL:-opus} --seed ${SEED:-1} --until automation-science-pack --timeout 36000 --listen $(tailscale ip -4)"
+description = "An agent from a fresh map to automated red science, watchable from another host (prints the HOST:PORT for `mise run watch`); HARNESS=, MODEL= and SEED= pick the harness, model and map (not AGENT=, which agent shells set to 1)"
+run = "cargo build --locked && FACTOBOT_FAC=$PWD/target/debug/fac uv run --project python python -m factobot.playtest playtests/red-science.md --agent ${HARNESS:-claude} --model ${MODEL:-opus} --seed ${SEED:-1} --until automation-science-pack --timeout 36000 --listen $(tailscale ip -4)"
+
+[tasks.speedrun]
+description = "Assisted speedrun attempt (decision 48): an agent with the factorio-speedrun skill from a fresh map, or SAVE=<save.zip>, to a rocket launch; resumed when it quits early, autosaved every 10 min, watchable from another host; HARNESS=, MODEL=, SEED= and TIMEOUT= (seconds, default 86400) pick the harness, model, map and time cap (not AGENT=, which agent shells set to 1)"
+run = "cargo build --locked && FACTOBOT_FAC=$PWD/target/debug/fac uv run --project python python -m factobot.playtest playtests/speedrun.md --agent ${HARNESS:-omp} --model ${MODEL:-claude-opus-5-5} --seed ${SEED:-1} ${SAVE:+--save \"$SAVE\"} --skill skills/factorio-speedrun --until rocket --timeout ${TIMEOUT:-86400} --max-resumes 100 --autosave-minutes 10 --listen $(tailscale ip -4)"
+
+[tasks.agent-view]
+description = "Follow a playtest agent's messages, fac commands and results live: mise run agent-view [-- RUN_DIR]"
+run = "uv run --project python python -m factobot.agentview"
 
 [tasks.worlds]
 description = "List running factobot worlds with their CPU use and load; --kill-orphans stops abandoned ones"

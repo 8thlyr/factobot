@@ -1,10 +1,23 @@
-"""The playtest harness stops Claude Code and cleans up its workspace even when
-a harness call fails mid-run, and never starts it on a milestone already reached."""
+"""The playtest harness stops the agent and cleans up its sandbox home even when
+a harness call fails mid-run, never starts it on a milestone already reached,
+resumes it on the `fac` the run started with, on SIGTERM or Ctrl-C stops the
+agent, saves the world and writes its summary, and takes back only a genuine
+login refresh."""
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import json
 import os
+import signal
+import subprocess
+import sys
 import tempfile
+import termios
+import threading
+import time
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -13,6 +26,23 @@ from typing import Any
 import pytest
 
 import factobot.playtest as playtest
+from factobot.client import Client
+from factobot.harness import start_world
+
+
+def processes_named(name: str) -> list[int]:
+    """Host pids whose argv[0] is `name`; the agent's own pids live in the sandbox's namespace."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            argv0 = (entry / "cmdline").read_bytes().split(b"\0", 1)[0]
+        except OSError:
+            continue
+        if argv0 == name.encode():
+            found.append(int(entry.name))
+    return found
 
 
 class BrokenWorld:
@@ -20,42 +50,52 @@ class BrokenWorld:
 
     game_port = 0
 
-    def __init__(self, socket: Path) -> None:
+    def __init__(self, socket: Path, agent_name: str) -> None:
         self.agent_socket = socket
+        self.agent_name = agent_name
         self.milestone_reads = 0
 
     def milestones(self) -> dict[str, Any]:
         self.milestone_reads += 1
         if self.milestone_reads > 1:
+            # Fail only once the agent is really running in the sandbox.
+            give_up = time.monotonic() + 10
+            while not processes_named(self.agent_name):
+                assert time.monotonic() < give_up, "the agent never started"
+                time.sleep(0.05)
             raise ConnectionError("daemon is gone")
         return {"tick": 0, "packs": [{"name": "automation-science-pack"}]}
+
+    def lua(self, _code: str) -> Any:
+        return {"tick": 0, "names": {}}
 
     def calls(self) -> list[dict[str, Any]]:
         return []
 
 
 @pytest.mark.parametrize("ignores_sigterm", [False, True], ids=["terminated", "killed"])
-def test_agent_is_stopped_and_workspace_removed_when_harness_call_raises(
+def test_agent_is_stopped_and_home_removed_when_harness_call_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ignores_sigterm: bool
 ) -> None:
-    pid_file = tmp_path / "agent.pid"
-    stub_dir = tmp_path / "stub"
-    stub_dir.mkdir()
-    claude = stub_dir / "claude"
+    agent_name = f"factobot-test-agent-{uuid.uuid4().hex}"
+    agent = tmp_path / "agent"
     trap = "trap '' TERM\n" if ignores_sigterm else ""
-    claude.write_text(f"#!/bin/sh\n{trap}echo $$ > {pid_file}\nexec sleep 600\n")
-    claude.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{stub_dir}:{os.environ['PATH']}")
+    agent.write_text(f"#!/bin/bash\n{trap}exec -a {agent_name} sleep 600\n")
+    agent.chmod(0o755)
 
-    workspaces = tmp_path / "tmp"
-    workspaces.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", os.fspath(workspaces))
-    monkeypatch.setattr(playtest, "find_fac", lambda: tmp_path / "fac")
+    homes = tmp_path / "tmp"
+    homes.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", os.fspath(homes))
+    fac = tmp_path / "fac"
+    fac.touch()
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: fac)
     monkeypatch.setattr(playtest, "AGENT_STOP_GRACE", 0.5)
+    socket_dir = tmp_path / "socket"
+    socket_dir.mkdir()
 
     @contextmanager
     def start_world(**_: Any) -> Iterator[BrokenWorld]:
-        yield BrokenWorld(tmp_path / "agent.sock")
+        yield BrokenWorld(socket_dir / "fac.sock", agent_name)
 
     monkeypatch.setattr(playtest, "start_world", start_world)
 
@@ -63,16 +103,15 @@ def test_agent_is_stopped_and_workspace_removed_when_harness_call_raises(
         playtest.run_playtest(
             "task",
             tmp_path / "out",
-            model="sonnet",
+            command=[os.fspath(agent), "{prompt}"],
             seed=1,
             camera=False,
             timeout=0.2,
             until="automation-science-pack",
         )
 
-    with pytest.raises(ProcessLookupError):
-        os.kill(int(pid_file.read_text()), 0)
-    assert list(workspaces.iterdir()) == []
+    assert processes_named(agent_name) == []
+    assert list(homes.iterdir()) == []
 
 
 class ReachedWorld:
@@ -97,13 +136,11 @@ def test_until_refuses_a_milestone_the_world_already_reached(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     started = tmp_path / "agent-started"
-    stub_dir = tmp_path / "stub"
-    stub_dir.mkdir()
-    claude = stub_dir / "claude"
-    claude.write_text(f"#!/bin/sh\ntouch {started}\n")
-    claude.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{stub_dir}:{os.environ['PATH']}")
-    monkeypatch.setattr(playtest, "find_fac", lambda: tmp_path / "fac")
+    agent = tmp_path / "agent"
+    agent.write_text(f"#!/bin/sh\ntouch {started}\n")
+    agent.chmod(0o755)
+    (tmp_path / "fac").touch()
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: tmp_path / "fac")
 
     @contextmanager
     def start_world(**_: Any) -> Iterator[ReachedWorld]:
@@ -115,7 +152,7 @@ def test_until_refuses_a_milestone_the_world_already_reached(
         playtest.run_playtest(
             "task",
             tmp_path / "out",
-            model="sonnet",
+            command=[os.fspath(agent), "{prompt}"],
             seed=1,
             camera=False,
             timeout=5,
@@ -125,3 +162,400 @@ def test_until_refuses_a_milestone_the_world_already_reached(
 
     assert not started.exists()
     assert not (tmp_path / "out" / "summary.json").exists()
+
+
+class FreshWorld:
+    """A new map: tick 0, no science packs made."""
+
+    game_port = 0
+
+    def __init__(self, socket: Path) -> None:
+        self.agent_socket = socket
+
+    def milestones(self) -> dict[str, Any]:
+        return {"tick": 0, "packs": []}
+
+    def lua(self, _code: str) -> Any:
+        return {"tick": 0, "names": {}}
+
+    def calls(self) -> list[dict[str, Any]]:
+        return []
+
+
+def test_stop_during_world_boot_never_starts_the_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = tmp_path / "agent-started"
+    agent = tmp_path / "agent"
+    agent.write_text(f"#!/bin/sh\ntouch {started}\n")
+    agent.chmod(0o755)
+    (tmp_path / "fac").touch()
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: tmp_path / "fac")
+    stop = threading.Event()
+
+    @contextmanager
+    def start_world(**_: Any) -> Iterator[FreshWorld]:
+        # The stop signal lands while the world boots.
+        stop.set()
+        yield FreshWorld(tmp_path / "agent.sock")
+
+    monkeypatch.setattr(playtest, "start_world", start_world)
+
+    summary = playtest.run_playtest(
+        "task",
+        tmp_path / "out",
+        command=[os.fspath(agent), "{prompt}"],
+        seed=1,
+        camera=False,
+        timeout=5,
+        stop=stop,
+    )
+
+    assert not started.exists()
+    assert summary["stopped"] is True
+    assert summary["timed_out"] is False
+    assert summary["exit_code"] is None
+
+
+class SavingWorld:
+    """A world whose daemon got the stop signal and is saving: every poll fails."""
+
+    game_port = 0
+
+    def __init__(self, socket: Path) -> None:
+        self.agent_socket = socket
+
+    def milestones(self) -> dict[str, Any]:
+        raise ConnectionError("daemon closed the connection")
+
+    def calls(self) -> list[dict[str, Any]]:
+        return []
+
+
+@pytest.mark.parametrize("fails", ["daemon-exits", "first-poll"])
+@pytest.mark.parametrize("stopped", [True, False], ids=["stopped", "not-stopped"])
+def test_world_that_fails_to_boot_after_a_stop_still_writes_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: str, stopped: bool
+) -> None:
+    """`systemctl stop` during boot signals the daemon too, so it exits before
+    it is ready or stops answering before the runner's first poll."""
+    started = tmp_path / "agent-started"
+    agent = tmp_path / "agent"
+    agent.write_text(f"#!/bin/sh\ntouch {started}\n")
+    agent.chmod(0o755)
+    (tmp_path / "fac").touch()
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: tmp_path / "fac")
+    monkeypatch.setattr(playtest, "STOP_SIGNAL_GRACE", 0.1)
+    stop = threading.Event()
+
+    @contextmanager
+    def start_world(**_: Any) -> Iterator[SavingWorld]:
+        if stopped:
+            stop.set()
+        if fails == "daemon-exits":
+            raise RuntimeError("fac daemon did not start:\n")
+        yield SavingWorld(tmp_path / "agent.sock")
+
+    monkeypatch.setattr(playtest, "start_world", start_world)
+    # A reused --out: an earlier run's transcript must not leak into this summary.
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "transcript.jsonl").write_text(
+        json.dumps({"type": "result", "num_turns": 42, "total_cost_usd": 1.5, "result": "old"})
+        + "\n"
+    )
+
+    def run() -> dict[str, Any]:
+        return playtest.run_playtest(
+            "task",
+            tmp_path / "out",
+            command=[os.fspath(agent), "{prompt}"],
+            seed=1,
+            camera=False,
+            timeout=5,
+            until="automation-science-pack",
+            stop=stop,
+        )
+
+    if not stopped:
+        # Without a stop signal a world that fails to boot is an error.
+        with pytest.raises((RuntimeError, ConnectionError)):
+            run()
+        assert not (tmp_path / "out" / "summary.json").exists()
+        return
+
+    summary = run()
+
+    assert not started.exists()
+    assert json.loads((tmp_path / "out" / "summary.json").read_text()) == summary
+    assert summary["stopped"] is True
+    assert summary["timed_out"] is False
+    assert summary["exit_code"] is None
+    assert summary["milestone_tick"] is None
+    assert summary["start_tick"] is None
+    assert summary["end_tick"] is None
+    assert summary["packs"] is None
+    assert summary["turns"] is None
+    assert summary["cost_usd"] is None
+    assert summary["final_answer"] is None
+    assert summary["resumes"] == []
+    assert summary["research"] == []
+
+
+class RebuildingWorld(FreshWorld):
+    """A fresh map while `cargo build` replaces fac-agent: on every poll after the first."""
+
+    def __init__(self, socket: Path, fac: Path) -> None:
+        super().__init__(socket)
+        self.fac = fac
+        self.polls = 0
+
+    def milestones(self) -> dict[str, Any]:
+        self.polls += 1
+        if self.polls > 1:
+            # As cargo does: the old file goes and a new one takes its name.
+            self.fac.unlink(missing_ok=True)
+            self.fac.write_text("new build\n")
+        pack = {"name": "automation-science-pack", "made_by_hand": 0, "made_by_machine": 0}
+        return {"tick": 0, "packs": [{**pack, "used_by_labs": 0}]}
+
+
+def test_a_resumed_agent_keeps_the_fac_the_run_started_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent = tmp_path / "agent"
+    agent.write_text("#!/bin/sh\ncat /opt/factobot/bin/fac\n")
+    agent.chmod(0o755)
+    fac = tmp_path / "fac"
+    fac.write_text("old build\n")
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: fac)
+
+    @contextmanager
+    def start_world(**_: Any) -> Iterator[RebuildingWorld]:
+        yield RebuildingWorld(tmp_path / "agent.sock", fac)
+
+    monkeypatch.setattr(playtest, "start_world", start_world)
+
+    summary = playtest.run_playtest(
+        "task",
+        tmp_path / "out",
+        command=[os.fspath(agent), "{prompt}"],
+        seed=1,
+        camera=False,
+        timeout=60,
+        until="automation-science-pack",
+        max_resumes=1,
+    )
+
+    assert len(summary["resumes"]) == 1
+    transcript = (tmp_path / "out" / "transcript.jsonl").read_text()
+    assert transcript.splitlines() == ["old build", "old build"]
+
+
+def in_a_terminal() -> None:
+    """Make the child a session leader with its stdin as controlling terminal, as a shell does."""
+    os.setsid()
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+
+@contextmanager
+def running(
+    tmp_path: Path, *, terminal: bool = False
+) -> Iterator[tuple[subprocess.Popen[bytes], str, int]]:
+    """A playtest run with an agent that sleeps, once the agent is up in its sandbox.
+
+    Yields the runner, the agent's process name and the master side of the pty
+    on the runner's stdin, which is its controlling terminal with `terminal`.
+    The runner is killed if it is still running afterwards.
+    """
+    agent_name = f"factobot-test-agent-{uuid.uuid4().hex}"
+    agent = tmp_path / "agent"
+    agent.write_text(f"#!/bin/bash\nexec -a {agent_name} sleep 600\n")
+    agent.chmod(0o755)
+    task = tmp_path / "task.md"
+    task.write_text("Look around.\n")
+    argv = [sys.executable, "-m", "factobot.playtest", task, "--out", tmp_path / "out"]
+    master, tty = os.openpty()
+    runner = subprocess.Popen(
+        [*argv, "--seed", "3", "--", os.fspath(agent), "{prompt}"],
+        stdin=tty,
+        preexec_fn=in_a_terminal if terminal else None,
+    )
+    os.close(tty)
+    try:
+        deadline = time.monotonic() + 180
+        while not processes_named(agent_name):
+            assert runner.poll() is None and time.monotonic() < deadline
+            time.sleep(0.1)
+        yield runner, agent_name, master
+    finally:
+        if runner.poll() is None:
+            runner.kill()
+        os.close(master)
+
+
+def runner_children(runner: subprocess.Popen[bytes]) -> list[int]:
+    children = Path(f"/proc/{runner.pid}/task/{runner.pid}/children").read_text()
+    return [int(pid) for pid in children.split()]
+
+
+def world_processes(runner: subprocess.Popen[bytes]) -> list[int]:
+    """The daemon the runner started and every process in its session: server
+    and clients."""
+    daemon = next(pid for pid in runner_children(runner) if os.getsid(pid) == pid)
+    pids = []
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            with contextlib.suppress(ProcessLookupError):
+                if os.getsid(int(entry.name)) == daemon:
+                    pids.append(int(entry.name))
+    return pids
+
+
+@pytest.mark.live
+@pytest.mark.parametrize("how", ["sigterm", "ctrl-c"])
+def test_a_signal_stops_the_agent_then_saves_the_world(tmp_path: Path, how: str) -> None:
+    out = tmp_path / "out"
+    with running(tmp_path, terminal=how == "ctrl-c") as (runner, agent_name, terminal):
+        place = "game.surfaces[1].create_entity{name='wooden-chest', position={3.5, 3.5}}"
+        chest = "game.surfaces[1].find_entity('wooden-chest', {3.5, 3.5})"
+        dev = Client(out / "world" / "dev" / "dev.sock")
+        dev.call("lua", {"code": place})
+        dev.close()
+        if how == "sigterm":
+            # As `systemctl stop` does: a second SIGTERM once the unit's main process exits.
+            runner.send_signal(signal.SIGTERM)
+            time.sleep(0.02)
+            runner.send_signal(signal.SIGTERM)
+        else:
+            # Ctrl-C in the terminal: SIGINT to its whole foreground process group,
+            # which holds the runner and the sandbox but not the world's daemon.
+            os.write(terminal, b"\x03")
+        assert runner.wait(timeout=120) == 1
+
+    assert processes_named(agent_name) == []
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["stopped"] is True
+    assert summary["timed_out"] is False
+    assert not (out / "world" / "save.tmp.zip").exists()
+    with start_world(save=out / "world" / "save.zip") as restored:
+        restored.pause()
+        assert restored.lua(f"{chest} ~= nil") is True
+
+
+@pytest.mark.live
+def test_summary_is_written_when_the_daemon_got_the_stop_signal_first(tmp_path: Path) -> None:
+    """`systemctl stop` signals the daemon too, which starts saving and stops
+    answering before the runner reads its final milestones."""
+    out = tmp_path / "out"
+    with running(tmp_path) as (runner, _, _):
+        for pid in world_processes(runner):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
+        time.sleep(0.5)
+        runner.send_signal(signal.SIGTERM)
+        assert runner.wait(timeout=120) == 1
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["stopped"] is True
+    assert summary["timed_out"] is False
+    assert summary["end_tick"] >= summary["start_tick"]
+    assert (out / "world" / "save.zip").exists()
+
+
+@pytest.mark.live
+def test_stopped_when_the_agent_dies_of_the_signal_first(tmp_path: Path) -> None:
+    """A closed terminal hangs up the sandbox too, and it can die before the
+    runner sees its own SIGHUP."""
+    out = tmp_path / "out"
+    with running(tmp_path) as (runner, _, _):
+        bwrap = next(
+            pid
+            for pid in runner_children(runner)
+            if Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0", 1)[0]
+            == playtest.sandbox.BWRAP.encode()
+        )
+        os.kill(bwrap, signal.SIGHUP)
+        time.sleep(0.2)
+        runner.send_signal(signal.SIGHUP)
+        assert runner.wait(timeout=120) == 1
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["exit_code"] == -signal.SIGHUP
+    assert summary["stopped"] is True
+    assert summary["timed_out"] is False
+
+
+GIVEN = {
+    "accessToken": "a1",
+    "refreshToken": "r1",
+    "expiresAt": 1000,
+    "scopes": ["user:inference"],
+    "subscriptionType": "max",
+}
+
+
+def return_login(tmp_path: Path, sandbox_login: Any, *, link: bool = False) -> dict[str, Any]:
+    """The host's credentials file after the agent left `sandbox_login` in its home."""
+    host_file = tmp_path / "host" / ".credentials.json"
+    host_file.parent.mkdir()
+    host_file.write_text(json.dumps({"claudeAiOauth": GIVEN, "other": 1}))
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    sandbox_file = home / ".claude" / ".credentials.json"
+    if link:
+        # The agent points its credentials at a host file it hopes holds another login.
+        target = tmp_path / "elsewhere.json"
+        target.write_text(json.dumps({"claudeAiOauth": sandbox_login}))
+        sandbox_file.symlink_to(target)
+    else:
+        sandbox_file.write_text(json.dumps({"claudeAiOauth": sandbox_login}))
+    playtest._return_refreshed_login(host_file, GIVEN, home)
+    return json.loads(host_file.read_text())
+
+
+def test_refreshed_login_returns_its_tokens_only(tmp_path: Path) -> None:
+    refreshed = {
+        **GIVEN,
+        "accessToken": "a2",
+        "refreshToken": "r2",
+        "expiresAt": 2000,
+        "subscriptionType": "free",
+    }
+    host = return_login(tmp_path, refreshed)
+    assert host == {
+        "claudeAiOauth": {**GIVEN, "accessToken": "a2", "refreshToken": "r2", "expiresAt": 2000},
+        "other": 1,
+    }
+
+
+REFRESH = {**GIVEN, "accessToken": "a2", "refreshToken": "r2", "expiresAt": 2000}
+
+
+@pytest.mark.parametrize(
+    ("sandbox_login", "link"),
+    [
+        ("garbage-from-agent", False),
+        ({**REFRESH, "accessToken": 5}, False),
+        ({**REFRESH, "refreshToken": ""}, False),
+        ({**REFRESH, "expiresAt": 1000}, False),
+        (REFRESH, True),
+    ],
+    ids=["not-a-login", "wrong-type", "empty-token", "not-newer", "symlink"],
+)
+def test_agent_cannot_plant_a_login_on_the_host(
+    tmp_path: Path, sandbox_login: Any, link: bool
+) -> None:
+    host = return_login(tmp_path, sandbox_login, link=link)
+    assert host == {"claudeAiOauth": GIVEN, "other": 1}
+
+
+def test_resumed_claude_session_cost_is_not_counted_twice() -> None:
+    # Claude Code's total_cost_usd after --resume includes the session's
+    # earlier spend; num_turns counts the resumed process only.
+    events = [
+        {"type": "result", "session_id": "s", "num_turns": 3, "total_cost_usd": 1.0},
+        {"type": "result", "session_id": "s", "num_turns": 2, "total_cost_usd": 1.5},
+        {"type": "result", "session_id": "t", "num_turns": 1, "total_cost_usd": 0.25},
+    ]
+    turns, cost, _ = playtest._harness_report("claude", events)
+    assert (turns, cost) == (6, 1.75)

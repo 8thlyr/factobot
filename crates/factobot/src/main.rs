@@ -1,6 +1,8 @@
-mod client;
+//! The harness's `fac`: every agent command, plus the harness-only `daemon`,
+//! `watch` and `dev`. Agents get `fac-agent` instead, which has no code for
+//! those (decision 64).
+
 mod daemon;
-mod protocol;
 mod rcon;
 mod server;
 mod viewer;
@@ -10,20 +12,15 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use serde_json::{Value, json};
+use factobot::agent::{self, agent_call, default_socket, parse_finite, parse_pair};
+use serde_json::Value;
 
 use crate::server::ServerConfig;
 
-/// Play Factorio from the command line. Every command prints one JSON object
-/// on stdout: `{"ok": true, "result": ...}` or `{"ok": false, "error": ...}`.
-///
-/// The game runs in real time and does not wait for you. Positions are map
-/// tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`
-/// and `craft` start a job and return at once; follow it with `fac job ID`,
-/// or pass `--wait` to block until it ends. `place`, `insert`, `take`,
-/// `rotate`, `recipe` and `research` happen at once.
+/// Play Factorio from the command line, and run the worlds agents play in.
+/// Shares the agent's `--help` guidance (`agent::ABOUT`, `agent::GUIDANCE`).
 #[derive(Parser)]
-#[command(name = "fac", version)]
+#[command(name = "fac", version, about = agent::ABOUT, long_about = format!("{}\n\n{}", agent::ABOUT, agent::GUIDANCE))]
 struct Cli {
     /// Daemon socket.
     #[arg(long, env = "FACTOBOT_SOCKET", default_value_os_t = default_socket(), global = true)]
@@ -37,173 +34,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Show the daemon and game state: game tick, versions, connected players.
-    #[command(after_help = "Examples:\n  fac status\n  fac status | jq .result.game.tick")]
-    Status,
-    /// What the agent sees around itself: position, reach, inventory,
-    /// crafting queue, running jobs, nearby entities, resources and water.
-    #[command(after_help = "Examples:\n  fac observe\n  fac observe --radius 24")]
-    Observe {
-        /// How far to look, in tiles (1 to 32).
-        #[arg(long, default_value_t = 10.0, value_parser = parse_finite)]
-        radius: f64,
-    },
-    /// Resource patches and water on the explored map, nearest first: ore,
-    /// stone, coal, oil, water. Walking reveals the area around the agent.
-    #[command(after_help = "Examples:\n  fac map")]
-    Map,
-    /// Walk to a position along a planned route, at running speed. One walk
-    /// goes at most 500 tiles.
-    #[command(
-        after_help = "Examples:\n  fac walk 12,-30\n  fac walk 12,-30 --within 2 --wait\n\nA new walk or mine replaces the running one."
-    )]
-    Walk {
-        /// Destination as X,Y.
-        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
-        to: (f64, f64),
-        /// Stop once this close to the destination, in tiles (0 to 10).
-        /// Use it to walk up to something solid, like a tree.
-        #[arg(long, default_value_t = 1.0, value_parser = parse_finite)]
-        within: f64,
-        #[command(flatten)]
-        wait: WaitArg,
-    },
-    /// Mine what is at a position: a resource, tree or rock, one of your
-    /// buildings (it comes back to your inventory with what it holds), or an
-    /// item on the ground. It must be in reach: see `reach` in `fac observe`.
-    #[command(
-        after_help = "Examples:\n  fac mine -74.5,-6.5 --count 10 --wait\n  fac mine 11.3,-58.6            # a tree: mines it down\n  fac mine 3,4 --wait             # pick up your stone furnace\n\nA new walk or mine replaces the running one."
-    )]
-    Mine {
-        /// Position as X,Y.
-        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
-        at: (f64, f64),
-        /// Units to take from a resource tile (trees and rocks always come
-        /// down whole).
-        #[arg(long, default_value_t = 1)]
-        count: u32,
-        #[command(flatten)]
-        wait: WaitArg,
-    },
-    /// Hand-craft items. Ingredients leave the inventory at once; missing
-    /// intermediates are crafted first. Crafting runs alongside walking
-    /// and mining.
-    #[command(
-        after_help = "Examples:\n  fac craft iron-gear-wheel --count 4\n  fac craft stone-furnace --wait"
-    )]
-    Craft {
-        /// Recipe name, e.g. iron-gear-wheel.
-        recipe: String,
-        #[arg(long, default_value_t = 1)]
-        count: u32,
-        #[command(flatten)]
-        wait: WaitArg,
-    },
-    /// Show a job, or wait for it to end.
-    #[command(after_help = "Examples:\n  fac job 3\n  fac job 3 --wait 30")]
-    Job {
-        id: u64,
-        #[command(flatten)]
-        wait: WaitArg,
-    },
-    /// List running jobs.
-    #[command(after_help = "Examples:\n  fac jobs")]
-    Jobs,
-    /// Stop a running walk or mine job.
-    #[command(after_help = "Examples:\n  fac cancel 3")]
-    Cancel { id: u64 },
-    /// Place a building from your inventory, within build reach. It snaps to
-    /// the tile grid; the result shows where it went.
-    #[command(
-        after_help = "Examples:\n  fac place stone-furnace 3,4\n  fac place burner-mining-drill -70,-6 --direction south\n  fac place transport-belt 5.5,0.5 --direction east"
-    )]
-    Place {
-        /// Item name, e.g. stone-furnace.
-        item: String,
-        /// Position as X,Y.
-        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
-        at: (f64, f64),
-        /// Which way the building faces. A mining drill drops its output on
-        /// that side; an inserter picks up from that side and drops on the
-        /// opposite one; a belt moves items that way.
-        #[arg(long, default_value = "north", value_parser = ["north", "east", "south", "west"])]
-        direction: String,
-    },
-    /// Put items from your inventory into a building in reach: fuel,
-    /// furnace ore, chest contents. The building takes only what it can use.
-    #[command(
-        after_help = "Examples:\n  fac insert 3,4 coal --count 5\n  fac insert 3,4 iron-ore        # all you carry"
-    )]
-    Insert {
-        /// Position as X,Y.
-        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
-        at: (f64, f64),
-        /// Item name, e.g. coal.
-        item: String,
-        /// How many (default: all you carry).
-        #[arg(long)]
-        count: Option<u32>,
-    },
-    /// Take items out of a building in reach. With no item, takes what it
-    /// made: a furnace's or assembler's output, a chest's contents, or a
-    /// burnt fuel's leftovers.
-    #[command(
-        after_help = "Examples:\n  fac take 3,4                    # the plates a furnace made\n  fac take 3,4 coal --count 2     # any item, from any slot"
-    )]
-    Take {
-        /// Position as X,Y.
-        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
-        at: (f64, f64),
-        /// Item name (default: everything in its output).
-        item: Option<String>,
-        /// At most this many.
-        #[arg(long)]
-        count: Option<u32>,
-    },
-    /// Turn a building in reach a quarter turn clockwise.
-    #[command(after_help = "Examples:\n  fac rotate 5.5,0.5")]
-    Rotate {
-        /// Position as X,Y.
-        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
-        at: (f64, f64),
-    },
-    /// Look at one thing up close, within 32 tiles: what a building holds,
-    /// whether it is working or what it lacks (fuel, power, ingredients),
-    /// where its output goes, the fluids in it and what its pipes join;
-    /// how much ore a tile has.
-    #[command(after_help = "Examples:\n  fac inspect 3,4")]
-    Inspect {
-        /// Position as X,Y.
-        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
-        at: (f64, f64),
-    },
-    /// Choose what an assembling machine in reach makes. Ingredients inside
-    /// that the new recipe doesn't use come back to your inventory, or are
-    /// dropped at your feet if it is full.
-    #[command(after_help = "Examples:\n  fac recipe 10.5,4.5 iron-gear-wheel")]
-    Recipe {
-        /// Position as X,Y.
-        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
-        at: (f64, f64),
-        /// Recipe name, e.g. iron-gear-wheel.
-        recipe: String,
-    },
-    /// Research: with no technology, show the current research, the queue,
-    /// what can be researched next and its cost. With one, add it to the
-    /// end of the queue. Labs need power and science packs; some early
-    /// technologies instead unlock when you craft or mine something.
-    #[command(
-        after_help = "Examples:\n  fac research\n  fac research automation\n  fac research automation --cancel"
-    )]
-    Research {
-        /// Technology name, e.g. automation.
-        tech: Option<String>,
-        /// Take it out of the research queue instead.
-        #[arg(long, requires = "tech")]
-        cancel: bool,
-    },
+    #[command(flatten)]
+    Agent(agent::Command),
     /// Run the daemon in the foreground: start a headless server, then serve
-    /// agent commands until SIGINT or SIGTERM. Harness use only.
+    /// agent commands until SIGINT, SIGTERM or SIGHUP, which save the world
+    /// and stop the server. Harness use only.
     #[command(
         hide = true,
         after_help = "Examples:\n  fac daemon\n  fac daemon --seed 42 --camera\n  fac daemon --seed 42 --viewer          # watch in a window on $DISPLAY\n  fac daemon --listen 100.89.40.47        # let `fac watch` join from that network\n  fac daemon --save tests/worlds/start.zip\n  fac daemon --run-dir /tmp/fb-1 --rcon-port 27016 --game-port 34198 --socket /tmp/fb-1/fac.sock"
@@ -270,14 +105,6 @@ enum Command {
     Dev(DevCommand),
 }
 
-#[derive(clap::Args)]
-struct WaitArg {
-    /// Block until the job ends, at most this many seconds of real time
-    /// (default 60, up to 600). The game keeps running while you wait.
-    #[arg(long, num_args = 0..=1, default_missing_value = "60", value_parser = parse_finite)]
-    wait: Option<f64>,
-}
-
 #[derive(Subcommand)]
 enum DevCommand {
     /// Run Lua in the game and print the result. Expressions return their
@@ -298,7 +125,7 @@ enum DevCommand {
     /// Science milestones for scoring: per science pack, how many were made
     /// by hand and by machines, how many labs used, the tick labs first
     /// researched with a machine-made one, and machine-made packs so far at
-    /// the end of each game minute.
+    /// the end of each game minute; and the tick of the first rocket launch.
     #[command(after_help = "Examples:\n  fac dev milestones")]
     Milestones,
     /// Render part of the map to a PNG with the camera client (daemon needs
@@ -329,6 +156,13 @@ async fn main() -> ExitCode {
         .init();
     let cli = Cli::parse();
     match cli.command {
+        Command::Agent(command) => {
+            agent::run(agent::Cli {
+                socket: cli.socket,
+                command,
+            })
+            .await
+        }
         Command::Daemon {
             factorio_dir,
             run_dir,
@@ -394,81 +228,6 @@ async fn main() -> ExitCode {
                 }
             }
         }
-        Command::Status => agent_call(&cli.socket, "status", Value::Null).await,
-        Command::Observe { radius } => {
-            agent_call(&cli.socket, "observe", json!({ "radius": radius })).await
-        }
-        Command::Map => agent_call(&cli.socket, "map", Value::Null).await,
-        Command::Walk {
-            to: (x, y),
-            within,
-            wait,
-        } => {
-            let params = json!({ "x": x, "y": y, "within": within });
-            job_call(&cli.socket, "walk", params, wait.wait).await
-        }
-        Command::Mine {
-            at: (x, y),
-            count,
-            wait,
-        } => {
-            let params = json!({ "x": x, "y": y, "count": count });
-            job_call(&cli.socket, "mine", params, wait.wait).await
-        }
-        Command::Craft {
-            recipe,
-            count,
-            wait,
-        } => {
-            let params = json!({ "recipe": recipe, "count": count });
-            job_call(&cli.socket, "craft", params, wait.wait).await
-        }
-        Command::Job { id, wait } => match wait.wait {
-            Some(timeout) => {
-                agent_call(&cli.socket, "wait", json!({ "id": id, "timeout": timeout })).await
-            }
-            None => agent_call(&cli.socket, "job", json!({ "id": id })).await,
-        },
-        Command::Jobs => agent_call(&cli.socket, "jobs", Value::Null).await,
-        Command::Cancel { id } => agent_call(&cli.socket, "cancel", json!({ "id": id })).await,
-        Command::Place {
-            item,
-            at: (x, y),
-            direction,
-        } => {
-            let params = json!({ "item": item, "x": x, "y": y, "direction": direction });
-            agent_call(&cli.socket, "place", params).await
-        }
-        Command::Insert {
-            at: (x, y),
-            item,
-            count,
-        } => {
-            let params = json!({ "x": x, "y": y, "item": item, "count": count });
-            agent_call(&cli.socket, "insert", params).await
-        }
-        Command::Take {
-            at: (x, y),
-            item,
-            count,
-        } => {
-            let params = json!({ "x": x, "y": y, "item": item, "count": count });
-            agent_call(&cli.socket, "take", params).await
-        }
-        Command::Rotate { at: (x, y) } => {
-            agent_call(&cli.socket, "rotate", json!({ "x": x, "y": y })).await
-        }
-        Command::Inspect { at: (x, y) } => {
-            agent_call(&cli.socket, "inspect", json!({ "x": x, "y": y })).await
-        }
-        Command::Recipe { at: (x, y), recipe } => {
-            let params = json!({ "x": x, "y": y, "recipe": recipe });
-            agent_call(&cli.socket, "set_recipe", params).await
-        }
-        Command::Research { tech, cancel } => {
-            let params = json!({ "tech": tech, "cancel": cancel });
-            agent_call(&cli.socket, "research", params).await
-        }
         Command::Dev(command) => {
             let socket = dev_socket(&cli.socket, cli.dev_socket);
             let (method, params) = match command {
@@ -518,18 +277,6 @@ fn dev_socket(agent: &std::path::Path, explicit: Option<PathBuf>) -> PathBuf {
     explicit.unwrap_or_else(|| agent.with_file_name("dev.sock"))
 }
 
-fn parse_finite(text: &str) -> Result<f64, String> {
-    match text.trim().parse::<f64>() {
-        Ok(value) if value.is_finite() => Ok(value),
-        _ => Err(format!("expected a finite number, got {text:?}")),
-    }
-}
-
-fn parse_pair(text: &str) -> Result<(f64, f64), String> {
-    let (a, b) = text.split_once(',').ok_or("expected X,Y")?;
-    Ok((parse_finite(a)?, parse_finite(b)?))
-}
-
 fn parse_size(text: &str) -> Result<(u32, u32), String> {
     let (w, h) = text.split_once('x').ok_or("expected WIDTHxHEIGHT")?;
     match (w.parse(), h.parse()) {
@@ -548,69 +295,11 @@ fn parse_player_name(text: &str) -> Result<String, String> {
     }
 }
 
-/// Start a job, then with `--wait` block until it ends and print the job.
-async fn job_call(
-    socket: &std::path::Path,
-    method: &str,
-    params: Value,
-    wait: Option<f64>,
-) -> ExitCode {
-    let Some(timeout) = wait else {
-        return agent_call(socket, method, params).await;
-    };
-    let started = client::call(socket, method, params).await;
-    let id = match &started {
-        Ok(response) if response.ok => response.result.as_ref().and_then(|job| job["id"].as_u64()),
-        _ => None,
-    };
-    match id {
-        Some(id) => agent_call(socket, "wait", json!({ "id": id, "timeout": timeout })).await,
-        None => print_response(started),
-    }
-}
-
-async fn agent_call(socket: &std::path::Path, method: &str, params: Value) -> ExitCode {
-    print_response(client::call(socket, method, params).await)
-}
-
-fn print_response(response: anyhow::Result<protocol::Response>) -> ExitCode {
-    let (body, ok) = match response {
-        Ok(response) => {
-            let ok = response.ok;
-            (serde_json::to_value(&response), ok)
-        }
-        Err(err) => (
-            Ok(json!({
-                "ok": false,
-                "error": {"code": "unavailable", "message": format!("{err:#}")},
-            })),
-            false,
-        ),
-    };
-    match body.map(|body| println!("{body}")) {
-        Ok(()) if ok => ExitCode::SUCCESS,
-        _ => ExitCode::FAILURE,
-    }
-}
-
 fn data_home(var: &str, fallback: &str) -> PathBuf {
     std::env::var_os(var).map_or_else(
         || PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(fallback),
         PathBuf::from,
     )
-}
-
-fn default_socket() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map_or_else(
-            || std::env::temp_dir().join(format!("factobot-{}", whoami())),
-            PathBuf::from,
-        )
-        .join("factobot/fac.sock")
-}
-
-fn whoami() -> String {
-    std::env::var("USER").unwrap_or_else(|_| "user".into())
 }
 
 fn hostname() -> String {

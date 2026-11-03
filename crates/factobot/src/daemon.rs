@@ -19,13 +19,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
+use factobot::protocol::{ErrorBody, ErrorCode, PROTOCOL_VERSION, Request, Response};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Mutex;
 
-use crate::protocol::{ErrorBody, ErrorCode, PROTOCOL_VERSION, Request, Response};
 use crate::rcon::Rcon;
 use crate::server::{Server, ServerConfig};
 use crate::viewer::{self, Viewer};
@@ -152,9 +152,13 @@ pub struct Sockets {
 
 pub async fn run(config: ServerConfig, viewers: Viewers, sockets: Sockets) -> Result<()> {
     // Install handlers before start-up: it can take a minute, and a signal
-    // that hit the default handler would orphan the Factorio child.
+    // that hit the default handler would orphan the Factorio child. They stay
+    // installed until the daemon exits, so a second Ctrl-C, or the second
+    // SIGTERM `systemctl stop` sends, cannot cut the save short. SIGHUP is a
+    // closed terminal.
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sigterm = signal(SignalKind::terminate())?;
+    let mut sighup = signal(SignalKind::hangup())?;
     let agent_listener = bind(&sockets.agent)?;
     let dev_listener = match bind(&sockets.dev) {
         Ok(listener) => listener,
@@ -187,6 +191,7 @@ pub async fn run(config: ServerConfig, viewers: Viewers, sockets: Sockets) -> Re
         // Dropping the start future kills the children (`kill_on_drop`).
         _ = sigint.recv() => None,
         _ = sigterm.recv() => None,
+        _ = sighup.recv() => None,
         started = Game::start(&config, &viewers) => Some(started),
     };
     let game = match started {
@@ -216,12 +221,21 @@ pub async fn run(config: ServerConfig, viewers: Viewers, sockets: Sockets) -> Re
     let outcome = tokio::select! {
         _ = sigint.recv() => Ok(()),
         _ = sigterm.recv() => Ok(()),
+        _ = sighup.recv() => Ok(()),
         err = watch_server(state.clone()) => Err(err),
         err = accept_loop(agent_listener, state.clone(), Surface::Agent) => Err(err),
         err = accept_loop(dev_listener, state.clone(), Surface::Dev) => Err(err),
     };
 
     remove_sockets();
+    if outcome.is_ok() {
+        // Not `eprintln!`: on a hung-up terminal the write fails with EIO,
+        // and the panic would skip the save and kill the server.
+        let _ = writeln!(
+            std::io::stderr(),
+            "factobot daemon stopping: saving the world"
+        );
+    }
     state.game.lock().await.stop().await?;
     outcome
 }
@@ -342,12 +356,14 @@ fn log_call(
     }
 }
 
+/// A call's result or error, and the game tick the mod answered at: none
+/// when the call never reached the mod or its reply was unreadable.
 type Outcome = (Result<Value, ErrorBody>, Option<u64>);
 
 async fn handle(state: &State, surface: Surface, request: &Request) -> Outcome {
     match (surface, request.method.as_str()) {
         (_, "status") => match call_mod(state, "status", &Value::Null).await {
-            Ok((game, tick)) => (
+            (Ok(game), tick) => (
                 Ok(json!({
                     "daemon": {
                         "version": env!("CARGO_PKG_VERSION"),
@@ -355,25 +371,23 @@ async fn handle(state: &State, surface: Surface, request: &Request) -> Outcome {
                     },
                     "game": game,
                 })),
-                Some(tick),
+                tick,
             ),
-            Err(err) => (Err(err), None),
+            failed => failed,
         },
-        (_, "wait") => split(wait_for_job(state, &request.params).await),
-        (_, method) if AGENT_METHODS.contains(&method) => split(
-            call_mod(state, method, &request.params)
-                .await
-                .map(|(result, tick)| (empty_tables_as_lists(result), tick)),
-        ),
-        (Surface::Dev, "world_hash") => split(call_mod(state, "world_hash", &Value::Null).await),
-        (Surface::Dev, "milestones") => split(
-            call_mod(state, "milestones", &Value::Null)
-                .await
-                .map(|(result, tick)| (empty_tables_as_lists(result), tick)),
-        ),
+        (_, "wait") => wait_for_job(state, &request.params).await,
+        (_, method) if AGENT_METHODS.contains(&method) => {
+            let (result, tick) = call_mod(state, method, &request.params).await;
+            (result.map(empty_tables_as_lists), tick)
+        }
+        (Surface::Dev, "world_hash") => call_mod(state, "world_hash", &Value::Null).await,
+        (Surface::Dev, "milestones") => {
+            let (result, tick) = call_mod(state, "milestones", &Value::Null).await;
+            (result.map(milestones_result), tick)
+        }
         (Surface::Dev, "screenshot") => (screenshot(state, &request.params).await, None),
         (Surface::Dev, "lua") => match request.params.get("code").and_then(Value::as_str) {
-            Some(code) => split(call_command(state, &format!("/factobot-dev {code}")).await),
+            Some(code) => call_command(state, &format!("/factobot-dev {code}")).await,
             None => (
                 Err(bad_params("lua needs params {\"code\": \"<lua>\"}")),
                 None,
@@ -404,13 +418,6 @@ async fn handle(state: &State, surface: Surface, request: &Request) -> Outcome {
             }),
             None,
         ),
-    }
-}
-
-fn split(result: Result<(Value, u64), ErrorBody>) -> Outcome {
-    match result {
-        Ok((value, tick)) => (Ok(value), Some(tick)),
-        Err(err) => (Err(err), None),
     }
 }
 
@@ -482,7 +489,8 @@ async fn screenshot(state: &State, params: &Value) -> Result<Value, ErrorBody> {
     // A file left by an earlier daemon on this run directory must not pass for the new render.
     let rendered = camera_dir.join("script-output").join(&game_path);
     let _ = fs::remove_file(&rendered);
-    let (_, tick) = call_command(state, &format!("/factobot-dev {lua}")).await?;
+    let (reply, tick) = call_command(state, &format!("/factobot-dev {lua}")).await;
+    reply?;
 
     wait_for_png(&rendered).await.map_err(|err| ErrorBody {
         code: ErrorCode::GameError,
@@ -530,12 +538,12 @@ fn copy_save(save: &Path, to: &Path) -> Result<()> {
 }
 
 /// Call a method of the factobot mod's `/factobot` command.
-async fn call_mod(state: &State, method: &str, params: &Value) -> Result<(Value, u64), ErrorBody> {
+async fn call_mod(state: &State, method: &str, params: &Value) -> Outcome {
     call_command(state, &format!("/factobot {method} {params}")).await
 }
 
 /// Run a mod command and unwrap its `{ok, result | error, tick}` reply.
-async fn call_command(state: &State, command: &str) -> Result<(Value, u64), ErrorBody> {
+async fn call_command(state: &State, command: &str) -> Outcome {
     let raw = {
         let mut game = state.game.lock().await;
         match game.rcon.exec(command).await {
@@ -546,22 +554,33 @@ async fn call_command(state: &State, command: &str) -> Result<(Value, u64), Erro
                     .exit_status()
                     .map(|status| format!(" (Factorio exited: {status})"))
                     .unwrap_or_default();
-                return Err(ErrorBody {
-                    code: ErrorCode::Unavailable,
-                    message: format!("{err}{status}"),
-                });
+                return (
+                    Err(ErrorBody {
+                        code: ErrorCode::Unavailable,
+                        message: format!("{err}{status}"),
+                    }),
+                    None,
+                );
             }
         }
     };
-    let reply: Value = serde_json::from_str(raw.trim()).map_err(|err| ErrorBody {
-        code: ErrorCode::GameError,
-        message: format!("mod returned non-JSON ({err}): {}", raw.trim()),
-    })?;
-    let tick = reply["tick"].as_u64().unwrap_or_default();
+    let reply: Value = match serde_json::from_str(raw.trim()) {
+        Ok(reply) => reply,
+        Err(err) => {
+            return (
+                Err(ErrorBody {
+                    code: ErrorCode::GameError,
+                    message: format!("mod returned non-JSON ({err}): {}", raw.trim()),
+                }),
+                None,
+            );
+        }
+    };
+    let tick = reply["tick"].as_u64();
     if reply["ok"] == Value::Bool(true) {
-        Ok((reply["result"].clone(), tick))
+        (Ok(reply["result"].clone()), tick)
     } else {
-        Err(ErrorBody {
+        let error = ErrorBody {
             code: match reply["code"].as_str() {
                 Some("rejected") => ErrorCode::Rejected,
                 Some("bad_request") => ErrorCode::BadRequest,
@@ -572,13 +591,15 @@ async fn call_command(state: &State, command: &str) -> Result<(Value, u64), Erro
                 .as_str()
                 .unwrap_or("mod reported an error without a message")
                 .to_owned(),
-        })
+        };
+        (Err(error), tick)
     }
 }
 
 /// Agent methods the mod implements; the daemon passes them through.
 const AGENT_METHODS: &[&str] = &[
     "observe",
+    "inventory",
     "map",
     "walk",
     "mine",
@@ -587,12 +608,14 @@ const AGENT_METHODS: &[&str] = &[
     "jobs",
     "cancel",
     "place",
+    "place_line",
     "insert",
     "take",
     "rotate",
     "inspect",
     "set_recipe",
     "research",
+    "launch",
 ];
 
 const WAIT_DEFAULT_S: f64 = 60.0;
@@ -601,26 +624,35 @@ const WAIT_POLL: Duration = Duration::from_millis(100);
 
 /// Block in real time until a job leaves `running` or `timeout` seconds
 /// pass, then return the job. The game keeps running meanwhile.
-async fn wait_for_job(state: &State, params: &Value) -> Result<(Value, u64), ErrorBody> {
+async fn wait_for_job(state: &State, params: &Value) -> Outcome {
     let Some(id) = params.get("id").and_then(Value::as_u64) else {
-        return Err(bad_params("wait needs params {\"id\": <job id>}"));
+        return (
+            Err(bad_params("wait needs params {\"id\": <job id>}")),
+            None,
+        );
     };
     let timeout = params
         .get("timeout")
         .and_then(Value::as_f64)
         .unwrap_or(WAIT_DEFAULT_S);
     if !(0.0..=WAIT_MAX_S).contains(&timeout) {
-        return Err(bad_params(&format!(
-            "timeout must be 0 to {WAIT_MAX_S} seconds"
-        )));
+        return (
+            Err(bad_params(&format!(
+                "timeout must be 0 to {WAIT_MAX_S} seconds"
+            ))),
+            None,
+        );
     }
     let deadline = Instant::now() + Duration::from_secs_f64(timeout);
     loop {
-        let (job, tick) = call_mod(state, "job", &json!({ "id": id })).await?;
-        if job["state"] != "running" || Instant::now() >= deadline {
-            return Ok((empty_tables_as_lists(job), tick));
+        let (job, tick) = call_mod(state, "job", &json!({ "id": id })).await;
+        match job {
+            Ok(job) if job["state"] != "running" || Instant::now() >= deadline => {
+                return (Ok(empty_tables_as_lists(job)), tick);
+            }
+            Ok(_) => tokio::time::sleep(WAIT_POLL).await,
+            Err(err) => return (Err(err), tick),
         }
-        tokio::time::sleep(WAIT_POLL).await;
     }
 }
 
@@ -638,4 +670,15 @@ fn empty_tables_as_lists(value: Value) -> Value {
         Value::Array(items) => Value::Array(items.into_iter().map(empty_tables_as_lists).collect()),
         other => other,
     }
+}
+
+/// The mod's `milestones` result with empty tables as lists and
+/// `rocket_launched_tick` set to null until a rocket has launched: Lua
+/// leaves a nil field out of its JSON.
+fn milestones_result(result: Value) -> Value {
+    let mut result = empty_tables_as_lists(result);
+    if let Value::Object(map) = &mut result {
+        map.entry("rocket_launched_tick").or_insert(Value::Null);
+    }
+    result
 }

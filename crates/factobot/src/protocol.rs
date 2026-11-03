@@ -1,4 +1,4 @@
-//! Daemon socket protocol, version 1.
+//! Daemon socket protocol, version 2.
 //!
 //! Newline-delimited JSON over a Unix socket. Every client (the `fac` CLI, the
 //! Python package, the MCP server) speaks this protocol; `docs/protocol.md`
@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Request {
