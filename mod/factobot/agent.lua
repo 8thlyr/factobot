@@ -16,7 +16,15 @@ local CHUNK = 32
 local CHART_CHUNK_RADIUS = 2 -- a player's character reveals 5x5 chunks
 local WAYPOINT_REACHED = 0.3
 local ARRIVED = 0.25 -- steps are 0.15 tiles, so steering always closes to this
+local PROGRESS = 0.05 -- getting this much nearer the waypoint is progress
 local STUCK_TICKS = 120
+-- The pathfinder can end a route on a tile centre the body can't quite
+-- stand on (probed: one beside a huge rock), and steering then circles it
+-- for ever. A waypoint this near that the body gets no nearer to for
+-- SETTLE_TICKS counts as reached.
+local NEAR_ENOUGH = 0.5
+local SETTLE_TICKS = 30
+local STUCK = "stuck: no progress for 2 seconds"
 local PATH_TIMEOUT_TICKS = 600 -- the pathfinder answers well within this for allowed walks
 local WALK_MAX_DISTANCE = 500
 local MAX_KEPT_JOBS = 100
@@ -320,6 +328,27 @@ local function line_progress(job)
   return text
 end
 
+-- End a place_line job once the walk beside the line has ended. With every
+-- building down it is done, and says how far short of the last one the body
+-- stopped if the walk didn't get beside it; otherwise it failed, saying why
+-- and how far it got.
+local function end_line(character, job, outcome)
+  stop_body(character)
+  if job.next_index <= job.tiles then
+    if outcome == "arrived" then
+      outcome = "the walk beside the line ended out of build reach of the next one"
+    end
+    finish(job, "failed", { error = string.format("%s; %s", outcome, line_progress(job)) })
+  elseif outcome == "arrived" then
+    finish(job, "done")
+  else
+    local away = distance(character.position, line_tile(job, job.tiles))
+    finish(job, "done", {
+      stopped_short = string.format("%s; you are %.1f tiles from the last one", outcome, away),
+    })
+  end
+end
+
 -- What a job looks like to the agent.
 local function describe(job)
   local view = {
@@ -341,6 +370,7 @@ local function describe(job)
   elseif job.kind == "craft" then
     view.recipe = job.recipe
     view.count = job.count
+    view.used = job.used
     if job.state == "running" then
       view.crafts_ahead, view.eta_tick = craft_progress(job)
     else
@@ -359,6 +389,7 @@ local function describe(job)
     end
     view.position = job.position
     view.distance_walked = round(job.walked)
+    view.stopped_short = job.stopped_short
   end
   return view
 end
@@ -437,7 +468,8 @@ local function walk(params)
 end
 
 -- Move the body one tick along the job's route. Returns nil while it is
--- still on the way, "arrived" at the end of the route, or why it stopped.
+-- still on the way, "arrived" within `within` of the target or at the end of
+-- the route, or why it stopped.
 local function steer(character, job)
   local path = job.path
   if not path then
@@ -452,26 +484,46 @@ local function steer(character, job)
   end
   job.last_position = { x = position.x, y = position.y }
   job.position = point(position)
-
-  if distance(position, job.progress_position) > 0.05 then
-    job.progress_position = { x = position.x, y = position.y }
-    job.progress_tick = game.tick
-  elseif game.tick - job.progress_tick > STUCK_TICKS then
+  if distance(position, job.target) <= job.within then
     stop_body(character)
-    return "stuck: no progress for 2 seconds"
+    return "arrived"
   end
 
   local waypoint = path[job.waypoint]
   local last = job.waypoint == #path
   while not last and distance(position, waypoint) < WAYPOINT_REACHED do
     job.waypoint = job.waypoint + 1
+    job.closest = nil
     waypoint = path[job.waypoint]
     last = job.waypoint == #path
   end
-  if last and distance(position, waypoint) < ARRIVED then
+  local away = distance(position, waypoint)
+  if last and away < ARRIVED then
     stop_body(character)
     return "arrived"
   end
+
+  -- Progress is getting nearer the waypoint, so walking round and round one
+  -- isn't progress.
+  if away < (job.closest or math.huge) - PROGRESS then
+    job.closest = away
+    job.progress_tick = game.tick
+  else
+    local held = game.tick - job.progress_tick
+    if away < NEAR_ENOUGH and held >= SETTLE_TICKS then
+      if last then
+        stop_body(character)
+        return "arrived"
+      end
+      job.waypoint = job.waypoint + 1
+      job.closest = nil
+      waypoint = path[job.waypoint]
+    elseif held > STUCK_TICKS then
+      stop_body(character)
+      return STUCK
+    end
+  end
+
   local direction = direction_towards(position, waypoint)
   if direction ~= job.direction then
     job.direction = direction
@@ -484,6 +536,9 @@ local function step_walk(character, job)
   local outcome = steer(character, job)
   if outcome == "arrived" then
     finish(job, "done")
+  elseif outcome == STUCK then
+    local away = distance(character.position, job.target)
+    finish(job, "failed", { error = string.format("%s, %.1f tiles from the target", STUCK, away) })
   elseif outcome then
     finish(job, "failed", { error = outcome })
   end
@@ -494,10 +549,14 @@ end
 -- would route the character, from the agent and from the target: those
 -- where the character fits standing at the tile's centre (probed: the
 -- pathfinder won't route between two inserters, poles or furnaces standing
--- side by side, though the character fits between them). A fill that runs
--- out of tiles before ENCLOSED_MAX_TILES is closed in.
+-- side by side, though the character fits between them), plus a diagonal
+-- step between two obstacles that meet at a corner where the character fits
+-- at the corner point (probed on 2.1.24: the pathfinder steps between walls,
+-- poles, inserters and pipes that way, not between iron chests). A fill that
+-- runs out of tiles before ENCLOSED_MAX_TILES is closed in.
 local ENCLOSED_MAX_TILES = 1600
 local NEIGHBOURS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+local DIAGONALS = { { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } }
 
 -- What stops the character standing at a point: an entity it collides
 -- with, "water" (any tile it can't walk on), or nil when it fits there.
@@ -556,29 +615,51 @@ local function room_around(character, layers, from)
   end
   local seen = { [start[1] .. "," .. start[2]] = true }
   local free = { [start[1] .. "," .. start[2]] = true }
+  local blocked = {}
   local stack, tiles, bounds = { start }, 0, {}
+  -- Look at a tile not seen yet; false when it is off the explored map.
+  local function visit(i, j)
+    local key = i .. "," .. j
+    seen[key] = true
+    local p = tile_centre(i, j)
+    if not on_map(p) then
+      return false
+    end
+    local what = in_the_way(character, layers, p)
+    if what then
+      blocked[key] = true
+      bounds[#bounds + 1] = { what = what, at = p }
+    else
+      free[key] = true
+      stack[#stack + 1] = { i, j }
+    end
+    return true
+  end
   while #stack > 0 do
     local cell = table.remove(stack)
     tiles = tiles + 1
     if tiles > ENCLOSED_MAX_TILES then
       return false
     end
+    local ci, cj = cell[1], cell[2]
     for _, step in ipairs(NEIGHBOURS) do
-      local i, j = cell[1] + step[1], cell[2] + step[2]
-      local key = i .. "," .. j
-      if not seen[key] then
-        seen[key] = true
-        local p = tile_centre(i, j)
-        if not on_map(p) then
-          return false
-        end
-        local what = in_the_way(character, layers, p)
-        if what then
-          bounds[#bounds + 1] = { what = what, at = p }
-        else
-          free[key] = true
-          stack[#stack + 1] = { i, j }
-        end
+      local i, j = ci + step[1], cj + step[2]
+      if not seen[i .. "," .. j] and not visit(i, j) then
+        return false
+      end
+    end
+    -- With either tile beside a diagonal step free, the steps above get
+    -- there; with both blocked only the corner point between them can.
+    for _, step in ipairs(DIAGONALS) do
+      local i, j = ci + step[1], cj + step[2]
+      if
+        not seen[i .. "," .. j]
+        and blocked[i .. "," .. cj]
+        and blocked[ci .. "," .. j]
+        and not in_the_way(character, layers, { x = math.max(i, ci), y = math.max(j, cj) })
+        and not visit(i, j)
+      then
+        return false
       end
     end
   end
@@ -593,12 +674,25 @@ local function obstacle(what, at)
   return string.format("%s at %s, %s", what.name, round(what.position.x), round(what.position.y))
 end
 
--- The thing bounding a room nearest to a point.
-local function nearest_bound(bounds, to)
+local function is_own(character, entity)
+  return entity.force.name == character.force.name and entity.type ~= "character"
+end
+
+-- Whether `mine` would take a thing bounding a room: rocks, trees and the
+-- agent's own buildings, not water, cliffs or other forces' buildings.
+local function mineable(character, what)
+  return what ~= "water"
+    and (NATURAL[what.type] or is_own(character, what))
+    and what.prototype.mineable_properties.minable
+end
+
+-- The thing bounding a room nearest to a point, of those `keep` accepts
+-- when given.
+local function nearest_bound(bounds, to, keep)
   local best, best_away
   for _, bound in ipairs(bounds) do
     local away = distance(bound.what == "water" and bound.at or bound.what.position, to)
-    if not best_away or away < best_away then
+    if (not keep or keep(bound.what)) and (not best_away or away < best_away) then
       best, best_away = obstacle(bound.what, bound.at), away
     end
   end
@@ -636,11 +730,21 @@ local function water_touches(character, layers, from, free)
   return false
 end
 
-local function no_path_reason(character, target)
+-- The collision layers the character walks into.
+local function walk_layers(character)
   local layers = {}
   for layer in pairs(character.prototype.collision_mask.layers) do
     layers[#layers + 1] = layer
   end
+  return layers
+end
+
+-- `line` says the route is a place_line job's walk to beside the line's far
+-- end, a point the mod picked, so the advice names that walk, not a target.
+-- `unfinished` says belts are still to come, so the advice may be about the
+-- line itself; once it is all down, changing the line no longer helps.
+local function no_path_reason(character, target, line, unfinished)
+  local layers = walk_layers(character)
   local here = character.position
   local closed, room, bounds, free = room_around(character, layers, here)
   -- What stands at the target shows only on the explored map, as on a
@@ -662,12 +766,30 @@ local function no_path_reason(character, target)
       end
     end
     if not reachable then
+      local way_out = nearest_bound(bounds, target, function(what)
+        return mineable(character, what)
+      end)
+      if way_out then
+        return string.format(
+          "no path: you are enclosed; no walkable route leaves your position (about %d tiles of room). Mine a way out, such as the %s",
+          room or 0,
+          way_out
+        )
+      end
       return string.format(
-        "no path: you are enclosed; no walkable route leaves your position (about %d tiles of room). Mine a way out, such as the %s",
+        "no path: you are enclosed; no walkable route leaves your position (about %d tiles of room), closed in by things you can't mine, such as the %s",
         room or 0,
         nearest_bound(bounds, target)
       )
     end
+  end
+  if inside and line then
+    local reason =
+      string.format("no path: the walk beside the line ends in %s", obstacle(inside, target))
+    if unfinished then
+      reason = reason .. "; clear it, or end the line short of it"
+    end
+    return reason
   end
   if inside then
     return string.format(
@@ -684,11 +806,81 @@ local function no_path_reason(character, target)
   closed, room, bounds = room_around(character, layers, target)
   if closed then
     return string.format(
-      "no path: the target is enclosed; nothing walkable reaches it, blocked by %s",
+      "no path: %s is enclosed; nothing walkable reaches it, blocked by %s",
+      line and "the end of the walk beside the line" or "the target",
       nearest_bound(bounds, here)
     )
   end
   return "no path: nothing walkable reaches that point"
+end
+
+-- Whether a building just placed may have cut the room around it in two:
+-- it stops the character, and the free tiles in the ring around its
+-- footprint aren't one unbroken arc, so it joins up obstacles. A path that
+-- crossed its footprint can go round it otherwise. Only then is the agent's
+-- room filled, which takes far longer (about 65 ms for 1600 tiles).
+local function may_cut_room(character, layers, entity)
+  local blocks = false
+  local walks_into = character.prototype.collision_mask.layers
+  for layer in pairs(entity.prototype.collision_mask.layers) do
+    blocks = blocks or walks_into[layer] ~= nil
+  end
+  if not blocks then
+    return false
+  end
+  local box = entity.bounding_box
+  local left, top = math.floor(box.left_top.x), math.floor(box.left_top.y)
+  local right, bottom = math.ceil(box.right_bottom.x) - 1, math.ceil(box.right_bottom.y) - 1
+  -- The ring of tiles around the footprint, clockwise from its top left.
+  local ring = {}
+  for i = left - 1, right + 1 do
+    ring[#ring + 1] = { i, top - 1 }
+  end
+  for j = top, bottom + 1 do
+    ring[#ring + 1] = { right + 1, j }
+  end
+  for i = right, left - 1, -1 do
+    ring[#ring + 1] = { i, bottom + 1 }
+  end
+  for j = bottom, top, -1 do
+    ring[#ring + 1] = { left - 1, j }
+  end
+  local free = {}
+  for k, cell in ipairs(ring) do
+    free[k] = not in_the_way(character, layers, tile_centre(cell[1], cell[2]))
+  end
+  local arcs = 0
+  for k = 1, #ring do
+    if free[k] and not free[k == 1 and #ring or k - 1] then
+      arcs = arcs + 1
+    end
+  end
+  return arcs > 1
+end
+
+-- Why the agent can't walk anywhere now that a building is down, if that
+-- building closed the room it stands in: the fill `walk` explains a missing
+-- route with (decision 51) finds no way out, and the building is one of
+-- the room's walls.
+local function enclosed_by(character, entity)
+  local layers = walk_layers(character)
+  if not may_cut_room(character, layers, entity) then
+    return nil
+  end
+  local closed, room, bounds = room_around(character, layers, character.position)
+  if not (closed and bounds) then
+    return nil
+  end
+  for _, bound in ipairs(bounds) do
+    if bound.what == entity then
+      return string.format(
+        "you are enclosed: no walkable route leaves your position now (about %d tiles of room); mine this %s, or another building around you, to get out",
+        room,
+        entity.name
+      )
+    end
+  end
+  return nil
 end
 
 function M.on_path(event)
@@ -713,11 +905,13 @@ function M.on_path(event)
     return
   end
   if not event.path then
-    local reason = no_path_reason(character, job.target)
+    local line = job.kind == "place_line"
+    local reason = no_path_reason(character, job.target, line, line and job.next_index <= job.tiles)
     if job.kind == "place_line" then
-      reason = string.format("%s; %s", reason, line_progress(job))
+      end_line(character, job, reason)
+    else
+      finish(job, "failed", { error = reason })
     end
-    finish(job, "failed", { error = reason })
     return
   end
   local path = {}
@@ -726,7 +920,7 @@ function M.on_path(event)
   end
   job.path = path
   job.waypoint = 1
-  job.progress_position = { x = character.position.x, y = character.position.y }
+  job.closest = nil
   job.progress_tick = game.tick
 end
 
@@ -868,10 +1062,6 @@ local function check_point_reach(character, target)
   end
 end
 
-local function is_own(character, entity)
-  return entity.force.name == character.force.name and entity.type ~= "character"
-end
-
 local function mine(params)
   local character = body()
   local target = position_param(params)
@@ -970,6 +1160,19 @@ local STATUS_NAMES = {}
 for name, value in pairs(defines.entity_status) do
   STATUS_NAMES[value] = name
 end
+-- An entity's status as the icon over it shows it, or nil. The engine says
+-- `no_power` both for a machine on a network whose generators can't run it
+-- and for one connected to no generator: in no pole's supply area, or on
+-- poles with no generator. Probed on 2.1.24, a player sees a red lightning
+-- icon over the first and a plug icon over the second, so the second gets
+-- the engine's name for a generator that isn't plugged in.
+local function status_name(entity)
+  local status = entity.status
+  if status == defines.entity_status.no_power and not entity.is_connected_to_electric_network() then
+    return "not_plugged_in_electric_network"
+  end
+  return status and STATUS_NAMES[status]
+end
 local SILO_STATUS_NAMES = {}
 for name, value in pairs(defines.rocket_silo_status) do
   SILO_STATUS_NAMES[value] = name
@@ -1046,6 +1249,52 @@ local BELTS = {
   ["linked-belt"] = true,
 }
 
+-- Buildings that carry items on lanes a player sees: what lies on them
+-- shows in `inspect` and `observe`, and `take` picks it up.
+local LANED = {
+  ["transport-belt"] = true,
+  ["underground-belt"] = true,
+  splitter = true,
+}
+
+-- The transport lines on the left lane, facing the way items travel; the
+-- others are on the right. An underground belt has its belt lines and the
+-- lines going under; a splitter has a pair for each of its two belts, in
+-- and out.
+local LEFT_LINES = {}
+for _, index in ipairs({
+  defines.transport_line.left_line,
+  defines.transport_line.left_underground_line,
+  defines.transport_line.left_split_line,
+  defines.transport_line.secondary_left_line,
+  defines.transport_line.secondary_left_split_line,
+}) do
+  LEFT_LINES[index] = true
+end
+
+-- What lies on a belt, underground belt or splitter, per lane, as item
+-- stacks: what a player sees on it, and what mining it would pick up.
+local function lane_contents(entity)
+  local left, right = {}, {}
+  for index = 1, entity.get_max_transport_line_index() do
+    local side = LEFT_LINES[index] and left or right
+    local line = entity.get_transport_line(index --[[@as defines.transport_line]])
+    for _, entry in pairs(line.get_contents()) do
+      side[#side + 1] = entry
+    end
+  end
+  return left, right
+end
+
+-- What lies on a belt, underground belt or splitter, both lanes together.
+local function belt_items(entity)
+  local left, right = lane_contents(entity)
+  for _, entry in ipairs(right) do
+    left[#left + 1] = entry
+  end
+  return left
+end
+
 -- Where a drill or inserter puts its output: the building its drop point
 -- is on, or nil when there is none and it would land on the ground. The
 -- engine only sets `drop_target` once the machine runs (probed on 2.1.24:
@@ -1101,7 +1350,7 @@ local function entity_view(entity)
     type = entity.type,
     position = point(entity.position),
     direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
-    status = entity.status and STATUS_NAMES[entity.status] or nil,
+    status = status_name(entity),
     inventories = inventories_of(entity),
   }
   if CRAFTERS[entity.type] then
@@ -1127,6 +1376,10 @@ local function entity_view(entity)
   end
   if entity.type == "underground-belt" then
     view.underground, view.paired_with = underground_ends(entity)
+  end
+  if LANED[entity.type] then
+    local left, right = lane_contents(entity)
+    view.lanes = { left = item_list(left), right = item_list(right) }
   end
   if entity.burner then
     -- The burning item, with its prototype under `name` (probed on 2.1).
@@ -1451,6 +1704,9 @@ local function place(params)
   ---@cast entity LuaEntity
   local view = entity_view(entity)
   view.already_there = already or nil
+  if not already then
+    view.enclosed = enclosed_by(character, entity)
+  end
   return view
 end
 
@@ -1464,7 +1720,7 @@ local LINE_LANE = 1.5
 local LINE_MAX_SPACING = 64
 
 -- Place the line's next buildings, in order, while each is in build reach.
--- Returns false once the job has ended.
+-- Returns false once the job has failed.
 local function build_along(character, job)
   local prototype = prototypes.entity[job.entity_name]
   while job.next_index <= job.tiles do
@@ -1491,25 +1747,21 @@ local function build_along(character, job)
     end
     job.next_index = job.next_index + 1
   end
-  stop_body(character)
-  finish(job, "done")
-  return false
+  return true
 end
 
+-- The body walks on beside the line after the last building is down, so the
+-- job ends at the far end, where the next line or building usually goes.
 local function step_line(character, job)
   if not build_along(character, job) then
     return
   end
   local outcome = steer(character, job)
-  if outcome == "arrived" then
-    if not build_along(character, job) then
-      return
-    end
-    outcome = "the walk beside the line ended out of build reach of the next one"
+  if outcome == "arrived" and not build_along(character, job) then
+    return
   end
   if outcome then
-    stop_body(character)
-    finish(job, "failed", { error = string.format("%s; %s", outcome, line_progress(job)) })
+    end_line(character, job, outcome)
   end
 end
 
@@ -1644,6 +1896,20 @@ local function move_items(stack, target, count)
   return moved
 end
 
+-- Inventories that hold any item, modules included: a full one is all that
+-- stops an insert.
+local STORAGE = { chest = true, car_trunk = true, cargo_wagon = true, spider_trunk = true }
+
+local function has_storage(entity)
+  for index = 1, entity.get_max_inventory_index() do
+    local inventory = index --[[@as defines.inventory]]
+    if entity.get_inventory(inventory) and STORAGE[entity.get_inventory_name(inventory)] then
+      return true
+    end
+  end
+  return false
+end
+
 -- Why a building won't take an item, as near as the mod can tell. The game
 -- does the routing and the refusing (probed: it puts modules in module slots
 -- only where the machine and its recipe allow every effect they have, and a
@@ -1654,6 +1920,9 @@ local function insert_problem(entity, item)
   if prototype.type == "module" then
     local slots = entity.get_module_inventory()
     if not slots or #slots == 0 then
+      if has_storage(entity) then
+        return refused
+      end
       return string.format("%s has no module slots", entity.name)
     end
     local allowed = entity.prototype.allowed_effects or {}
@@ -1735,12 +2004,12 @@ end
 -- `take` that finds nothing, what it is making and when the next one is
 -- done, or the status that holds it up.
 local function activity(entity)
-  local status = entity.status
+  local status = status_name(entity)
   if not status then
     return ""
   end
   local recipe = CRAFTERS[entity.type] and entity.get_recipe()
-  if recipe and status == defines.entity_status.working then
+  if recipe and status == "working" then
     local product = recipe.products[1]
     local ticks = (1 - entity.crafting_progress) * recipe.energy * 60 / entity.crafting_speed
     return string.format(
@@ -1749,7 +2018,7 @@ local function activity(entity)
       math.ceil(ticks)
     )
   end
-  return "; its status is " .. STATUS_NAMES[status]
+  return "; its status is " .. status
 end
 
 local function take(params)
@@ -1763,21 +2032,44 @@ local function take(params)
     math.floor(number_param(params, "count", TRANSFER_MAX_COUNT, 1, TRANSFER_MAX_COUNT))
   local taken = {}
   local full = false
-  for index = 1, entity.get_max_inventory_index() do
-    local inventory = entity.get_inventory(index --[[@as defines.inventory]])
-    local name = inventory and entity.get_inventory_name(index --[[@as defines.inventory]])
-    if inventory and (item or OUTPUTS[name]) then
-      for slot = 1, #inventory do
-        local stack = inventory[slot]
-        if wanted > 0 and stack.valid_for_read and (not item or stack.name == item) then
-          local stack_name = stack.name
-          local count = math.min(stack.count, wanted)
-          local moved = move_items(stack, character, count)
-          if moved > 0 then
-            taken[stack_name] = (taken[stack_name] or 0) + moved
-            wanted = wanted - moved
-          end
-          full = full or moved < count
+  local laned = LANED[entity.type]
+  -- Move what is still wanted of one stack into the inventory. Without Space
+  -- Age an item on a belt is a stack of one, so it moves whole once the
+  -- inventory has room for it, and nothing is ever put back on the belt.
+  local function take_stack(stack)
+    if wanted > 0 and stack.valid_for_read and (not item or stack.name == item) then
+      if laned and not character.can_insert(stack) then
+        full = true
+        return
+      end
+      local stack_name = stack.name
+      local count = math.min(stack.count, wanted)
+      local moved = move_items(stack, character, count)
+      if moved > 0 then
+        taken[stack_name] = (taken[stack_name] or 0) + moved
+        wanted = wanted - moved
+      end
+      full = full or moved < count
+    end
+  end
+  if laned then
+    -- What lies on every lane of the entity (a splitter's two belts, an
+    -- underground belt's lanes below ground), as a player picks it up by
+    -- hand. Last first, so taking an item leaves the slots still to look at
+    -- in place.
+    for index = 1, entity.get_max_transport_line_index() do
+      local line = entity.get_transport_line(index --[[@as defines.transport_line]])
+      for slot = #line, 1, -1 do
+        take_stack(line[slot])
+      end
+    end
+  else
+    for index = 1, entity.get_max_inventory_index() do
+      local inventory = entity.get_inventory(index --[[@as defines.inventory]])
+      local name = inventory and entity.get_inventory_name(index --[[@as defines.inventory]])
+      if inventory and (item or OUTPUTS[name]) then
+        for slot = 1, #inventory do
+          take_stack(inventory[slot])
         end
       end
     end
@@ -1792,6 +2084,12 @@ local function take(params)
   if #list == 0 then
     if full then
       reject("your inventory is full")
+    end
+    if laned then
+      reject(
+        item and string.format("%s has no %s on it", entity.name, item)
+          or (entity.name .. " has nothing on it")
+      )
     end
     reject(
       (
@@ -2065,7 +2363,8 @@ local function research_status(force, list_researched)
 end
 
 -- Prerequisites, all the way back, that are neither researched nor queued,
--- each after its own prerequisites: the order to queue them in.
+-- each after its own prerequisites: the order to queue them in. It can
+-- include trigger technologies, which unlock by an action, not by queueing.
 local function still_needed(tech, queued)
   local order, seen = {}, {}
   local function visit(current)
@@ -2121,7 +2420,8 @@ end
 local RESEARCH_QUEUE_MAX = 7
 
 -- With no technology named, what is being researched and what can be.
--- Naming one adds it to the end of the research queue, as clicking it does;
+-- Naming one adds it to the end of the research queue, as clicking it does,
+-- behind any prerequisites not yet researched or queued;
 -- `cancel` takes it out of the queue, and the engine drops with it the
 -- technologies queued behind it (probed); `show` describes it without
 -- touching the queue. Changing the queue returns the queue alone.
@@ -2171,23 +2471,48 @@ local function research(params)
       )
     )
   end
-  local missing = missing_prerequisites(tech, queued)
-  if #missing > 0 then
-    reject(
-      string.format("%s needs %s researched or queued first", name, table.concat(missing, ", "))
-    )
+  -- Like the tech screen, queue the missing prerequisites first, each after
+  -- its own, then the technology; all of them or none.
+  local order = still_needed(tech, queued)
+  for _, needed in ipairs(order) do
+    local needed_trigger = force.technologies[needed].prototype.research_trigger
+    if needed_trigger then
+      reject(
+        string.format(
+          "%s needs %s, which is not researched in labs; it unlocks when you %s",
+          name,
+          needed,
+          trigger_text(needed_trigger)
+        )
+      )
+    end
   end
-  if #(force.research_queue or {}) >= RESEARCH_QUEUE_MAX then
+  order[#order + 1] = name
+  local free = RESEARCH_QUEUE_MAX - #(force.research_queue or {})
+  if #order > free then
     reject(
       string.format(
-        "the research queue holds at most %d technologies and is full; queue %s once one finishes",
+        "queueing %s takes %d slot%s (%s) but the research queue holds at most %d technologies and has %d free; nothing was queued",
+        name,
+        #order,
+        #order == 1 and "" or "s",
+        table.concat(order, ", "),
         RESEARCH_QUEUE_MAX,
-        name
+        free
       )
     )
   end
-  if not force.add_research(tech) then
-    reject("the research queue would not take " .. name)
+  -- The engine can still refuse one, a disabled technology for one; put the
+  -- queue back as it was so a refusal queues nothing.
+  local before = {}
+  for _, queued_tech in pairs(force.research_queue or {}) do
+    before[#before + 1] = queued_tech.name
+  end
+  for _, needed in ipairs(order) do
+    if not force.add_research(needed) then
+      force.research_queue = before
+      reject("the research queue would not take " .. needed .. "; nothing was queued")
+    end
   end
   return queue_view(force)
 end
@@ -2272,6 +2597,23 @@ local function missing_ingredients(character, recipe)
   return table.concat(parts, ", ")
 end
 
+-- What left an inventory between two looks at its contents, as a sorted
+-- list of {name, count}.
+local function items_gone(before, after)
+  local left = {}
+  for _, entry in ipairs(item_list(after)) do
+    left[entry.name] = entry.count
+  end
+  local gone = {}
+  for _, entry in ipairs(item_list(before)) do
+    local fewer = entry.count - (left[entry.name] or 0)
+    if fewer > 0 then
+      gone[#gone + 1] = { name = entry.name, count = fewer }
+    end
+  end
+  return gone
+end
+
 local function craft(params)
   local character = body()
   if type(params.recipe) ~= "string" then
@@ -2313,6 +2655,11 @@ local function craft(params)
   end
 
   count_completed_crafts(character)
+  -- The engine takes the ingredients at once, intermediates the agent
+  -- carries before it queues crafts of more, so the job says what it took.
+  local inventory = character.get_main_inventory()
+  ---@cast inventory LuaInventory
+  local before = inventory.get_contents()
   local started = character.begin_crafting({ recipe = params.recipe, count = count })
   if started == 0 then
     reject(string.format("the game would not start crafting %s", params.recipe))
@@ -2322,6 +2669,7 @@ local function craft(params)
   local job = new_job("craft", {
     recipe = params.recipe,
     count = started,
+    used = items_gone(before, inventory.get_contents()),
     done_at = s.crafts.completed + total_crafts(s.crafts.queue),
   })
   s.craft_jobs[#s.craft_jobs + 1] = job.id
@@ -2427,7 +2775,8 @@ local STEPS = {
 -- Straight belt runs as one entry each: belts of one name facing one way,
 -- each feeding the next tile along that way. A single belt stays an
 -- ordinary entry; a run of two or more gives its first and last tile in
--- the direction items travel, and how many tiles it has.
+-- the direction items travel, and how many tiles it has. `items` adds up
+-- what lies on the run's tiles, both lanes together.
 local function belt_runs(belts, here)
   local at = {}
   for _, belt in ipairs(belts) do
@@ -2449,15 +2798,19 @@ local function belt_runs(belts, here)
       run[#run + 1] = belt
       belt = next_of(belt, 1)
     end
-    local nearest = math.huge
+    local nearest, carried = math.huge, {}
     for _, tile in ipairs(run) do
       nearest = math.min(nearest, distance(here, tile.position))
+      for _, entry in ipairs(tile.items) do
+        carried[#carried + 1] = entry
+      end
     end
     local entry = {
       name = first.name,
       type = first.type,
       direction = DIRECTION_NAMES[first.direction],
       distance = nearest,
+      items = #carried > 0 and item_list(carried) or nil,
     }
     if #run == 1 then
       entry.position = point(first.position)
@@ -2511,6 +2864,7 @@ local function observe(params)
         type = entity.type,
         position = entity.position,
         direction = entity.direction,
+        items = belt_items(entity),
       }
     elseif entity ~= character and not SCENERY[entity.type] then
       local entry = {
@@ -2518,13 +2872,17 @@ local function observe(params)
         type = entity.type,
         position = point(entity.position),
         direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
-        status = MACHINES[entity.type] and entity.status and STATUS_NAMES[entity.status] or nil,
+        status = MACHINES[entity.type] and status_name(entity) or nil,
         distance = distance(here, entity.position),
         -- An item on the ground is an `item-on-ground`; this says which item.
         item = entity.type == "item-entity" and entity.stack.name or nil,
       }
       if entity.type == "underground-belt" then
         entry.underground, entry.paired_with = underground_ends(entity)
+      end
+      if LANED[entity.type] then
+        local carried = belt_items(entity)
+        entry.items = #carried > 0 and item_list(carried) or nil
       end
       entities[#entities + 1] = entry
     end

@@ -37,8 +37,12 @@ pub enum Command {
     /// crafting queue, running jobs, the nearest 50 things (fish in the
     /// water among them), resources and water. Machines show the status
     /// their icon shows (working, no_fuel, no_power, no_ingredients,
-    /// full_output, ...); a straight belt run is one entry from its first
-    /// tile to its last.
+    /// full_output, ...): not_plugged_in_electric_network means it is in no
+    /// pole's supply area or its poles have no generator, and no_power that
+    /// the generators can't run it.
+    /// A straight belt run is one entry from its first tile to its last.
+    /// Belts, underground belts and splitters carry `items`: what lies on
+    /// them, per item, left out when there is none.
     #[command(
         after_help = "Examples:\n  fac observe\n  fac observe --radius 24\n\nFor just your items, `fac inventory` is shorter."
     )]
@@ -64,9 +68,12 @@ pub enum Command {
     /// goes at most 500 tiles. The route goes through whole tiles: you can't
     /// be routed between two buildings standing side by side. When there is
     /// no route, the error says whether you or the target is closed in and
-    /// what stands in the way.
+    /// what stands in the way. If something solid keeps you from getting
+    /// --within of it, the walk ends as near as you get at the end of its
+    /// route; 2 seconds without getting nearer the next point of its route
+    /// fails it as `stuck`.
     #[command(
-        after_help = "Examples:\n  fac walk 12,-30\n  fac walk 12,-30 --within 2 --wait\n\nA new walk or mine replaces the running one."
+        after_help = "Examples:\n  fac walk 12,-30\n  fac walk 12,-30 --within 2 --wait\n\nA new walk, mine or line replaces the running one."
     )]
     Walk {
         /// Destination as X,Y.
@@ -86,7 +93,7 @@ pub enum Command {
     /// need `mine` reach (2.7 tiles to their edge), so walk up to them with
     /// `--within 2` first; fish, buildings and items need `interact` reach.
     #[command(
-        after_help = "Examples:\n  fac walk 11.3,-58.6 --within 2 --wait\n  fac mine 11.3,-58.6            # a tree: mines it down\n  fac mine -74.5,-6.5 --count 10 --wait\n  fac mine 58.1,1.8 --wait        # a fish from `fac observe`\n  fac mine 3,4 --wait             # pick up your stone furnace\n\nA new walk or mine replaces the running one."
+        after_help = "Examples:\n  fac walk 11.3,-58.6 --within 2 --wait\n  fac mine 11.3,-58.6            # a tree: mines it down\n  fac mine -74.5,-6.5 --count 10 --wait\n  fac mine 58.1,1.8 --wait        # a fish from `fac observe`\n  fac mine 3,4 --wait             # pick up your stone furnace\n\nA new walk, mine or line replaces the running one."
     )]
     Mine {
         /// Position as X,Y.
@@ -100,9 +107,11 @@ pub enum Command {
         wait: WaitArg,
     },
     /// Hand-craft items. Ingredients leave the inventory at once; missing
-    /// intermediates are crafted first. The job's `eta_tick` says when it
-    /// should be done. Crafting runs alongside walking and mining, so you
-    /// can walk and build while it runs instead of waiting for it.
+    /// intermediates are crafted first, and carried ones (gears, circuits)
+    /// are used before any are crafted: the job's `used` lists what it
+    /// took. The job's `eta_tick` says when it should be done. Crafting runs
+    /// alongside walking and mining, so you can walk and build while it
+    /// runs instead of waiting for it.
     #[command(
         after_help = "Examples:\n  fac craft iron-gear-wheel --count 4\n  fac craft stone-furnace --wait"
     )]
@@ -124,23 +133,28 @@ pub enum Command {
     /// List running jobs.
     #[command(after_help = "Examples:\n  fac jobs")]
     Jobs,
-    /// Stop a running walk or mine job.
+    /// Stop a running walk, mine or line job.
     #[command(after_help = "Examples:\n  fac cancel 3")]
     Cancel { id: u64 },
     /// Place a building from your inventory, within build reach. It snaps to
     /// the tile grid; the result shows where it went. If the same building
     /// already stands there facing the same way, nothing is used up and the
     /// result says `already_there`; facing another way, rotate it instead.
+    /// If the building leaves you no walkable way out, the result says
+    /// `enclosed` and what to mine to get out.
     ///
     /// With --to, drag a straight line of them (belts, pipes, walls, poles
     /// with --spacing) from X,Y to the --to end, as a player does while
     /// running: this starts a job. The first one must be in build reach. You
     /// walk beside the line at running speed and each one goes down when it
     /// comes into build reach, one item each; ones already there are kept.
-    /// The job fails where it stops, saying why (out of items, something in
-    /// the way) with how many it placed and where the next one goes.
+    /// The job is done with you beside the far end; if something stops you
+    /// getting there after the last one is down, `stopped_short` says how
+    /// far from it you stand. The job fails where it stops, saying why (out
+    /// of items, something in the way, the walk ending out of build reach of
+    /// the next one) with how many it placed and where the next one goes.
     #[command(
-        after_help = "Examples:\n  fac place stone-furnace 3,4\n  fac place burner-mining-drill -70,-6 --direction south\n  fac place transport-belt 5.5,0.5 --direction east\n  fac place underground-belt 6.5,0.5 --direction east                     # entrance\n  fac place underground-belt 10.5,0.5 --direction east --belt-type output # exit\n  fac place transport-belt 0.5,0.5 --to 30.5,0.5 --wait   # 31 belts moving east\n  fac place pipe 2.5,-3.5 --to 2.5,-20.5                   # a job; follow it with fac job\n  fac place small-electric-pole 0.5,2.5 --to 40.5,2.5 --spacing 7\n\nUnderground belts: give the entrance and the exit the same --direction, the\nway items travel (both east above, for items moving east), and put the exit\nfurther along that way with at most 4 tiles between them (underground-belt;\nfast and express go further). The result shows `underground` (input or\noutput) and, once the pair joins, `paired_with`: the other end. Don't rotate\nan end to make an exit: rotating turns it into the other kind facing the\nopposite way, which doesn't join the entrance.\n\nA line's job shows `placed`, `already_there`, `tiles` (how many the line\nhas) and `next` (where the next one goes) as it runs. A new walk or mine\nreplaces it."
+        after_help = "Examples:\n  fac place stone-furnace 3,4\n  fac place burner-mining-drill -70,-6 --direction south\n  fac place transport-belt 5.5,0.5 --direction east\n  fac place underground-belt 6.5,0.5 --direction east                     # entrance\n  fac place underground-belt 10.5,0.5 --direction east --belt-type output # exit\n  fac place transport-belt 0.5,0.5 --to 30.5,0.5 --wait   # 31 belts moving east\n  fac place pipe 2.5,-3.5 --to 2.5,-20.5                   # a job; follow it with fac job\n  fac place small-electric-pole 0.5,2.5 --to 40.5,2.5 --spacing 7\n\nUnderground belts: give the entrance and the exit the same --direction, the\nway items travel (both east above, for items moving east), and put the exit\nfurther along that way with at most 4 tiles between them (underground-belt;\nfast and express go further). The result shows `underground` (input or\noutput) and, once the pair joins, `paired_with`: the other end. Don't rotate\nan end to make an exit: rotating turns it into the other kind facing the\nopposite way, which doesn't join the entrance.\n\nA line's job shows `placed`, `already_there`, `tiles` (how many the line\nhas) and `next` (where the next one goes) as it runs. Starting a line stops a\nrunning walk or mine, and a new walk, mine or line stops it."
     )]
     Place {
         /// Item name, e.g. stone-furnace.
@@ -196,16 +210,20 @@ pub enum Command {
     },
     /// Take items out of a building in reach. With no item, takes what it
     /// made: a furnace's or assembler's output, a chest's contents, or a
-    /// burnt fuel's leftovers. If there is nothing, the error says what the
-    /// machine is doing: when its next item is done, or what it lacks.
+    /// burnt fuel's leftovers. On a belt, underground belt or splitter,
+    /// picks up the items lying on it, as by hand, from every lane: both
+    /// belts of a splitter, and an underground belt's lanes below ground
+    /// too. If there is nothing, the error says what a machine is doing
+    /// (when its next item is done, or what it lacks), or that a belt has
+    /// nothing on it.
     #[command(
-        after_help = "Examples:\n  fac take 3,4                    # the plates a furnace made\n  fac take 3,4 coal 2             # any item, from any slot\n  fac take 3,4 coal --count 2     # the same"
+        after_help = "Examples:\n  fac take 3,4                    # the plates a furnace made\n  fac take 3,4 coal 2             # any item, from any slot\n  fac take 3,4 coal --count 2     # the same\n  fac take 5.5,0.5 iron-plate 4   # plates off a belt tile"
     )]
     Take {
         /// Position as X,Y.
         #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
         at: (f64, f64),
-        /// Item name (default: everything in its output).
+        /// Item name (default: everything in its output, or on a belt).
         item: Option<String>,
         /// At most this many; the same as --count. Needs an item before it.
         #[arg(value_name = "COUNT", conflicts_with = "count")]
@@ -228,14 +246,16 @@ pub enum Command {
     /// whether it is working or what it lacks (fuel, power, ingredients),
     /// where its output goes, the fluids in it and what its pipes join;
     /// how much ore a tile has; a rocket silo's rocket parts, rocket status
-    /// and payload; which end of an underground belt it is and its partner.
+    /// and payload; which end of an underground belt it is and its partner;
+    /// the items on each lane of a belt, underground belt or splitter
+    /// (`lanes`, left and right facing the way items travel).
     /// A pole, or a machine on electric power, shows its network's `power`:
     /// `demand_kw`, `capacity_kw` and `satisfaction` (below 1 is
     /// `low_power`: add generators). A drill or inserter shows `drops_into`
     /// the building its output goes into, or `drops_at` when nothing is
     /// there and it would land on the ground.
     #[command(
-        after_help = "Examples:\n  fac inspect 3,4\n  fac inspect 2.5,-4.5   # a pole: its network's power"
+        after_help = "Examples:\n  fac inspect 3,4\n  fac inspect 2.5,-4.5   # a pole: its network's power\n  fac inspect 5.5,0.5    # a belt: what is on each lane"
     )]
     Inspect {
         /// Position as X,Y.
@@ -256,12 +276,17 @@ pub enum Command {
     /// Research: with no technology, show the current research and its
     /// progress, the queue, what can be researched next with its cost and
     /// where each leads (`leads_to`), and how many technologies are
-    /// researched. With one, add it to the end of the queue (at most 7
-    /// technologies, the current one included) and show the queue. Labs
-    /// need power and science packs; some early technologies instead
-    /// unlock when you craft or mine something.
+    /// researched. With one, queue every prerequisite not yet researched or
+    /// queued, each after its own, then the technology, as the tech screen
+    /// does, and show the queue. The queue holds at most 7 technologies, the
+    /// current one included; if the technology and its missing prerequisites
+    /// don't all fit, nothing is queued and the message gives the slots
+    /// needed. Labs need power and science packs. Some early technologies
+    /// instead unlock when you craft or mine something; if the technology is
+    /// one, or a missing prerequisite is one, nothing is queued and the
+    /// message names what to craft or mine.
     #[command(
-        after_help = "Examples:\n  fac research\n  fac research automation\n  fac research automation --cancel\n  fac research chemical-science-pack --show   # look it up without queueing\n  fac research --researched                   # also list what is researched\n\n--show gives a technology's state (researched, current, queued, available or\nlocked), cost, unlocks, prerequisites, `needs` (every prerequisite still to\nresearch, in an order you can queue them) and `leads_to`."
+        after_help = "Examples:\n  fac research\n  fac research automation\n  fac research automation --cancel\n  fac research chemical-science-pack --show   # look it up without queueing\n  fac research --researched                   # also list what is researched\n\n--show gives a technology's state (researched, current, queued, available or\nlocked), cost, unlocks, prerequisites, `needs` (every prerequisite still to\nresearch, each after its own prerequisites) and `leads_to`. `needs` can include\ntechnologies that unlock by an action rather than labs; --show on one gives its\n`trigger`."
     )]
     Research {
         /// Technology name, e.g. automation.

@@ -12,7 +12,7 @@ name = "fac"
 path = "src/main.rs"
 
 # The agent's `fac`: the playtest sandbox mounts it as `fac`. It has no code
-# for `daemon`, `watch` or `dev` (decision 57).
+# for `daemon`, `watch` or `dev` (decision 64).
 [[bin]]
 name = "fac-agent"
 path = "src/bin/fac-agent.rs"

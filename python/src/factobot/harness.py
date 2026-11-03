@@ -53,7 +53,7 @@ def find_fac() -> Path:
 def find_agent_fac() -> Path:
     """The agent's `fac`: `fac-agent` next to `find_fac()`, built with it.
 
-    It has the agent commands only, no `daemon`, `watch` or `dev` (decision 57).
+    It has the agent commands only, no `daemon`, `watch` or `dev` (decision 64).
     """
     agent = find_fac().resolve().with_name("fac-agent")
     if not agent.exists():

@@ -1,6 +1,6 @@
 //! The harness's `fac`: every agent command, plus the harness-only `daemon`,
 //! `watch` and `dev`. Agents get `fac-agent` instead, which has no code for
-//! those (decision 57).
+//! those (decision 64).
 
 mod daemon;
 mod rcon;
