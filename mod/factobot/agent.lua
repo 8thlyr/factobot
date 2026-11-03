@@ -1,10 +1,10 @@
--- The agent's body and its actions (decisions 30 to 37, 39 to 41 and 49 to 51).
+-- The agent's body and its actions (decisions 30 to 37, 39 to 41 and 49 to 52).
 --
 -- The agent is a `character` entity with no player attached. Its actions run
--- as jobs in game time: `walk` and `mine` use the body, so a new one cancels
--- the running one, and `craft` goes into the character's own hand-craft
--- queue. Placing, inserting, taking and rotating are instant, as for a
--- player. The engine enforces walking speed, reach, mining speed, craft
+-- as jobs in game time: `walk`, `mine` and `place_line` use the body, so a
+-- new one cancels the running one, and `craft` goes into the character's own
+-- hand-craft queue. Placing, inserting, taking and rotating are instant, as
+-- for a player. The engine enforces walking speed, reach, mining speed, craft
 -- times and what machines accept; this file starts actions, steers along
 -- paths, checks build reach and keeps score.
 
@@ -297,6 +297,28 @@ local function craft_progress(job)
   return ahead, game.tick + math.ceil(ticks) + 1
 end
 
+-- Position of the line's tile at a 1-based index. The last one is the
+-- line's far end, so a line with spacing ends where it was asked to.
+local function line_tile(job, index)
+  if index >= job.tiles then
+    return job.to
+  end
+  return {
+    x = job.from.x + job.step.x * (index - 1),
+    y = job.from.y + job.step.y * (index - 1),
+  }
+end
+
+-- How far a place_line job got, in words.
+local function line_progress(job)
+  local text = string.format("placed %d of %d", job.next_index - 1, job.tiles)
+  if job.next_index <= job.tiles then
+    local next_tile = line_tile(job, job.next_index)
+    text = text .. string.format("; the next goes at %s, %s", next_tile.x, next_tile.y)
+  end
+  return text
+end
+
 -- What a job looks like to the agent.
 local function describe(job)
   local view = {
@@ -323,6 +345,19 @@ local function describe(job)
     else
       view.crafts_ahead = 0
     end
+  elseif job.kind == "place_line" then
+    view.item = job.item
+    view.from = job.from
+    view.to = line_tile(job, job.tiles)
+    view.direction = job.facing_name
+    view.tiles = job.tiles
+    view.placed = job.placed
+    view.already_there = job.already_there
+    if job.next_index <= job.tiles then
+      view.next = line_tile(job, job.next_index)
+    end
+    view.position = job.position
+    view.distance_walked = round(job.walked)
   end
   return view
 end
@@ -400,13 +435,15 @@ local function walk(params)
   return describe(job)
 end
 
-local function step_walk(character, job)
+-- Move the body one tick along the job's route. Returns nil while it is
+-- still on the way, "arrived" at the end of the route, or why it stopped.
+local function steer(character, job)
   local path = job.path
   if not path then
     if game.tick - job.started_tick > PATH_TIMEOUT_TICKS then
-      finish(job, "failed", { error = "no path: the pathfinder gave no route in 10 seconds" })
+      return "no path: the pathfinder gave no route in 10 seconds"
     end
-    return -- waiting for the pathfinder
+    return nil -- waiting for the pathfinder
   end
   local position = character.position
   if job.last_position then
@@ -420,8 +457,7 @@ local function step_walk(character, job)
     job.progress_tick = game.tick
   elseif game.tick - job.progress_tick > STUCK_TICKS then
     stop_body(character)
-    finish(job, "failed", { error = "stuck: no progress for 2 seconds" })
-    return
+    return "stuck: no progress for 2 seconds"
   end
 
   local waypoint = path[job.waypoint]
@@ -433,13 +469,22 @@ local function step_walk(character, job)
   end
   if last and distance(position, waypoint) < ARRIVED then
     stop_body(character)
-    finish(job, "done")
-    return
+    return "arrived"
   end
   local direction = direction_towards(position, waypoint)
   if direction ~= job.direction then
     job.direction = direction
     character.walking_state = { walking = true, direction = direction }
+  end
+  return nil
+end
+
+local function step_walk(character, job)
+  local outcome = steer(character, job)
+  if outcome == "arrived" then
+    finish(job, "done")
+  elseif outcome then
+    finish(job, "failed", { error = outcome })
   end
 end
 
@@ -605,7 +650,11 @@ function M.on_path(event)
     return
   end
   if not event.path then
-    finish(job, "failed", { error = no_path_reason(character, job.target) })
+    local reason = no_path_reason(character, job.target)
+    if job.kind == "place_line" then
+      reason = string.format("%s; %s", reason, line_progress(job))
+    end
+    finish(job, "failed", { error = reason })
     return
   end
   local path = {}
@@ -1059,6 +1108,8 @@ local function nearest_pump_spot(character, prototype, around)
   return best
 end
 
+local STANDING = "you are standing there"
+
 -- Why the game won't let a building go somewhere, as near as the mod can tell.
 local function placement_problem(character, prototype, box, position)
   local surface = character.surface
@@ -1069,7 +1120,7 @@ local function placement_problem(character, prototype, box, position)
   end
   for _, other in pairs(surface.find_entities_filtered({ area = box, collision_mask = layers })) do
     if other == character then
-      return "you are standing there"
+      return STANDING
     end
     if other.type ~= "resource" and other.type ~= "item-entity" then
       return string.format(
@@ -1101,55 +1152,20 @@ local function placement_problem(character, prototype, box, position)
   return "the game doesn't allow it there"
 end
 
-local function place(params)
-  local character = body()
-  local item_name = string_param(params, "item")
-  local item = prototypes.item[item_name]
-  if not item then
-    reject("there is no item called " .. item_name)
-  end
-  local prototype = item.place_result
-  if not prototype then
-    reject(item_name .. " is not a building; only buildings can be placed")
-  end
-  ---@cast prototype LuaEntityPrototype
-  local direction_name = optional_string_param(params, "direction") or "north"
-  local direction = DIRECTIONS[direction_name]
-  if not direction then
-    bad_params("direction must be north, east, south or west")
-  end
-  -- An underground belt is an entrance or an exit; both face the way items
-  -- travel. create_entity makes an entrance unless told otherwise.
-  local belt_type = optional_string_param(params, "belt_type")
-  if belt_type and prototype.type ~= "underground-belt" then
-    bad_params("belt_type is only for underground belts")
-  end
-  if belt_type and belt_type ~= "input" and belt_type ~= "output" then
-    bad_params("belt_type must be input or output")
-  end
-  local target = position_param(params)
+-- Where the cursor puts a building facing `direction` when pointed at `target`.
+local function snapped(prototype, direction, target)
   local quarter = direction == DIRECTIONS.east or direction == DIRECTIONS.west
   local width = quarter and prototype.tile_height or prototype.tile_width
   local height = quarter and prototype.tile_width or prototype.tile_height
-  local position = { x = snap(width, target.x), y = snap(height, target.y) }
+  return { x = snap(width, target.x), y = snap(height, target.y) }
+end
 
-  -- Build reach is measured like interaction reach: from the character to
-  -- the nearest point of the building's box.
-  local box = placed_box(prototype, position, direction)
-  local away = distance_to_area(character.position, box)
-  local reach = character.build_distance
-  if away > reach then
-    reject(
-      string.format(
-        "%s at %s, %s would be %.2f tiles away; you can build %.1f tiles away",
-        item_name,
-        position.x,
-        position.y,
-        away,
-        reach
-      )
-    )
-  end
+-- Put one building from the inventory at a snapped position in build reach,
+-- as a click does. Returns the entity and whether it already stood there,
+-- or nil, why not, and "standing" when the agent is in the way or "none"
+-- when it carries none of the item.
+---@return LuaEntity?, boolean?, string?, string?
+local function build(character, item_name, prototype, position, direction, belt_type, box)
   local surface = character.surface
   -- The same building already standing there, as a player sees when the
   -- cursor's ghost lines up with it: nothing to do and nothing used up, so
@@ -1160,11 +1176,10 @@ local function place(params)
     local underground = prototype.type == "underground-belt"
     local same_end = not underground or existing.belt_to_ground_type == (belt_type or "input")
     if same_end and (not existing.supports_direction or existing.direction == direction) then
-      local view = entity_view(existing)
-      view.already_there = true
-      return view
+      return existing, true
     end
-    reject(
+    return nil,
+      nil,
       string.format(
         "%s already stands at %s, %s%s facing %s; %s",
         item_name,
@@ -1179,10 +1194,9 @@ local function place(params)
             position.y
           )
       )
-    )
   end
   if character.get_item_count(item_name) == 0 then
-    reject("you have no " .. item_name)
+    return nil, nil, "you have no " .. item_name, "none"
   end
   local spec = {
     name = prototype.name,
@@ -1192,26 +1206,238 @@ local function place(params)
   }
   spec.build_check_type = defines.build_check_type.manual
   if not surface.can_place_entity(spec) then
-    reject(
-      string.format(
-        "can't place %s at %s, %s: %s",
-        item_name,
-        position.x,
-        position.y,
-        placement_problem(character, prototype, box, position)
-      )
-    )
+    local problem = placement_problem(character, prototype, box, position)
+    return nil,
+      nil,
+      string.format("can't place %s at %s, %s: %s", item_name, position.x, position.y, problem),
+      problem == STANDING and "standing" or nil
   end
   spec.build_check_type = nil
   spec.raise_built = true
   spec.type = belt_type
   local entity = surface.create_entity(spec)
   if not entity then
-    reject(string.format("can't place %s at %s, %s", item_name, position.x, position.y))
+    return nil, nil, string.format("can't place %s at %s, %s", item_name, position.x, position.y)
+  end
+  character.remove_item({ name = item_name, count = 1 })
+  return entity, false
+end
+
+-- The item named by `item` and the building it places.
+---@return string, LuaEntityPrototype
+local function building_param(params)
+  local item_name = string_param(params, "item")
+  local item = prototypes.item[item_name]
+  if not item then
+    reject("there is no item called " .. item_name)
+  end
+  local prototype = item.place_result
+  if not prototype then
+    reject(item_name .. " is not a building; only buildings can be placed")
+  end
+  ---@cast prototype LuaEntityPrototype
+  return item_name, prototype
+end
+
+-- The `direction` param, or `default` when it is left out.
+local function direction_param(params, default)
+  local direction_name = optional_string_param(params, "direction") or default
+  local direction = DIRECTIONS[direction_name]
+  if not direction then
+    bad_params("direction must be north, east, south or west")
+  end
+  return direction, direction_name
+end
+
+-- Build reach is measured like interaction reach: from the character to
+-- the nearest point of the building's box.
+local function check_build_reach(character, item_name, position, box)
+  local away = distance_to_area(character.position, box)
+  local reach = character.build_distance
+  if away > reach then
+    reject(
+      string.format(
+        "%s at %s, %s would be %.2f tiles away; you can build %.1f tiles away",
+        item_name,
+        position.x,
+        position.y,
+        away,
+        reach
+      )
+    )
+  end
+end
+
+local function place(params)
+  local character = body()
+  local item_name, prototype = building_param(params)
+  local direction = direction_param(params, "north")
+  -- An underground belt is an entrance or an exit; both face the way items
+  -- travel. create_entity makes an entrance unless told otherwise.
+  local belt_type = optional_string_param(params, "belt_type")
+  if belt_type and prototype.type ~= "underground-belt" then
+    bad_params("belt_type is only for underground belts")
+  end
+  if belt_type and belt_type ~= "input" and belt_type ~= "output" then
+    bad_params("belt_type must be input or output")
+  end
+  local position = snapped(prototype, direction, position_param(params))
+  local box = placed_box(prototype, position, direction)
+  check_build_reach(character, item_name, position, box)
+  local entity, already, problem =
+    build(character, item_name, prototype, position, direction, belt_type, box)
+  if not entity then
+    reject(problem)
   end
   ---@cast entity LuaEntity
-  character.remove_item({ name = item_name, count = 1 })
-  return entity_view(entity)
+  local view = entity_view(entity)
+  view.already_there = already or nil
+  return view
+end
+
+-- Placing a line ---------------------------------------------------------------
+
+-- A player drags a building along a straight line while running beside it,
+-- and each one goes down as the cursor passes its tile in build reach. The
+-- body walks a lane this far beside the line's buildings, so it never
+-- stands where a pipe or pole has to go.
+local LINE_LANE = 1.5
+local LINE_MAX_SPACING = 64
+
+-- Place the line's next buildings, in order, while each is in build reach.
+-- Returns false once the job has ended.
+local function build_along(character, job)
+  local prototype = prototypes.entity[job.entity_name]
+  while job.next_index <= job.tiles do
+    local position = line_tile(job, job.next_index)
+    local box = placed_box(prototype, position, job.facing)
+    if distance_to_area(character.position, box) > character.build_distance then
+      return true
+    end
+    local entity, already, problem, why =
+      build(character, job.item, prototype, position, job.facing, nil, box)
+    if not entity then
+      if why == "standing" then
+        return true -- the body is walking off that tile
+      end
+      stop_body(character)
+      local text = why == "none" and ("you ran out of " .. job.item) or problem
+      finish(job, "failed", { error = string.format("%s; %s", text, line_progress(job)) })
+      return false
+    end
+    if already then
+      job.already_there = job.already_there + 1
+    else
+      job.placed = job.placed + 1
+    end
+    job.next_index = job.next_index + 1
+  end
+  stop_body(character)
+  finish(job, "done")
+  return false
+end
+
+local function step_line(character, job)
+  if not build_along(character, job) then
+    return
+  end
+  local outcome = steer(character, job)
+  if outcome == "arrived" then
+    if not build_along(character, job) then
+      return
+    end
+    outcome = "the walk beside the line ended out of build reach of the next one"
+  end
+  if outcome then
+    stop_body(character)
+    finish(job, "failed", { error = string.format("%s; %s", outcome, line_progress(job)) })
+  end
+end
+
+local function place_line(params)
+  local character = body()
+  local item_name, prototype = building_param(params)
+  if prototype.type == "underground-belt" then
+    reject("underground belts go one end at a time: place the entrance and the exit")
+  end
+  local from = position_param(params)
+  local to = {
+    x = number_param(params, "to_x", nil, -1e6, 1e6),
+    y = number_param(params, "to_y", nil, -1e6, 1e6),
+  }
+  -- By default the buildings face the way the line runs, as a dragged belt does.
+  local dx, dy = to.x - from.x, to.y - from.y
+  local runs = "north"
+  if math.abs(dx) >= math.abs(dy) and dx ~= 0 then
+    runs = dx > 0 and "east" or "west"
+  elseif dy ~= 0 then
+    runs = dy > 0 and "south" or "north"
+  end
+  local facing, facing_name = direction_param(params, runs)
+  from = snapped(prototype, facing, from)
+  to = snapped(prototype, facing, to)
+  if from.x ~= to.x and from.y ~= to.y then
+    bad_params(
+      string.format(
+        "a line runs straight: the ends snap to %s, %s and %s, %s; give both the same x or the same y",
+        from.x,
+        from.y,
+        to.x,
+        to.y
+      )
+    )
+  end
+  local length = math.abs(to.x - from.x) + math.abs(to.y - from.y)
+  if length > WALK_MAX_DISTANCE then
+    reject(
+      string.format("that line is %.0f tiles long; one goes at most %d", length, WALK_MAX_DISTANCE)
+    )
+  end
+  local box = placed_box(prototype, from, facing)
+  local size = { x = box.right_bottom.x - box.left_top.x, y = box.right_bottom.y - box.left_top.y }
+  local along_x = from.y == to.y
+  -- Next to each other by default: one building's length along the line.
+  -- With a spacing that doesn't divide the length, the last gap is shorter.
+  local default_spacing = math.max(1, math.ceil(along_x and size.x or size.y))
+  local spacing = math.floor(number_param(params, "spacing", default_spacing, 1, LINE_MAX_SPACING))
+  local tiles = math.ceil(length / spacing) + 1
+  local backwards = (along_x and to.x < from.x) or (not along_x and to.y < from.y)
+  local sign = backwards and -1 or 1
+  local step = along_x and { x = sign * spacing, y = 0 } or { x = 0, y = sign * spacing }
+  check_build_reach(character, item_name, from, box)
+  if character.get_item_count(item_name) == 0 then
+    reject("you have no " .. item_name)
+  end
+
+  release_body(character, "replaced by placing a line")
+  local job = new_job("place_line", {
+    item = item_name,
+    entity_name = prototype.name,
+    from = from,
+    to = to,
+    step = step,
+    tiles = tiles,
+    facing = facing,
+    facing_name = facing_name,
+    next_index = 1,
+    placed = 0,
+    already_there = 0,
+    walked = 0,
+    within = 1,
+  })
+  state().body_job = job.id
+  if build_along(character, job) then
+    -- Walk the lane on the side the body is on, to beside the last one.
+    local here = character.position
+    local last = line_tile(job, tiles)
+    local away = along_x and (here.y - from.y) or (here.x - from.x)
+    local side = away < 0 and -1 or 1
+    local offset = side * ((along_x and size.y or size.x) / 2 + LINE_LANE)
+    job.target = along_x and { x = last.x, y = last.y + offset }
+      or { x = last.x + offset, y = last.y }
+    request_route(character, job)
+  end
+  return describe(job)
 end
 
 -- Where `insert` takes the agent's items from. The gun and armor slots are
@@ -2367,6 +2593,8 @@ function M.on_tick()
   if current and current.state == "running" then
     if current.kind == "walk" then
       step_walk(character, current)
+    elseif current.kind == "place_line" then
+      step_line(character, current)
     else
       step_mine(character, current)
     end
@@ -2388,6 +2616,7 @@ M.methods = {
   jobs = jobs,
   cancel = cancel,
   place = place,
+  place_line = place_line,
   insert = insert,
   take = take,
   rotate = rotate,

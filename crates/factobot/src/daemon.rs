@@ -594,6 +594,7 @@ const AGENT_METHODS: &[&str] = &[
     "jobs",
     "cancel",
     "place",
+    "place_line",
     "insert",
     "take",
     "rotate",

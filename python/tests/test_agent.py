@@ -510,6 +510,113 @@ def test_placing_what_already_stands_there_uses_nothing(world: World) -> None:
     assert world.lua("game.surfaces[1].count_entities_filtered{name='transport-belt'}") == 1
 
 
+def directions(world: World, name: str) -> dict[str, int]:
+    """How many of a building stand on the map, by direction."""
+    found = world.lua(
+        f"""(function()
+  local by = {{}}
+  for _, e in pairs(game.surfaces[1].find_entities_filtered{{name = '{name}'}}) do
+    local d = tostring(e.direction)
+    by[d] = (by[d] or 0) + 1
+  end
+  return by
+end)()"""
+    )
+    return found or {}
+
+
+def test_a_dragged_belt_line_goes_down_as_the_agent_runs_beside_it(world: World) -> None:
+    give(world, "transport-belt", 40)
+    started = world.tick()
+
+    line = world.agent.call(
+        "place_line", {"item": "transport-belt", "x": 0.5, "y": 0.5, "to_x": 30.5, "to_y": 0.5}
+    )
+    # Only the belts in build reach go down at once; the rest wait for the walk.
+    assert line["kind"] == "place_line"
+    assert line["state"] == "running"
+    assert line["tiles"] == 31
+    assert line["direction"] == "east"
+    assert line["placed"] == 10
+    assert line["next"] == {"x": 10.5, "y": 0.5}
+
+    done = run_until_done(world, line["id"], 600)
+
+    assert done["state"] == "done", done
+    assert (done["placed"], done["already_there"]) == (31, 0)
+    assert "next" not in done
+    assert directions(world, "transport-belt") == {"4": 31}  # defines.direction.east
+    assert count(world, "transport-belt") == 9
+    # It walked until the last belt came into build reach, at running speed.
+    assert done["distance_walked"] > 15
+    assert done["ended_tick"] - started >= done["distance_walked"] / RUNNING_SPEED
+    assert done["position"]["x"] > 15
+
+    # Dragging over the same line again keeps what is there and uses nothing.
+    world.lua("storage.agent.character.teleport{0, 0}")
+    belts = {"item": "transport-belt", "x": 0.5, "y": 0.5, "to_x": 30.5, "to_y": 0.5}
+    again = run_until_done(world, world.agent.call("place_line", belts)["id"], 600)
+    assert again["state"] == "done", again
+    assert (again["placed"], again["already_there"]) == (0, 31)
+    assert count(world, "transport-belt") == 9
+
+
+def test_a_line_stops_where_the_items_run_out_or_something_is_in_the_way(world: World) -> None:
+    # The agent stands on the first tile; it steps off before the pipe goes there.
+    world.lua("storage.agent.character.teleport{0.5, 0.5}")
+    pipes = {"item": "pipe", "x": 0.5, "y": 0.5, "to_x": 0.5, "to_y": -29.5}
+    assert "you have no pipe" in rejected(world, "place_line", pipes)
+    assert "you can build 10.0" in rejected(world, "place_line", {**pipes, "y": -40.5})
+    with pytest.raises(FactobotError) as crooked:
+        world.agent.call("place_line", {**pipes, "to_x": 5.5})
+    assert crooked.value.code == "bad_request"
+    give(world, "pipe", 12)
+
+    short = run_until_done(world, world.agent.call("place_line", pipes)["id"], 600)
+
+    assert short["state"] == "failed"
+    assert short["error"] == "you ran out of pipe; placed 12 of 31; the next goes at 0.5, -11.5"
+    assert (short["placed"], short["next"]) == (12, {"x": 0.5, "y": -11.5})
+    assert world.lua("game.surfaces[1].count_entities_filtered{name='pipe'}") == 12
+    assert world.lua("game.surfaces[1].find_entity('pipe', {0.5, 0.5}) ~= nil") is True
+
+    give(world, "pipe", 30)
+    put(world, "tree-01", 0.5, -20.5)
+    blocked = run_until_done(world, world.agent.call("place_line", pipes)["id"], 600)
+
+    assert blocked["state"] == "failed"
+    assert "can't place pipe at 0.5, -20.5: blocked by tree-01" in blocked["error"]
+    assert "placed 21 of 31" in blocked["error"]
+    assert (blocked["already_there"], blocked["placed"]) == (12, 9)
+    assert count(world, "pipe") == 21
+
+
+def test_poles_go_down_with_a_spacing_up_to_the_far_end(world: World) -> None:
+    give(world, "small-electric-pole", 10)
+
+    done = cli(
+        world,
+        "place",
+        "small-electric-pole",
+        "0.5,2.5",
+        "--to",
+        "40.5,2.5",
+        "--spacing",
+        "7",
+    )["result"]
+    done = run_until_done(world, done["id"], 900)
+
+    assert done["state"] == "done", done
+    assert done["tiles"] == 7
+    xs = world.lua(
+        "(function() local xs = {} for _, e in pairs(game.surfaces[1].find_entities_filtered"
+        "{name = 'small-electric-pole'}) do xs[#xs + 1] = e.position.x end "
+        "table.sort(xs) return xs end)()"
+    )
+    assert xs == [0.5, 7.5, 14.5, 21.5, 28.5, 35.5, 40.5]
+    assert count(world, "small-electric-pole") == 3
+
+
 def test_a_furnace_smelts_what_the_agent_puts_in(world: World) -> None:
     give(world, "stone-furnace", 1)
     give(world, "coal", 2)

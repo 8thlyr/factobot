@@ -18,10 +18,10 @@ use crate::server::ServerConfig;
 /// on stdout: `{"ok": true, "result": ...}` or `{"ok": false, "error": ...}`.
 ///
 /// The game runs in real time and does not wait for you. Positions are map
-/// tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`
-/// and `craft` start a job and return at once; follow it with `fac job ID`,
-/// or pass `--wait` to block until it ends. `place`, `insert`, `take`,
-/// `rotate`, `recipe`, `research` and `launch` happen at once.
+/// tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`,
+/// `craft` and `place --to` start a job and return at once; follow it with
+/// `fac job ID`, or pass `--wait` to block until it ends. `place`, `insert`,
+/// `take`, `rotate`, `recipe`, `research` and `launch` happen at once.
 #[derive(Parser)]
 #[command(name = "fac", version)]
 struct Cli {
@@ -138,8 +138,16 @@ enum Command {
     /// the tile grid; the result shows where it went. If the same building
     /// already stands there facing the same way, nothing is used up and the
     /// result says `already_there`; facing another way, rotate it instead.
+    ///
+    /// With --to, drag a straight line of them (belts, pipes, walls, poles
+    /// with --spacing) from X,Y to the --to end, as a player does while
+    /// running: this starts a job. The first one must be in build reach. You
+    /// walk beside the line at running speed and each one goes down when it
+    /// comes into build reach, one item each; ones already there are kept.
+    /// The job fails where it stops, saying why (out of items, something in
+    /// the way) with how many it placed and where the next one goes.
     #[command(
-        after_help = "Examples:\n  fac place stone-furnace 3,4\n  fac place burner-mining-drill -70,-6 --direction south\n  fac place transport-belt 5.5,0.5 --direction east\n  fac place underground-belt 6.5,0.5 --direction east                     # entrance\n  fac place underground-belt 10.5,0.5 --direction east --belt-type output # exit\n\nUnderground belts: give the entrance and the exit the same --direction, the\nway items travel (both east above, for items moving east), and put the exit\nfurther along that way with at most 4 tiles between them (underground-belt;\nfast and express go further). The result shows `underground` (input or\noutput) and, once the pair joins, `paired_with`: the other end. Don't rotate\nan end to make an exit: rotating turns it into the other kind facing the\nopposite way, which doesn't join the entrance."
+        after_help = "Examples:\n  fac place stone-furnace 3,4\n  fac place burner-mining-drill -70,-6 --direction south\n  fac place transport-belt 5.5,0.5 --direction east\n  fac place underground-belt 6.5,0.5 --direction east                     # entrance\n  fac place underground-belt 10.5,0.5 --direction east --belt-type output # exit\n  fac place transport-belt 0.5,0.5 --to 30.5,0.5 --wait   # 31 belts moving east\n  fac place pipe 2.5,-3.5 --to 2.5,-20.5                   # a job; follow it with fac job\n  fac place small-electric-pole 0.5,2.5 --to 40.5,2.5 --spacing 7\n\nUnderground belts: give the entrance and the exit the same --direction, the\nway items travel (both east above, for items moving east), and put the exit\nfurther along that way with at most 4 tiles between them (underground-belt;\nfast and express go further). The result shows `underground` (input or\noutput) and, once the pair joins, `paired_with`: the other end. Don't rotate\nan end to make an exit: rotating turns it into the other kind facing the\nopposite way, which doesn't join the entrance.\n\nA line's job shows `placed`, `already_there`, `tiles` (how many the line\nhas) and `next` (where the next one goes) as it runs. A new walk or mine\nreplaces it."
     )]
     Place {
         /// Item name, e.g. stone-furnace.
@@ -150,13 +158,25 @@ enum Command {
         /// Which way the building faces. A mining drill drops its output on
         /// that side; an inserter picks up from that side and drops on the
         /// opposite one; a belt, underground belts included, moves items
-        /// that way.
-        #[arg(long, default_value = "north", value_parser = ["north", "east", "south", "west"])]
-        direction: String,
+        /// that way [default: north, or for a line the way it runs].
+        #[arg(long, value_parser = ["north", "east", "south", "west"])]
+        direction: Option<String>,
         /// For an underground belt: `input` is the entrance where items go
         /// under, `output` the exit where they come up [default: input].
-        #[arg(long, value_parser = ["input", "output"])]
+        #[arg(long, value_parser = ["input", "output"], conflicts_with = "to")]
         belt_type: Option<String>,
+        /// Place a straight line from X,Y to this end, as X,Y: both ends
+        /// share x or y. At most 500 tiles long.
+        #[arg(long, value_parser = parse_pair, allow_hyphen_values = true)]
+        to: Option<(f64, f64)>,
+        /// With --to, tiles from one building to the next (1 to 64)
+        /// [default: the building's length, so they touch].
+        #[arg(long, requires = "to")]
+        spacing: Option<u32>,
+        /// With --to, block until the line is done, at most this many
+        /// seconds of real time (default 60, up to 600).
+        #[arg(long, requires = "to", num_args = 0..=1, default_missing_value = "60", value_parser = parse_finite)]
+        wait: Option<f64>,
     },
     /// Put items from your inventory into a building in reach: fuel,
     /// furnace ore, chest contents, assembler ingredients, modules (into
@@ -509,12 +529,24 @@ async fn main() -> ExitCode {
             at: (x, y),
             direction,
             belt_type,
-        } => {
-            let params = json!({
-                "item": item, "x": x, "y": y, "direction": direction, "belt_type": belt_type,
-            });
-            agent_call(&cli.socket, "place", params).await
-        }
+            to,
+            spacing,
+            wait,
+        } => match to {
+            Some((to_x, to_y)) => {
+                let params = json!({
+                    "item": item, "x": x, "y": y, "to_x": to_x, "to_y": to_y,
+                    "direction": direction, "spacing": spacing,
+                });
+                job_call(&cli.socket, "place_line", params, wait).await
+            }
+            None => {
+                let params = json!({
+                    "item": item, "x": x, "y": y, "direction": direction, "belt_type": belt_type,
+                });
+                agent_call(&cli.socket, "place", params).await
+            }
+        },
         Command::Insert {
             at: (x, y),
             item,
