@@ -1501,9 +1501,12 @@ def test_research_follows_the_tech_tree(world: World) -> None:
     assert "unlocks when you craft 50 iron-plate" in rejected(
         world, "research", {"tech": "steam-power"}
     )
-    assert "needs automation-science-pack researched or queued first" in rejected(
-        world, "research", {"tech": "automation"}
+    assert (
+        "automation needs electronics, which is not researched in labs;"
+        " it unlocks when you craft 10 copper-plate"
+        in rejected(world, "research", {"tech": "automation"})
     )
+    assert world.agent.call("research")["queue"] == []
     research(world, "electronics", "steam-power", "automation-science-pack")
     world.agent.call("research", {"tech": "automation"})
     world.agent.call("research", {"tech": "logistic-science-pack"})
@@ -1578,10 +1581,49 @@ def test_queueing_research_returns_the_queue_and_names_the_cap(world: World) -> 
     assert all(set(result) == {"current", "queue"} for result in queued)
     assert queued[-1]["queue"] == techs
 
-    assert "holds at most 7 technologies and is full" in rejected(
+    assert "holds at most 7 technologies and has 0 free; nothing was queued" in rejected(
         world, "research", {"tech": "stone-wall"}
     )
     assert "stone-wall" not in world.agent.call("research")["queue"]
+
+
+def test_research_queues_missing_prerequisites_in_order(world: World) -> None:
+    research(world, "electronics", "steam-power", "automation-science-pack")
+    world.agent.call("research", {"tech": "automation"})
+
+    queued = world.agent.call("research", {"tech": "logistics-2"})
+
+    # Like the tech screen: each prerequisite after its own, then the tech;
+    # automation was already queued, so it is not queued twice.
+    assert queued["queue"] == ["automation", "logistic-science-pack", "logistics", "logistics-2"]
+
+
+def test_research_blocks_on_a_prerequisite_unlocked_by_a_trigger(world: World) -> None:
+    research(world, "electronics", "steam-power", "automation-science-pack", "oil-gathering")
+
+    message = rejected(world, "research", {"tech": "plastics"})
+
+    assert "plastics needs oil-processing, which is not researched in labs" in message
+    assert "unlocks when you mine crude-oil" in message
+    assert world.agent.call("research")["queue"] == []
+
+
+def test_research_queues_none_when_the_prerequisites_do_not_fit(world: World) -> None:
+    research(world, "electronics", "steam-power", "automation-science-pack")
+    for tech in ["automation", "logistics", "gun-turret", "military"]:
+        world.agent.call("research", {"tech": tech})
+
+    message = rejected(world, "research", {"tech": "fluid-handling"})
+
+    assert "queueing fluid-handling takes 5 slots" in message
+    assert "has 3 free; nothing was queued" in message
+    assert "steel-processing" in message and "engine" in message
+    assert world.agent.call("research")["queue"] == [
+        "automation",
+        "logistics",
+        "gun-turret",
+        "military",
+    ]
 
 
 def test_an_assembler_makes_what_it_is_told(world: World) -> None:

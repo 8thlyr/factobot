@@ -271,10 +271,13 @@ enum Command {
     /// Research: with no technology, show the current research and its
     /// progress, the queue, what can be researched next with its cost and
     /// where each leads (`leads_to`), and how many technologies are
-    /// researched. With one, add it to the end of the queue (at most 7
-    /// technologies, the current one included) and show the queue. Labs
-    /// need power and science packs; some early technologies instead
-    /// unlock when you craft or mine something.
+    /// researched. With one, add it to the end of the queue behind any of
+    /// its prerequisites not yet researched or queued, each after its own,
+    /// as the tech screen does, and show the queue. The queue holds at most
+    /// 7 technologies, the current one included; if they don't all fit,
+    /// nothing is queued. Labs need power and science packs; some early
+    /// technologies instead unlock when you craft or mine something, and
+    /// one of those still to do blocks queueing.
     #[command(
         after_help = "Examples:\n  fac research\n  fac research automation\n  fac research automation --cancel\n  fac research chemical-science-pack --show   # look it up without queueing\n  fac research --researched                   # also list what is researched\n\n--show gives a technology's state (researched, current, queued, available or\nlocked), cost, unlocks, prerequisites, `needs` (every prerequisite still to\nresearch, each after its own prerequisites) and `leads_to`. `needs` can include\ntechnologies that unlock by an action rather than labs; --show on one gives its\n`trigger`."
     )]
