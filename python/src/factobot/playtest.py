@@ -29,6 +29,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from factobot.client import FactobotError
 from factobot.harness import find_fac, start_world
 
 PREAMBLE = """\
@@ -74,6 +75,10 @@ CLAUDE_FLAGS = [
 
 # Seconds the agent gets to exit after SIGTERM before it is killed.
 AGENT_STOP_GRACE = 10.0
+# Seconds to wait for the runner's own stop signal once the agent or the daemon
+# has gone from one: systemd and a closed terminal signal every process of the
+# run, in no set order.
+STOP_SIGNAL_GRACE = 2.0
 
 
 def run_playtest(
@@ -138,6 +143,9 @@ def run_playtest(
                         "--until needs a milestone the run has yet to reach"
                     )
             reached: int | None = None
+            # The latest milestones seen, which the summary falls back on when the
+            # daemon is already saving for a stop signal of its own.
+            milestones = start
             with transcript.open("w") as out:
                 agent = subprocess.Popen(
                     command, cwd=workspace, env=env, stdout=out, stderr=subprocess.STDOUT
@@ -157,10 +165,20 @@ def run_playtest(
                             break
                         except subprocess.TimeoutExpired:
                             pass
-                        if until is not None:
-                            reached = _milestone_tick(world.milestones(), until)
                         stopped = stop is not None and stop.is_set()
-                        if reached is not None or stopped or time.monotonic() >= deadline:
+                        if stopped:
+                            break
+                        try:
+                            milestones = world.milestones()
+                        except (OSError, FactobotError):
+                            # The daemon got the stop signal first and is saving.
+                            stopped = stop is not None and stop.wait(STOP_SIGNAL_GRACE)
+                            if not stopped:
+                                raise
+                            break
+                        if until is not None:
+                            reached = _milestone_tick(milestones, until)
+                        if reached is not None or time.monotonic() >= deadline:
                             break
                 finally:
                     if agent.poll() is None:
@@ -170,7 +188,13 @@ def run_playtest(
                         except subprocess.TimeoutExpired:
                             agent.kill()
                             agent.wait()
-            milestones = world.milestones()
+            try:
+                milestones = world.milestones()
+            except (OSError, FactobotError):
+                # Stopped by a signal the daemon got too, so it is saving or gone:
+                # the last poll stands.
+                if not stopped:
+                    raise
             agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
     finally:
         shutil.rmtree(workspace, ignore_errors=True)

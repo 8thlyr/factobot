@@ -4,6 +4,7 @@ and on SIGTERM stops the agent, saves the world and writes its summary."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -135,8 +136,9 @@ def test_until_refuses_a_milestone_the_world_already_reached(
     assert not (tmp_path / "out" / "summary.json").exists()
 
 
-@pytest.mark.live
-def test_sigterm_stops_the_agent_then_saves_the_world(tmp_path: Path) -> None:
+def start_runner(tmp_path: Path) -> tuple[subprocess.Popen[bytes], int]:
+    """A playtest run, with a stub agent that sleeps, once the agent is up.
+    Returns the runner and the agent's pid."""
     pid_file = tmp_path / "agent.pid"
     stub_dir = tmp_path / "stub"
     stub_dir.mkdir()
@@ -145,16 +147,38 @@ def test_sigterm_stops_the_agent_then_saves_the_world(tmp_path: Path) -> None:
     claude.chmod(0o755)
     task = tmp_path / "task.md"
     task.write_text("Look around.\n")
-    out = tmp_path / "out"
     runner = subprocess.Popen(
-        [sys.executable, "-m", "factobot.playtest", task, "--out", out, "--seed", "3"],
+        [sys.executable, "-m", "factobot.playtest", task, "--out", tmp_path / "out", "--seed", "3"],
         env={**os.environ, "PATH": f"{stub_dir}:{os.environ['PATH']}"},
     )
+    deadline = time.monotonic() + 180
+    while not pid_file.exists() or not pid_file.read_text().strip():
+        if runner.poll() is not None or time.monotonic() > deadline:
+            runner.kill()
+            raise RuntimeError("the playtest runner did not start its agent")
+        time.sleep(0.1)
+    return runner, int(pid_file.read_text())
+
+
+def world_processes(runner: subprocess.Popen[bytes]) -> list[int]:
+    """The daemon the runner started and every process in its session: server
+    and clients."""
+    children = Path(f"/proc/{runner.pid}/task/{runner.pid}/children").read_text().split()
+    daemon = next(int(pid) for pid in children if os.getsid(int(pid)) == int(pid))
+    pids = []
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            with contextlib.suppress(ProcessLookupError):
+                if os.getsid(int(entry.name)) == daemon:
+                    pids.append(int(entry.name))
+    return pids
+
+
+@pytest.mark.live
+def test_sigterm_stops_the_agent_then_saves_the_world(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    runner, agent = start_runner(tmp_path)
     try:
-        deadline = time.monotonic() + 180
-        while not pid_file.exists():
-            assert runner.poll() is None and time.monotonic() < deadline
-            time.sleep(0.1)
         place = "game.surfaces[1].create_entity{name='wooden-chest', position={3.5, 3.5}}"
         chest = "game.surfaces[1].find_entity('wooden-chest', {3.5, 3.5})"
         dev = Client(out / "world" / "dev" / "dev.sock")
@@ -170,7 +194,7 @@ def test_sigterm_stops_the_agent_then_saves_the_world(tmp_path: Path) -> None:
             runner.kill()
 
     with pytest.raises(ProcessLookupError):
-        os.kill(int(pid_file.read_text()), 0)
+        os.kill(agent, 0)
     summary = json.loads((out / "summary.json").read_text())
     assert summary["stopped"] is True
     assert summary["timed_out"] is False
@@ -179,3 +203,27 @@ def test_sigterm_stops_the_agent_then_saves_the_world(tmp_path: Path) -> None:
         restored.pause()
         assert restored.tick() >= summary["end_tick"]
         assert restored.lua(f"{chest} ~= nil") is True
+
+
+@pytest.mark.live
+def test_summary_is_written_when_the_daemon_got_the_stop_signal_first(tmp_path: Path) -> None:
+    """`systemctl stop` signals the daemon too, which starts saving and stops
+    answering before the runner reads its final milestones."""
+    out = tmp_path / "out"
+    runner, _ = start_runner(tmp_path)
+    try:
+        for pid in world_processes(runner):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
+        time.sleep(0.5)
+        runner.send_signal(signal.SIGTERM)
+        assert runner.wait(timeout=120) == 1
+    finally:
+        if runner.poll() is None:
+            runner.kill()
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["stopped"] is True
+    assert summary["timed_out"] is False
+    assert summary["end_tick"] >= summary["start_tick"]
+    assert (out / "world" / "save.zip").exists()
