@@ -56,30 +56,25 @@ def test_spectators_do_not_change_the_world() -> None:
     assert hash_at(9000, camera=True) == hash_at(9000, camera=False)
 
 
-# Input actions a spectator could otherwise send: research, console and chat,
-# entity and train settings, admin and permission edits.
-DENIED = [
-    "start_research",
-    "cancel_research",
-    "move_research",
-    "write_to_console",
-    "admin_action",
-    "edit_permission_group",
-    "open_gui",
-    "set_filter",
-    "rotate_entity",
-    "build",
-    "deconstruct",
-    "craft",
-    "launch_rocket",
-    "lua_shortcut",
-    "change_multiplayer_config",
-]
+# Exactly what the spectator group allows (SPECTATOR_ACTIONS in
+# mod/factobot/control.lua, decision 38): moving the view and read-only windows.
+ALLOWED = {
+    "start_walking",
+    "remote_view_surface",
+    "remote_view_entity",
+    "spectator_change_surface",
+    "toggle_show_entity_info",
+    "open_production_gui",
+    "open_bonus_gui",
+    "open_achievements_gui",
+    "open_trains_gui",
+    "open_logistics_gui",
+    "open_global_electric_network_gui",
+}
 
 
 def test_spectators_may_only_look() -> None:
     with start_world(seed=5, camera=True) as world:
-        before = world.world_hash()
         seen = world.lua(
             'local g = game.get_player("factobot-camera").permission_group; '
             "local t = {} for name, a in pairs(defines.input_action) do "
@@ -87,20 +82,11 @@ def test_spectators_may_only_look() -> None:
             "return {group = g.name, allowed = t}"
         )
         assert seen["group"] == "factobot-spectators"
-        allowed = set(seen["allowed"])
-        assert "start_walking" in allowed
-        assert not set(DENIED) & allowed
-        # Everything allowed only moves the view or opens a read-only window.
-        assert all(
-            a == "start_walking"
-            or a.startswith(("open_", "remote_view_"))
-            or a in ("spectator_change_surface", "toggle_show_entity_info")
-            for a in allowed
-        ), allowed
+        assert set(seen["allowed"]) == ALLOWED
         # The agent is a character with no player, so the camera is the only
-        # player; the daemon's RCON commands still work and change nothing.
+        # player. The world hash with and without a camera is checked by
+        # test_spectators_do_not_change_the_world.
         assert world.lua("#game.players") == 1
-        assert world.world_hash()["hash"] == before["hash"]
 
 
 def spectator(world: World, name: str) -> dict[str, object] | None:
