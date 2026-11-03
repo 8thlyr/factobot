@@ -1074,6 +1074,52 @@ local BELTS = {
   ["linked-belt"] = true,
 }
 
+-- Buildings that carry items on lanes a player sees: what lies on them
+-- shows in `inspect` and `observe`, and `take` picks it up.
+local LANED = {
+  ["transport-belt"] = true,
+  ["underground-belt"] = true,
+  splitter = true,
+}
+
+-- The transport lines on the left lane, facing the way items travel; the
+-- others are on the right. An underground belt has its belt lines and the
+-- lines going under; a splitter has a pair for each of its two belts, in
+-- and out.
+local LEFT_LINES = {}
+for _, index in ipairs({
+  defines.transport_line.left_line,
+  defines.transport_line.left_underground_line,
+  defines.transport_line.left_split_line,
+  defines.transport_line.secondary_left_line,
+  defines.transport_line.secondary_left_split_line,
+}) do
+  LEFT_LINES[index] = true
+end
+
+-- What lies on a belt, underground belt or splitter, per lane, as item
+-- stacks: what a player sees on it, and what mining it would pick up.
+local function lane_contents(entity)
+  local left, right = {}, {}
+  for index = 1, entity.get_max_transport_line_index() do
+    local side = LEFT_LINES[index] and left or right
+    local line = entity.get_transport_line(index --[[@as defines.transport_line]])
+    for _, entry in pairs(line.get_contents()) do
+      side[#side + 1] = entry
+    end
+  end
+  return left, right
+end
+
+-- What lies on a belt, underground belt or splitter, both lanes together.
+local function belt_items(entity)
+  local left, right = lane_contents(entity)
+  for _, entry in ipairs(right) do
+    left[#left + 1] = entry
+  end
+  return left
+end
+
 -- Where a drill or inserter puts its output: the building its drop point
 -- is on, or nil when there is none and it would land on the ground. The
 -- engine only sets `drop_target` once the machine runs (probed on 2.1.24:
@@ -1155,6 +1201,10 @@ local function entity_view(entity)
   end
   if entity.type == "underground-belt" then
     view.underground, view.paired_with = underground_ends(entity)
+  end
+  if LANED[entity.type] then
+    local left, right = lane_contents(entity)
+    view.lanes = { left = item_list(left), right = item_list(right) }
   end
   if entity.burner then
     -- The burning item, with its prototype under `name` (probed on 2.1).
@@ -1808,21 +1858,42 @@ local function take(params)
     math.floor(number_param(params, "count", TRANSFER_MAX_COUNT, 1, TRANSFER_MAX_COUNT))
   local taken = {}
   local full = false
-  for index = 1, entity.get_max_inventory_index() do
-    local inventory = entity.get_inventory(index --[[@as defines.inventory]])
-    local name = inventory and entity.get_inventory_name(index --[[@as defines.inventory]])
-    if inventory and (item or OUTPUTS[name]) then
-      for slot = 1, #inventory do
-        local stack = inventory[slot]
-        if wanted > 0 and stack.valid_for_read and (not item or stack.name == item) then
-          local stack_name = stack.name
-          local count = math.min(stack.count, wanted)
-          local moved = move_items(stack, character, count)
-          if moved > 0 then
-            taken[stack_name] = (taken[stack_name] or 0) + moved
-            wanted = wanted - moved
-          end
-          full = full or moved < count
+  local laned = LANED[entity.type]
+  -- Move what is still wanted of one stack into the inventory. Without Space
+  -- Age an item on a belt is a stack of one, so it moves whole once the
+  -- inventory has room for it, and nothing is ever put back on the belt.
+  local function take_stack(stack)
+    if wanted > 0 and stack.valid_for_read and (not item or stack.name == item) then
+      if laned and not character.can_insert(stack) then
+        full = true
+        return
+      end
+      local stack_name = stack.name
+      local count = math.min(stack.count, wanted)
+      local moved = move_items(stack, character, count)
+      if moved > 0 then
+        taken[stack_name] = (taken[stack_name] or 0) + moved
+        wanted = wanted - moved
+      end
+      full = full or moved < count
+    end
+  end
+  if laned then
+    -- What lies on the tile's lanes, as a player picks it up by hand. Last
+    -- first, so taking an item leaves the slots still to look at in place.
+    for index = 1, entity.get_max_transport_line_index() do
+      local line = entity.get_transport_line(index --[[@as defines.transport_line]])
+      for slot = #line, 1, -1 do
+        take_stack(line[slot])
+      end
+    end
+  else
+    for index = 1, entity.get_max_inventory_index() do
+      local inventory = entity.get_inventory(index --[[@as defines.inventory]])
+      local name = inventory and entity.get_inventory_name(index --[[@as defines.inventory]])
+      if inventory and (item or OUTPUTS[name]) then
+        for slot = 1, #inventory do
+          take_stack(inventory[slot])
         end
       end
     end
@@ -1837,6 +1908,12 @@ local function take(params)
   if #list == 0 then
     if full then
       reject("your inventory is full")
+    end
+    if laned then
+      reject(
+        item and string.format("%s has no %s on it", entity.name, item)
+          or (entity.name .. " has nothing on it")
+      )
     end
     reject(
       (
@@ -2473,7 +2550,8 @@ local STEPS = {
 -- Straight belt runs as one entry each: belts of one name facing one way,
 -- each feeding the next tile along that way. A single belt stays an
 -- ordinary entry; a run of two or more gives its first and last tile in
--- the direction items travel, and how many tiles it has.
+-- the direction items travel, and how many tiles it has. `items` adds up
+-- what lies on the run's tiles, both lanes together.
 local function belt_runs(belts, here)
   local at = {}
   for _, belt in ipairs(belts) do
@@ -2495,15 +2573,19 @@ local function belt_runs(belts, here)
       run[#run + 1] = belt
       belt = next_of(belt, 1)
     end
-    local nearest = math.huge
+    local nearest, carried = math.huge, {}
     for _, tile in ipairs(run) do
       nearest = math.min(nearest, distance(here, tile.position))
+      for _, entry in ipairs(tile.items) do
+        carried[#carried + 1] = entry
+      end
     end
     local entry = {
       name = first.name,
       type = first.type,
       direction = DIRECTION_NAMES[first.direction],
       distance = nearest,
+      items = #carried > 0 and item_list(carried) or nil,
     }
     if #run == 1 then
       entry.position = point(first.position)
@@ -2557,6 +2639,7 @@ local function observe(params)
         type = entity.type,
         position = entity.position,
         direction = entity.direction,
+        items = belt_items(entity),
       }
     elseif entity ~= character and not SCENERY[entity.type] then
       local entry = {
@@ -2571,6 +2654,10 @@ local function observe(params)
       }
       if entity.type == "underground-belt" then
         entry.underground, entry.paired_with = underground_ends(entity)
+      end
+      if LANED[entity.type] then
+        local carried = belt_items(entity)
+        entry.items = #carried > 0 and item_list(carried) or nil
       end
       entities[#entities + 1] = entry
     end
