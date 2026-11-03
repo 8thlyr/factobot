@@ -41,8 +41,8 @@ Work through these in order. Each ends on a check you can see in fac; don't star
 | 5 | **Electric mining**: the iron block and its belt first (the red cells take their iron off it), then the copper block and belt, burners picked up, coal-fed power cells; the mall from seed-1.md as soon as you have three spare assemblers | every drill `working` in `fac observe`; no machine says `low_power` | |
 | 6 | **Green**: the tested green block from seed-1.md (4 green assemblers fed by assemblers from the iron and copper belts, one inserter each into a lab); red cells swapped to assembler 2 after `automation-2`; labs for the pack rate | red at 0.3/s (3 AM1 or 2 AM2; on seed 1 the strip's two red cells on AM2) and 4 green assemblers `working`; 9 labs before the queue reaches 30 s technologies (research.md; seed-1.md has 6 labs in the base strip and a tested 16-lab row); green packs in the labs' `lab_input`; `fac research logistic-science-pack --show` says researched | Q2 if not already issued (it is due when Q1 is down to 1 or 2), in research.md's order (`oil-gathering` before `electric-energy-distribution-1`), then Q3 when Q2 is down to 1 or 2 |
 | 7 | **Steel and axe**: the steel row from seed-1.md, inserters taking iron off the belt; take steel straight from the furnaces | `fac research steel-axe --show` says researched; steel furnaces replace the stone ones after `advanced-material-processing` | |
-| 8 | **Oil**: powered pumpjacks on the best wells, basic refinery, plastic and sulfur | `fac research oil-processing --show` says researched | Q4 at once |
-| 9 | **Blue**: advanced circuits, engines, blue assemblers; refineries switched to advanced oil with cracking once `advanced-oil-processing` is researched (Q6) | blue packs in the labs' `lab_input` | Q5, then Q6 |
+| 8 | **Oil**: powered pumpjacks on the best wells, basic refinery, plastic and sulfur; on seed 1 the tested oil site from seed-1.md ("Oil: field, crude line, refineries by the lake") | `fac research oil-processing --show` says researched | Q4 at once |
+| 9 | **Blue**: advanced circuits, engines, blue assemblers (on seed 1 seed-1.md's tested "Blue block"); refineries switched to advanced oil with cracking once `advanced-oil-processing` is researched (Q6) | blue packs in the labs' `lab_input` | Q5, then Q6 |
 | 10 | **Purple**: electric furnaces, productivity module 1, rails, purple assemblers | purple packs in the labs | Q7, then Q8 |
 | 11 | **Yellow**: LDS, processing units, robot frames, yellow assemblers | yellow packs in the labs | Q9 (`rocket-silo`) |
 | 12 | **Rocket inputs**: 4 productivity module 3, about 720 each of processing units, LDS and rocket fuel, silo materials in chests, 1 raw fish | chests (`fac inspect`) and `fac inventory` hold them | |
@@ -80,7 +80,7 @@ Read opening.md for phases 1 to 4 and endgame.md before phase 8. Research one ba
 
 Load these when a phase needs them; each is short and self-contained.
 
-- [references/seed-1.md](references/seed-1.md): seed 1 coordinates for ore, water, oil, rocks, trees and fish, tested placements, and a tested base layout (smelting onto belts, red cells, labs, the green block and a steel row). Read it first on seed 1.
+- [references/seed-1.md](references/seed-1.md): seed 1 coordinates for ore, water, oil, rocks, trees and fish, tested placements, a tested base layout (smelting onto belts, red cells, labs, the green block and a steel row), the 16-lab row, the oil site and the blue block. Read it first on seed 1.
 - [references/opening.md](references/opening.md): tick 0 to the red milestone, step by step with numbers.
 - [references/layouts.md](references/layouts.md): fac's direction rules and placeable cells (burner columns, power, coal-fed boilers, science cells, lab chains, oil).
 - [references/production.md](references/production.md): machine stats, recipes, stack sizes, ratios per pack, planned factory sizes per stage, oil and power.
