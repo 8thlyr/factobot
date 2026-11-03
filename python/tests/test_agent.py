@@ -1778,6 +1778,19 @@ def test_research_queues_none_when_the_prerequisites_do_not_fit(world: World) ->
     ]
 
 
+def test_research_queues_none_when_the_engine_refuses_a_prerequisite(world: World) -> None:
+    research(world, "electronics", "steam-power", "automation-science-pack")
+    world.agent.call("research", {"tech": "automation"})
+    # A scenario can disable a technology; the engine then refuses to queue
+    # it after logistic-science-pack, an earlier prerequisite, went in.
+    world.lua('game.forces.player.technologies["logistics"].enabled = false')
+
+    message = rejected(world, "research", {"tech": "logistics-2"})
+
+    assert "would not take logistics; nothing was queued" in message
+    assert world.agent.call("research")["queue"] == ["automation"]
+
+
 def test_an_assembler_makes_what_it_is_told(world: World) -> None:
     research(world, "electronics", "steam-power", "automation-science-pack", "automation")
     give(world, "assembling-machine-1", 1)

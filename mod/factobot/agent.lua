@@ -2500,9 +2500,16 @@ local function research(params)
       )
     )
   end
+  -- The engine can still refuse one, a disabled technology for one; put the
+  -- queue back as it was so a refusal queues nothing.
+  local before = {}
+  for _, queued_tech in pairs(force.research_queue or {}) do
+    before[#before + 1] = queued_tech.name
+  end
   for _, needed in ipairs(order) do
     if not force.add_research(needed) then
-      reject("the research queue would not take " .. needed)
+      force.research_queue = before
+      reject("the research queue would not take " .. needed .. "; nothing was queued")
     end
   end
   return queue_view(force)
