@@ -249,7 +249,7 @@ Lab techs, units × seconds:
 | steel-axe | Trigger: craft 50 steel | All | **Take** | Free; hand mining twice as fast |
 | logistics (undergrounds, splitters) | 20×15 r | All | **Take** | Undergrounds give 3 belt tiles per action; it is in the closure anyway |
 | research-speed-1 and 2 | 100 + 200 rg × 30 s (2.5 lab-h) | All | **Take before blue** | +50% on the remaining ~60 lab-h |
-| toolbelt | 100 rg × 30 s (0.83 lab-h) | Zaspar, Nefrums | **Take** | +10 inventory slots means fewer chest trips and a silo load in one trip |
+| toolbelt | 100 rg × 30 s (0.83 lab-h) | Zaspar, Nefrums | **Take** | +10 inventory slots means fewer chest trips, including for the silo's own materials (1000 steel and 1000 concrete alone are 20 slots) |
 | fast-inserter | 30×15 r | All | Skip at first | A basic inserter (~0.83 items/s) beats a steel furnace's output (0.625 plates/s) and most assembler inputs `[INFERENCE]` |
 | mining-productivity-1 | 250 rg × 60 s (4.2 lab-h) | Zaspar, Nefrums | Optional | +10% ore saves a few drills. It costs 500 packs. |
 | effect-transmission (beacons) | 75 rgbp × 30 s | Zaspar (20 at the silo) | Optional, 4 at most | §7d |
