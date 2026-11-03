@@ -1,7 +1,8 @@
 """The playtest harness stops the agent and cleans up its sandbox home even when
 a harness call fails mid-run, never starts it on a milestone already reached,
-on SIGTERM or Ctrl-C stops the agent, saves the world and writes its summary,
-and takes back only a genuine login refresh."""
+resumes it on the `fac` the run started with, on SIGTERM or Ctrl-C stops the
+agent, saves the world and writes its summary, and takes back only a genuine
+login refresh."""
 
 from __future__ import annotations
 
@@ -138,6 +139,7 @@ def test_until_refuses_a_milestone_the_world_already_reached(
     agent = tmp_path / "agent"
     agent.write_text(f"#!/bin/sh\ntouch {started}\n")
     agent.chmod(0o755)
+    (tmp_path / "fac").touch()
     monkeypatch.setattr(playtest, "find_agent_fac", lambda: tmp_path / "fac")
 
     @contextmanager
@@ -187,6 +189,7 @@ def test_stop_during_world_boot_never_starts_the_agent(
     agent = tmp_path / "agent"
     agent.write_text(f"#!/bin/sh\ntouch {started}\n")
     agent.chmod(0o755)
+    (tmp_path / "fac").touch()
     monkeypatch.setattr(playtest, "find_agent_fac", lambda: tmp_path / "fac")
     stop = threading.Event()
 
@@ -240,6 +243,7 @@ def test_world_that_fails_to_boot_after_a_stop_still_writes_the_summary(
     agent = tmp_path / "agent"
     agent.write_text(f"#!/bin/sh\ntouch {started}\n")
     agent.chmod(0o755)
+    (tmp_path / "fac").touch()
     monkeypatch.setattr(playtest, "find_agent_fac", lambda: tmp_path / "fac")
     monkeypatch.setattr(playtest, "STOP_SIGNAL_GRACE", 0.1)
     stop = threading.Event()
@@ -295,6 +299,56 @@ def test_world_that_fails_to_boot_after_a_stop_still_writes_the_summary(
     assert summary["final_answer"] is None
     assert summary["resumes"] == []
     assert summary["research"] == []
+
+
+class RebuildingWorld(FreshWorld):
+    """A fresh map while `cargo build` replaces fac-agent: on every poll after the first."""
+
+    def __init__(self, socket: Path, fac: Path) -> None:
+        super().__init__(socket)
+        self.fac = fac
+        self.polls = 0
+
+    def milestones(self) -> dict[str, Any]:
+        self.polls += 1
+        if self.polls > 1:
+            # As cargo does: the old file goes and a new one takes its name.
+            self.fac.unlink(missing_ok=True)
+            self.fac.write_text("new build\n")
+        pack = {"name": "automation-science-pack", "made_by_hand": 0, "made_by_machine": 0}
+        return {"tick": 0, "packs": [{**pack, "used_by_labs": 0}]}
+
+
+def test_a_resumed_agent_keeps_the_fac_the_run_started_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent = tmp_path / "agent"
+    agent.write_text("#!/bin/sh\ncat /opt/factobot/bin/fac\n")
+    agent.chmod(0o755)
+    fac = tmp_path / "fac"
+    fac.write_text("old build\n")
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: fac)
+
+    @contextmanager
+    def start_world(**_: Any) -> Iterator[RebuildingWorld]:
+        yield RebuildingWorld(tmp_path / "agent.sock", fac)
+
+    monkeypatch.setattr(playtest, "start_world", start_world)
+
+    summary = playtest.run_playtest(
+        "task",
+        tmp_path / "out",
+        command=[os.fspath(agent), "{prompt}"],
+        seed=1,
+        camera=False,
+        timeout=60,
+        until="automation-science-pack",
+        max_resumes=1,
+    )
+
+    assert len(summary["resumes"]) == 1
+    transcript = (tmp_path / "out" / "transcript.jsonl").read_text()
+    assert transcript.splitlines() == ["old build", "old build"]
 
 
 def in_a_terminal() -> None:

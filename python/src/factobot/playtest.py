@@ -467,6 +467,12 @@ def _run(
     quick_failures = 0
     agent_failed: str | None = None
     agent_calls: list[dict[str, Any]] = []
+    # Copied now, next to the `fac` the daemon is about to start from, so every
+    # start and resume runs the same build: a `cargo build` during the run
+    # replaces or removes target/debug/fac-agent, and a new build may speak
+    # another protocol than the running daemon.
+    fac = state / "fac-agent"
+    shutil.copy2(find_agent_fac(), fac)
     try:
         with start_world(
             seed=None if save else seed,
@@ -516,6 +522,7 @@ def _run(
                         exit_code, reached = _supervise(
                             command,
                             harness,
+                            fac,
                             world,
                             state,
                             out,
@@ -629,6 +636,7 @@ def _run(
 def _supervise(
     command: list[str],
     harness: Harness,
+    fac: Path,
     world: World,
     state: Path,
     out: IO[str],
@@ -649,7 +657,7 @@ def _supervise(
         stdout=out,
         home=state / "home",
         socket_dir=world.agent_socket.parent,
-        fac=find_agent_fac(),
+        fac=fac,
         binaries=harness.binaries,
         expose=harness.expose,
         allow=harness.allow,
