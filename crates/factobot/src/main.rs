@@ -77,7 +77,8 @@ enum Command {
     /// no route, the error says whether you or the target is closed in and
     /// what stands in the way. If something solid keeps you from getting
     /// --within of it, the walk ends as near as you get at the end of its
-    /// route; 2 seconds without getting nearer fails it as `stuck`.
+    /// route; 2 seconds without getting nearer the next point of its route
+    /// fails it as `stuck`.
     #[command(
         after_help = "Examples:\n  fac walk 12,-30\n  fac walk 12,-30 --within 2 --wait\n\nA new walk, mine or line replaces the running one."
     )]
