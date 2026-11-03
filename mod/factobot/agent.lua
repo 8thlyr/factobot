@@ -1,4 +1,4 @@
--- The agent's body and its actions (decisions 30 to 37, 39 to 41 and 49 to 55).
+-- The agent's body and its actions (decisions 30 to 37, 39 to 41 and 49 to 56).
 --
 -- The agent is a `character` entity with no player attached. Its actions run
 -- as jobs in game time: `walk`, `mine` and `place_line` use the body, so a
@@ -713,6 +713,50 @@ local function distance_to_box(position, entity)
   return math.sqrt(dx * dx + dy * dy)
 end
 
+-- The point of a box nearest to a position.
+local function nearest_in_box(position, box)
+  return {
+    x = math.min(math.max(position.x, box.left_top.x), box.right_bottom.x),
+    y = math.min(math.max(position.y, box.left_top.y), box.right_bottom.y),
+  }
+end
+
+-- How far inside reach the suggested standing point is, so a walk ending
+-- within its default 1 tile of it still reaches.
+local REACH_MARGIN = 1.5
+
+-- Where the agent is, and the nearest point to stand on to reach `nearest`
+-- (the target's point nearest the agent): on the straight line from it to
+-- the agent, `REACH_MARGIN` inside `reach`. Only geometry: the point may be
+-- in a building or water.
+local function reach_hint(character, nearest, reach)
+  local here = character.position
+  local away = distance(here, nearest)
+  local keep = math.max(reach - REACH_MARGIN, 0) / away
+  return string.format(
+    "; you are at %.1f, %.1f; from %.1f, %.1f you could reach it",
+    here.x,
+    here.y,
+    nearest.x + (here.x - nearest.x) * keep,
+    nearest.y + (here.y - nearest.y) * keep
+  )
+end
+
+-- Reject an entity out of reach, measured to its bounding box; `limit`
+-- says which reach ("you can reach", "mining reaches").
+local function reject_out_of_reach(character, entity, reach, limit)
+  local here = character.position
+  reject(
+    string.format(
+      "%s is %.2f tiles away; %s %.1f tiles",
+      entity.name,
+      distance_to_box(here, entity),
+      limit,
+      reach
+    ) .. reach_hint(character, nearest_in_box(here, entity.bounding_box), reach)
+  )
+end
+
 -- The entity a player's cursor would pick at a point, other than the agent.
 -- A playerless character mines its selected entity whatever `mining_state`
 -- says (found when an `insert` during a mine job made it mine the furnace it
@@ -754,7 +798,10 @@ local function check_point_reach(character, target)
   local reach = character.reach_distance
   local away = distance(character.position, target)
   if away > reach + largest_building_span() then
-    reject(string.format("that point is %.2f tiles away; you can reach %.1f tiles", away, reach))
+    reject(
+      string.format("that point is %.2f tiles away; you can reach %.1f tiles", away, reach)
+        .. reach_hint(character, target, reach)
+    )
   end
 end
 
@@ -791,23 +838,13 @@ local function mine(params)
     -- The engine measures mining reach from the character to the target's
     -- collision box, with the same distance for ore, trees and rocks (probed).
     local reach = character.resource_reach_distance
-    local away = distance_to_box(character.position, entity)
-    if away > reach then
-      reject(
-        string.format("%s is %.2f tiles away; mining reaches %.1f tiles", entity.name, away, reach)
-      )
+    if distance_to_box(character.position, entity) > reach then
+      reject_out_of_reach(character, entity, reach, "mining reaches")
     end
   elseif not character.can_reach_entity(entity) then
     -- Buildings, fish and items on the ground: the engine's own reach
     -- check, to the bounding box (probed: it also stops mining beyond it).
-    reject(
-      string.format(
-        "%s is %.2f tiles away; you can reach %.1f tiles",
-        entity.name,
-        distance_to_box(character.position, entity),
-        character.reach_distance
-      )
-    )
+    reject_out_of_reach(character, entity, character.reach_distance, "you can reach")
   end
 
   release_body(character, "replaced by mining")
@@ -1083,14 +1120,7 @@ local function reachable_entity(character, params)
     reject(entity.name .. " is not yours")
   end
   if not character.can_reach_entity(entity) then
-    reject(
-      string.format(
-        "%s is %.2f tiles away; you can reach %.1f tiles",
-        entity.name,
-        distance_to_box(character.position, entity),
-        character.reach_distance
-      )
-    )
+    reject_out_of_reach(character, entity, character.reach_distance, "you can reach")
   end
   return entity
 end
@@ -1323,7 +1353,7 @@ local function check_build_reach(character, item_name, position, box)
         position.y,
         away,
         reach
-      )
+      ) .. reach_hint(character, nearest_in_box(character.position, box), reach)
     )
   end
 end

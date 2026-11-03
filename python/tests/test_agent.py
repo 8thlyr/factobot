@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Iterator
@@ -445,6 +446,44 @@ def ore_under(world: World, x: float, y: float) -> None:
 
 def inventory(view: dict[str, Any], name: str) -> list[dict[str, Any]]:
     return next(inv["items"] for inv in view["inventories"] if inv["name"] == name)
+
+
+def standing_spot(message: str) -> dict[str, float]:
+    """The point a reach rejection says the agent could reach the target from."""
+    found = re.search(r"you are at (\S+), (\S+); from (\S+), (\S+) you could reach it", message)
+    assert found, message
+    return {"x": float(found[3]), "y": float(found[4])}
+
+
+@pytest.mark.parametrize(
+    ("method", "params", "setup"),
+    [
+        ("insert", {"x": 14, "y": 6, "item": "coal", "count": 1}, "stone-furnace"),
+        ("insert", {"x": 40, "y": 0, "item": "coal", "count": 1}, None),
+        ("place", {"item": "stone-furnace", "x": 14, "y": 6}, None),
+        ("mine", {"x": 6.5, "y": -4.5}, "iron-ore"),
+    ],
+)
+def test_a_reach_rejection_says_where_to_stand(
+    world: World, method: str, params: dict[str, Any], setup: str | None
+) -> None:
+    give(world, "coal", 5)
+    give(world, "stone-furnace", 1)
+    if setup == "stone-furnace":
+        put(world, "stone-furnace", 14, 6)
+    elif setup == "iron-ore":
+        put(world, "iron-ore", 6.5, -4.5, ", amount=100")
+
+    message = rejected(world, method, params)
+
+    assert "you are at 0.0, 0.0" in message
+    spot = standing_spot(message)
+    # Walking there the usual way, ending within a tile of it, is enough.
+    run_until_done(world, world.agent.call("walk", spot)["id"], 1200)
+    if setup is None and method == "insert":
+        # Nothing stood at the far point; a building there is now in reach.
+        put(world, "stone-furnace", 40, 0)
+    world.agent.call(method, params)
 
 
 def test_build_reach_is_measured_to_the_building(world: World) -> None:

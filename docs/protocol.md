@@ -48,7 +48,7 @@ The daemon creates a missing socket directory with mode 0700. It appends every c
 |---|---|
 | `bad_request` | The line was not a valid request, used another protocol version, or had missing or out-of-range params. `id` is 0 when it could not be parsed. |
 | `unknown_method` | No such method. |
-| `rejected` | The game's rules forbid the action: out of reach, recipe locked, missing ingredients, nothing to mine. The message says which rule and by how much. |
+| `rejected` | The game's rules forbid the action: out of reach, recipe locked, missing ingredients, nothing to mine. The message says which rule and by how much. An out-of-reach message ends `; you are at X, Y; from X2, Y2 you could reach it`: the point on the straight line from the target to the agent 1.5 tiles inside that reach, so a walk there ending within its default 1 tile reaches (decision 56). It is geometry only and may fall in a building or water. |
 | `game_error` | The game or the factobot mod failed to run the call (a bug, not a rule). |
 | `unavailable` | The daemon could not reach the game, or the agent has no body. The `fac` CLI also uses this code when it cannot reach the daemon. |
 
@@ -72,7 +72,7 @@ No params. Returns:
 }
 ```
 
-The other agent methods act through the agent's body, a playerless `character` (decisions 30 to 37, 39 to 42 and 49 to 55). Positions are map tiles `{"x", "y"}`, x east and y south. Every collection in a result is a JSON list, empty or not.
+The other agent methods act through the agent's body, a playerless `character` (decisions 30 to 37, 39 to 42 and 49 to 56). Positions are map tiles `{"x", "y"}`, x east and y south. Every collection in a result is a JSON list, empty or not.
 
 ### Jobs
 
