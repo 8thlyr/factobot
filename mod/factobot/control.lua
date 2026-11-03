@@ -77,7 +77,7 @@ end
 --
 -- A spectator can still send input actions (queue research, chat, run
 -- console commands, change entity settings), so every player also goes into
--- a permission group that allows only looking around (decision 28). The
+-- a permission group that allows only looking around (decision 38). The
 -- daemon reaches the game over RCON, which no permission group limits.
 local SPECTATOR_GROUP = "factobot-spectators"
 local SPECTATOR_ACTIONS = {
