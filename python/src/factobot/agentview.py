@@ -25,8 +25,9 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, TextIO
 
-# Event types that mark a transcript as Claude Code's stream-json or omp's JSON mode.
-CLAUDE_EVENTS = {"system", "assistant", "user", "result"}
+# Event types that mark a transcript as omp's JSON mode. Claude Code's
+# stream-json is told by its shape instead (see `is_claude`), since a custom
+# harness may well print a bare `result` or `system` event of its own.
 OMP_EVENTS = {"session", "agent_start", "message_end", "tool_execution_end", "agent_end"}
 
 RESET = "\033[0m"
@@ -81,6 +82,15 @@ def printable(text: str) -> str:
     )
 
 
+def is_claude(event: dict[str, Any]) -> bool:
+    """Whether `event` could only come from Claude Code's stream-json: its
+    `system` init event, or a message event carrying a message object."""
+    kind = event.get("type")
+    if kind == "system":
+        return event.get("subtype") == "init"
+    return kind in ("assistant", "user") and isinstance(event.get("message"), dict)
+
+
 class View:
     def __init__(self, out: TextIO, *, color: bool, width: int, result_lines: int) -> None:
         self.out = out
@@ -118,7 +128,7 @@ class View:
     def event(self, event: dict[str, Any]) -> None:
         kind = event.get("type")
         if self.harness is None:
-            if kind in CLAUDE_EVENTS:
+            if is_claude(event):
                 self.harness = "claude"
             elif kind in OMP_EVENTS:
                 self.harness = "omp"

@@ -87,6 +87,11 @@ def test_unknown_harness_shows_the_call_log() -> None:
     ]
 
 
+def test_a_custom_harness_with_claude_like_event_types_shows_the_call_log() -> None:
+    events = [{"type": "result"}, {"type": "system"}, {"type": "assistant", "message": "hi"}]
+    assert render(events, [CALL]) == render([], [CALL])
+
+
 def test_known_harness_leaves_the_call_log_to_its_transcript() -> None:
     assert render([{"type": "system", "subtype": "init", "model": "m"}], [CALL]) == [
         "agent started: m"
