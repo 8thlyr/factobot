@@ -156,11 +156,43 @@ Stand at (-24, 3.5) for the strip and (-22, -10.5) for the labs; walking between
 
 **The first cell as the red milestone** (derived from the tested cell, not yet played; a test run built its own chest-fed cell at the base and reached the milestone at 10:26): once the shore line along y -11.5 is up, place the first cell's gear assembler, gear inserter, red assembler and long-handed inserter (`automation` unlocks it), the poles (-28.5, -3.5) and (-24.5, -8.5), and the lab (-26.5, -6.5). Then `fac insert -30.5,-1.5 iron-plate 100` and `fac insert -26.5,-1.5 copper-plate 50`, and top them up on each pass until the belts arrive. The cell's belt inserters take over from then on, so nothing has to be moved; the test run tore its milestone cell and labs down at 29:35 to rebuild them on its belt.
 
-**Green is not laid out.** Keep the strip east of x -12 free for it; it takes iron and copper from the two belts the same way. The lab chain passes packs only east, so green packs have to enter the head lab at (-26.5, -6.5), or a chain of their own whose head lab also gets red. A test run's green line, with an inserter assembler and a belt assembler dropping onto a short belt that runs past the green assemblers, made 0.25 green/s. A third run built one green assembler at 28:03 and ran on it alone until 44:00: green came at 0.08/s, `engine` took 16 minutes, and the labs stood idle in 5 of the 7 minutes from 43 to 49, behind a hand-filled chest that ran dry and red packs that filled the pack belt it shared with green. Its five green AM2, fed from one column of cable, circuit, inserter, gear and belt assemblers, made 0.25/s from 54:00. Build at least 4 green assemblers at once, feed none of them from a chest you fill by hand, and if red and green share a belt to the labs, give each its own lane: an inserter drops onto the far lane, so put red on from one side of the belt and green from the other.
+**Green block and steel** (tested in a seed 1 world on 2026-11-03): built with fac from the standing spots below on top of the tested base layout above, fed only by its iron and copper belts, with no chest anywhere. After a few game-minutes all four green assemblers showed `working`, green packs reached all four labs, and the block made 19.7 green/min (0.33/s) with four AM1 green assemblers, then 29.3/min (0.49/s) after the four were swapped for AM2; the recipe's maximum is 20 and 30. Those rates were measured with extra red packs in the labs and lab speed raised, so that green alone set the pace. With only the two red cells, the labs used 13.3 red and 13.3 green per minute and the green assemblers waited for space: red then sets the rate, 12/min from two AM1 red assemblers [about 18/min with AM2, from the recipe, not run]. Swap the red assemblers to AM2 once `automation-2` is in. The steel row made 14.7 steel/min alongside, upstream of the science, and nothing downstream went short of iron.
+
+How it works: the strip east of the second red cell makes cable, circuits, inserters and gears from the two belts. A long-handed inserter lifts the inserters over the iron belt onto a feed belt laid along y -5.5. North of the feed belt a gear assembler and a belt assembler take iron through long-handed inserters that reach over the feed belt to the iron belt, and the belt assembler drops belts onto the feed belt from the north. An inserter drops onto the far lane, so inserters ride the north lane and belts the south lane, and neither can block the other. The feed belt runs east, north along x 3.5 and back west along y -13.5, past four green assemblers that stand directly above the four labs, each putting its packs straight into the lab below. Red keeps its long-handed inserters from the south and the lab chain, so green never takes red's space. It needs `logistic-science-pack` and `automation` (long-handed inserters), and items for 10 assemblers, 23 inserters, 3 long-handed inserters, 50 belts, 6 small poles and 4 stone furnaces.
+
+Stand at (-8, 3.5), south of the copper belt, for the strip:
+
+- assembler (-14.5, -1.5) with `copper-cable`, inserter (-14.5, 0.5) facing south for its copper;
+- inserters (-12.5, -2.5) and (-12.5, -0.5) facing west, cable into the circuit assembler (two, since one inserter moves only about 0.83 items/s), and a small pole (-12.5, -1.5);
+- assembler (-10.5, -1.5) with `electronic-circuit`, inserter (-10.5, -3.5) facing north for its iron;
+- inserter (-8.5, -1.5) facing west, circuits on, and a small pole (-8.5, -3.5);
+- assembler (-6.5, -1.5) with `inserter`, inserter (-7.5, -3.5) facing north for its iron, long-handed inserter (-5.5, -3.5) facing south, which drops its inserters over the iron belt onto the feed belt;
+- inserter (-4.5, -1.5) facing east, gears into the inserter assembler, and a small pole (-4.5, -3.5);
+- assembler (-2.5, -1.5) with `iron-gear-wheel`, inserters (-3.5, -3.5) and (-2.5, -3.5) facing north for its iron.
+
+Stand at (-2, -12.5) for the north row and the feed belt:
+
+- `fac place transport-belt 0.5,-4.5 --to 2.5,-4.5`, the iron belt 3 tiles longer;
+- assembler (-2.5, -8.5) with `iron-gear-wheel`, long-handed inserter (-2.5, -6.5) facing south for its iron;
+- inserter (-0.5, -8.5) facing west, gears into the belt assembler;
+- assembler (1.5, -8.5) with `transport-belt`, long-handed inserter (1.5, -6.5) facing south for its iron, inserter (0.5, -6.5) facing north, which drops its belts onto the feed belt, and a small pole (-0.5, -6.5);
+- the feed belt: `fac place transport-belt -5.5,-5.5 --to 2.5,-5.5`, then `fac place transport-belt 3.5,-5.5 --to 3.5,-12.5`, then `fac place transport-belt 3.5,-13.5 --to -25.5,-13.5` (30 belts; you walk west along it). The corners turn by themselves.
+
+Then `fac walk -20.5,-15.5` before placing the green assemblers: the last belt line can leave you standing where one goes. From there, for x = -25.5, -22.5, -18.5, -15.5:
+
+- assembler (x, -10.5) with `logistic-science-pack`;
+- inserter (x, -12.5) facing north, from the feed belt;
+- inserter (x, -8.5) facing north, packs into the lab below.
+
+The green assemblers need no poles of their own: the shore line's poles at y -11.5 and the lab poles at y -8.5 power them, which is one more reason to run the shore line along y -11.5. The two western ones touch; that is intended.
+
+Steel, standing at (-34, -13.5): stone furnaces (-37, -7), (-35, -7), (-33, -7), (-31, -7) with 50 coal each, inserters (-36.5, -5.5), (-34.5, -5.5), (-32.5, -5.5), (-30.5, -5.5) facing south for their iron, small poles (-35.5, -5.5) and (-31.5, -5.5). Take the steel straight from the furnaces (`fac take -37,-7`); each holds 100. Steel furnaces after `advanced-material-processing` fit the same spots and make twice as much from twice the iron [not run].
+
+All four standing spots reached each other with `fac walk` in the test (strip, north row, greens, steel and back). Build all four green assemblers at once: a test run that ran on one green assembler from 28:03 to 44:00 got 0.08 green/s, and `engine` took 16 minutes.
 
 ## Recommended plan for seed 1
 
-- **Base:** the open desert directly east of the iron patch, x -38 to 0, y -25 to 25, clear of trees, rocks and water; the tested layout is above. Every assembler and lab after the first lab goes here, the milestone cell included, not at the shore: a test run that built its science next to the milestone lab at (47.5, -7.5) carried every plate 90 to 100 tiles by hand and spent a quarter of its first hour on collect-and-carry turns, and a second run that built at the base but ended its rows in chests spent the same quarter carrying.
+- **Base:** the open desert directly east of the iron patch, x -38 to 0, y -25 to 25, clear of trees, rocks and water; the tested layout is above, and its green block reaches x 3.5, which is clear too. Every assembler and lab after the first lab goes here, the milestone cell included, not at the shore: a test run that built its science next to the milestone lab at (47.5, -7.5) carried every plate 90 to 100 tiles by hand and spent a quarter of its first hour on collect-and-carry turns, and a second run that built at the base but ended its rows in chests spent the same quarter carrying.
 - **Opening fuel:** the huge rock at (-1.06, -44.69) on the way to the iron, then the west cluster after the first burner pair is running. Together that is about 220 coal and 260 stone for about 10 commands.
 - **Copper:** the copper block and belt above, as soon as `electric-mining-drill` is done. Pick the burner copper pairs up when the block runs.
 - **Power:** the tested shore block at (54.5, -0.5) for the first lab, with the pole line above to the base (chop wood at (48.69, 17.25)). When load passes about 1.5 MW, build the coal-fed block on the coal patch and tie it in.

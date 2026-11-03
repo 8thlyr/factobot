@@ -137,6 +137,8 @@ Grid of 3x3 machines on a 4-tile pitch, inserters in the gaps.
 
 About 30 placements for 0.083 green/s. For the first green research only, a cheaper start: one green assembler fed from one chest of hand-crafted inserters and belts (an inserter takes only what the recipe uses, so one chest serves both).
 
+At size, on belts (tested on seed 1: 0.33 green/s from four AM1 green assemblers, 0.49/s from four AM2; coordinates in seed-1.md): put the cable, circuit, inserter and gear assemblers in the strip between the iron and copper belts, as for red. A long-handed inserter on the iron side lifts the inserter assembler's output over the iron belt onto a feed belt laid right beside it. On the feed belt's far side, a gear assembler and a belt assembler take iron through long-handed inserters that reach over the feed belt to the iron belt, and the belt assembler drops its belts onto the feed belt from that side. Inserters and belts then ride separate lanes, so neither can fill the belt and starve the other. Run the feed belt past the green assemblers and stand each one directly above a lab, with one inserter straight into it, so green never shares a belt or a lane with red. The block has no chest, so nothing needs filling by hand.
+
 ## Fluid ports
 
 Offsets from the center for direction north; rotate (dx, dy) to (-dy, dx) per quarter turn clockwise. The pipe goes on the tile just outside the port.
