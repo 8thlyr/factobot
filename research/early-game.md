@@ -9,7 +9,7 @@ Unless stated otherwise, "L" below is the agent's game-time cost per command (mo
 1. **The opening is bound by action count, not by resources.** The shortest path to milestone 1 (first research with an assembler-made red pack) needs about 130 iron plates, 36 copper plates, a few dozen stone, a little coal and about 77 commands. At L = 10 s, the commands alone take about 13 minutes, while the materials could be hand-mined in under 6 minutes [INFERENCE, section 9]. Batch every command: `mine --count 200`, `insert` 50 coal at once, `take` 100 plates at once. Issue `place`, `insert`, `take` and `craft` while a `mine` job runs, because those commands do not use the body ([protocol](../docs/protocol.md)).
 2. **Mine huge rocks first.** A huge rock takes 6 s by hand (measured 361 ticks) and drops 24 to 50 stone plus 24 to 50 coal, about 74 items. Coal ore takes 2.02 s per item. For coal alone the rock is 12.5 times faster, and counting all items 25 times faster. Every map I generated had a huge rock within 35 to 67 tiles of spawn (section 4).
 3. **2.x gates the early recipes behind trigger techs.** Smelting 50 iron plates unlocks pipe, boiler, steam engine and offshore pump. Smelting 10 copper plates unlocks copper cable, circuits, inserter, lab and small pole. Crafting 1 lab unlocks the red pack recipe. In 1.1 all of these were available from the start, so 1.1 guides skip this step. Smelt copper early; the lab cannot be crafted without circuits.
-4. **Coal limits the burner phase.** A burner drill plus its furnace burns 3.6 coal per minute. One coal drill emptying into a chest nets 12.75 coal per minute, which covers about 3.5 iron or copper pairs. Fill each fuel slot with a whole stack (50 coal, 22 minutes for a drill) so one `insert` lasts a long time.
+4. **Coal limits the burner phase.** A burner drill plus its furnace burns 3.33 coal per minute. One coal drill emptying into a chest nets 12.75 coal per minute, which covers about 3.8 iron or copper pairs. Fill each fuel slot with a whole stack (50 coal, 22 minutes for a drill) so one `insert` lasts a long time.
 5. **A drill-to-furnace pair stalls after 6.7 minutes** if nobody empties it, because the furnace output slot holds 100 plates. At L = 10 s, upkeep costs about 3.6% of the agent's time per pair, so 10 pairs eat about 36% [INFERENCE]. Keep the burner phase small, roughly 8 to 12 pairs, and move to electric drills early.
 6. **Boilers burn coal fast.** At full load (1.8 MW) a boiler burns 27 coal per minute, so one stack lasts 111 s. At early loads (one lab plus one assembler, 135 kW) a stack lasts about 25 minutes. Before load grows, put a chest of coal and a burner inserter in front of each boiler. In 2.x one offshore pump feeds 200 boilers (1:200:400), so never build a second pump for power.
 7. **Move power, not items.** A small pole covers 7.5 tiles per `place`, a belt 1 tile per `place`. Carrying is cheaper still: the 80-slot inventory holds 8000 plates, and `walk` reaches 500 tiles in one command.
@@ -136,7 +136,7 @@ Derived per-pair numbers, for one burner drill on iron or copper feeding one sto
 |---|---|---|
 | Plate output | 0.25/s = 15/min = 900/h | Drill-bound (furnace 0.3125 > 0.25) |
 | Ore per coal in the drill | 6.67 | 0.25 × 4 MJ / 150 kW. The wiki says "about 7". |
-| Coal use | 0.06 coal/s = 3.6/min | Drill 0.0375 + furnace 0.0225 × 0.8 |
+| Coal use | 0.0555 coal/s = 3.33/min | Drill 0.0375 + furnace 0.0225 × 0.8 |
 | Furnace output slot full | 400 s (6.7 min) | 100 plates / 0.25 |
 | Furnace input slot by hand | 50 ore = 160 s of smelting | |
 | Raw cost | 9 iron plates + 10 stone (drill 9 Fe + 5 stone, furnace 5 stone) | Drill recipe: 3 gears + 3 plates + 1 stone furnace ([recipe.lua L807][recipe-bmd]) |
@@ -157,7 +157,7 @@ Burner drill drop point: `vector_to_place_result = {-0.35, -1.3}` ([mining-drill
 | Burner drill on coal → chest | 0.25/s gross, 0.2125/s net (12.75/min) | Refuel 50 coal every 22 min (take from its own chest, then insert: 2 commands) | An iron chest (8 Fe, 32 slots) holds 1600 coal. A wooden chest (2 wood, 16 slots) holds 800. |
 | Coal loop: 2 drills on coal facing each other | 0.425/s while being drained; 0 when full | Zero fuel upkeep. Stores at most 100 coal (50 per fuel slot), then both stall. | Wiki: they fill each other in "slightly less than 3 minutes" ([Burner mining drill](https://wiki.factorio.com/Burner_mining_drill)); from an empty start I compute 50 / 0.2125 ≈ 235 s [INFERENCE]. |
 
-Coal drills per burner pair: 0.2125 / 0.06 ≈ 3.5 pairs per coal drill [INFERENCE]. Zaspar's 2.x human guide runs 20 burners on coal for 24 on iron, copper and stone, because coal also feeds boilers and human refuelling is cheap ([Zaspar's guide][zaspar], "Burner phase").
+Coal drills per burner pair: 0.2125 / 0.0555 ≈ 3.8 pairs per coal drill [INFERENCE]. Zaspar's 2.x human guide runs 20 burners on coal for 24 on iron, copper and stone, because coal also feeds boilers and human refuelling is cheap ([Zaspar's guide][zaspar], "Burner phase").
 
 **Agent:** a coal drill emptying into a chest needs fewer commands than a coal loop. The loop needs a visit every 4 minutes; the chest needs one every 20 minutes or more. Use loops only where you pass by often anyway.
 
@@ -278,7 +278,7 @@ Plus research time: automation is 10 units × 10 s = 100 s on one lab. A second 
 - Hand-mining all 166 ore: 166 × 2.02 = 335 s of body time. Smelting at 3.2 s per plate in 3 furnaces: about 180 s, mostly overlapping the mining.
 - One burner pair placed at time t has produced 0.25 × (T − t) plates by time T. The kit pair placed at 2:00 gives 45 plates by 5:00 and 150 by 12:00.
 - Mining while building: `mine --count 200` on a tile at the patch edge keeps the body busy for 404 s, while `place`, `insert`, `take` and `craft` can still be issued within 10 tiles. Hand-mining is therefore nearly free next to a build site.
-- **Automation beats hand-mining as soon as it is placed**, in iron terms: a pair repays its 9 Fe in 36 s. What limits drills is commands (4 to build, about 1 per 6.7 minutes to empty) and coal (15 to start, 3.6/min to run), not iron.
+- **Automation beats hand-mining as soon as it is placed**, in iron terms: a pair repays its 9 Fe in 36 s. What limits drills is commands (4 to build, about 1 per 6.7 minutes to empty) and coal (15 to start, 3.33/min to run), not iron.
 - Value per command: a pair placed at minute 5 and replaced by electric drills at minute 25 yields 0.25 × 1200 = 300 plates for about 4 build + 3 take + 1 refuel = 8 commands, which is about 37 plates per command. A `mine --count 200` is 1 command for 200 ore, but it ties up the body for 404 s.
 
 ### 9c. Recommended opening (growth variant)

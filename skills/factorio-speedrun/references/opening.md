@@ -8,8 +8,8 @@ The opening is bound by turns and walking, not by resources. In a test run (clau
 
 - You start with 1 burner drill, 1 stone furnace, 8 iron plates, 1 wood.
 - Hand-mining: 2 s per ore. A huge rock: 6 s for about 37 coal and 37 stone. A big rock: 4 s for 20 stone. A tree: 1.1 s for 4 wood.
-- A burner pair (drill into furnace) makes 0.25 plates/s, burns 3.6 coal/min, costs 9 iron and 10 stone, and stalls after 400 s if nobody takes the plates.
-- A coal drill into a chest nets about 13 coal/min, enough for 3.5 burner pairs.
+- A burner pair (drill into furnace) makes 0.25 plates/s, burns 3.33 coal/min, costs 9 iron and 10 stone, and stalls after 400 s if nobody takes the plates.
+- A coal drill into a chest nets about 13 coal/min, enough for 3.8 burner pairs.
 - Trigger technologies: smelting 50 iron plates unlocks pipes, the offshore pump, boiler and steam engine; smelting 10 copper plates unlocks cables, circuits, inserters, labs and small poles; crafting the first lab unlocks the red pack recipe. Apart from the burner inserter and the chest, which you can craft from tick 0, nothing in the power block or the lab can be crafted before these fire.
 - Shopping list to the milestone: lab (36 iron, 15 copper), offshore pump (7 iron), boiler (4 iron, 5 stone), 1 steam engine (31 iron; the second waits until load needs it), burner inserter (3 iron), iron chest (8 iron), 2 small poles (your 1 wood, 1 copper), 10 red packs (20 iron, 10 copper); then for the base cell 16 more small poles (8 wood, 8 copper), 2 assembling machine 1 (44 iron, 9 copper), an inserter and a long-handed inserter (11 iron, 3 copper) and a second lab, plus iron and copper plates for the first machine packs. About 200 iron and 60 copper.
 
@@ -28,7 +28,7 @@ Each line is one or a few commands. Queue crafts the moment their ingredients ex
 9. While `automation` runs (100 s): chop 7 trees near (48.69, 17.25) for 28 wood (56 poles: the line to the base, the line to the copper and the block poles; a test run ran out of poles at 20:15), mine the huge rock at (57.56, 25.00), and take plates on a loop. Then craft 2 `assembling-machine-1`, an `inserter`, a `long-handed-inserter`, a second `lab` and `fac craft small-electric-pole --count 8` (one craft makes 2: 14 poles for the line, 2 for step 10), walk back with `fac walk 49,-3 --wait` (the line's first pole must be in build reach), and lay the pole line to the base: `fac place small-electric-pole 49.5,-11.5 --to -36.5,-11.5 --spacing 7 --wait`.
 10. The milestone cell at the base, the first red cell of seed-1.md's strip with its head lab: gear assembler, gear inserter, red assembler, long-handed inserter, poles (-28.5, -3.5) and (-24.5, -8.5), lab (-26.5, -6.5). Insert iron plates into the gear assembler and copper plates into the red assembler. `fac inspect` each inserter for `not_plugged_in_electric_network` or `no_power` before you walk off. The lab's next research unit uses a machine pack: that is the red milestone. Check with `fac inspect -26.5,-6.5` (status `working`) and `fac research` (progress moving). If wood or poles run short, the tested shore cell in seed-1.md is the fallback.
 
-Coal balance: 11 burner pairs burn about 40 coal/min, 4 coal drills make about 51/min, and the rocks cover the start. The coal chests are about 100 tiles from the iron, so every refuel is a round trip: take all the coal on each pass and give each burner 20 to 30 coal, not 5. If the chests run low, mine more huge rocks before hand-mining coal.
+Coal balance: 11 burner pairs burn about 37 coal/min, 4 coal drills make about 51/min, and the rocks cover the start. The coal chests are about 100 tiles from the iron, so every refuel is a round trip: take all the coal on each pass and give each burner 20 to 30 coal, not 5. If the chests run low, mine more huge rocks before hand-mining coal.
 
 ## Right after the milestone
 
