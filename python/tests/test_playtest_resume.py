@@ -37,8 +37,8 @@ skills = [
     str(path.relative_to(home))
     for path in sorted(home.glob("**/SKILL.md"))
 ]
-print(json.dumps({{"type": "session", "id": "fake-session"}}))
-print(json.dumps({{"type": "system", "subtype": "init", "session_id": "fake-session"}}))
+print(json.dumps({{"type": "session", "id": "omp-session"}}))
+print(json.dumps({{"type": "system", "subtype": "init", "session_id": "claude-session"}}))
 print(json.dumps({{
     "type": "fake",
     "run": run,
@@ -135,6 +135,9 @@ def rocket_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     homes = tmp_path / "tmp"
     homes.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", os.fspath(homes))
+    fac = tmp_path / "fac"
+    fac.touch()
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: fac)
     return out
 
 
@@ -195,7 +198,7 @@ def test_preset_with_a_skill_is_resumed_until_the_rocket_launches(
             assert run["omp_config"] == "bash:\n  autoBackground:\n    enabled: false\n"
     assert "--resume" not in first["argv"]
     resumed = second["argv"]
-    assert resumed[resumed.index("--resume") + 1] == "fake-session"
+    assert resumed[resumed.index("--resume") + 1] == f"{preset}-session"
     message = "The rocket has not launched yet. Keep playing."
     if preset == "omp":
         assert resumed[-1] == message
@@ -278,8 +281,8 @@ def test_a_stop_ends_the_run_without_a_resume(
 ) -> None:
     out = rocket_world
     monkeypatch.setattr(RocketWorld, "launch_at_run", None)
-    # Quits 2 s after it starts; the signal comes while it is still running.
-    agent = fake_agent(tmp_path, "quitter", play_from=99, quit_after=2)
+    # Plays on (sleeps) until the signal stops it.
+    agent = fake_agent(tmp_path, "player", play_from=1)
     stop = threading.Event()
 
     def signal_once_started() -> None:
@@ -301,9 +304,88 @@ def test_a_stop_ends_the_run_without_a_resume(
 
     assert summary["stopped"] is True
     assert not summary["timed_out"]
+    assert summary["exit_code"] is None
     assert summary["resumes"] == []
     assert len(fake_runs(out)) == 1
     assert json.loads((out / "summary.json").read_text())["stopped"] is True
+
+
+def test_a_stop_while_the_resumed_agent_starts_keeps_the_earlier_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rocket_world: Path
+) -> None:
+    out = rocket_world
+    monkeypatch.setattr(RocketWorld, "launch_at_run", None)
+    agent = fake_agent(tmp_path, "quitter", play_from=99)
+    stop = threading.Event()
+    real_start = playtest.sandbox.start
+    starts = 0
+
+    # The stop signal reaches the sandbox as it starts the resumed agent, which
+    # makes the start fail.
+    def start(*args: Any, **kwargs: Any) -> Any:
+        nonlocal starts
+        starts += 1
+        if starts == 2:
+            stop.set()
+            raise RuntimeError("bwrap failed: killed")
+        return real_start(*args, **kwargs)
+
+    monkeypatch.setattr(playtest.sandbox, "start", start)
+    summary = playtest.run_playtest(
+        "Launch a rocket.",
+        out,
+        command=[os.fspath(agent), "{prompt}"],
+        seed=1,
+        camera=False,
+        timeout=120,
+        until="rocket",
+        stop=stop,
+    )
+
+    assert summary["stopped"] is True
+    assert len(summary["resumes"]) == 1
+    assert summary["fac_calls"] == 3
+    assert summary["fac_errors"] == 1
+    assert summary["methods"] == ["observe", "walk"]
+    assert summary["response_bytes"]["total"] == 89
+
+
+def test_a_claude_login_refreshed_during_the_run_goes_back_to_the_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rocket_world: Path
+) -> None:
+    given = {"accessToken": "a1", "refreshToken": "r1", "expiresAt": 1000, "scopes": ["x"]}
+    host_home = tmp_path / "host-home"
+    (host_home / ".claude").mkdir(parents=True)
+    host_file = host_home / ".claude" / ".credentials.json"
+    host_file.write_text(json.dumps({"claudeAiOauth": given}))
+    monkeypatch.setenv("HOME", os.fspath(host_home))
+    # Claude Code refreshing its login inside the sandbox, then quitting.
+    claude = tmp_path / "bin" / "claude"
+    claude.parent.mkdir()
+    claude.write_text(
+        "#!/usr/bin/python3\nimport json, pathlib\n"
+        'path = pathlib.Path.home() / ".claude/.credentials.json"\n'
+        'login = json.loads(path.read_text())["claudeAiOauth"]\n'
+        'login.update(accessToken="a2", refreshToken="r2", expiresAt=2000)\n'
+        'path.write_text(json.dumps({"claudeAiOauth": login}))\n'
+    )
+    claude.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{claude.parent}:{os.environ['PATH']}")
+
+    summary = playtest.run_playtest(
+        "Launch a rocket.",
+        rocket_world,
+        agent="claude",
+        model="opus",
+        seed=1,
+        camera=False,
+        timeout=120,
+    )
+
+    assert summary["exit_code"] == 0
+    assert json.loads(host_file.read_text()) == {
+        "claudeAiOauth": {**given, "accessToken": "a2", "refreshToken": "r2", "expiresAt": 2000}
+    }
 
 
 class LuaMilestoneWorld:

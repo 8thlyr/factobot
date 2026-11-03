@@ -104,8 +104,6 @@ OMP_FLAGS = [
     "yolo",
 ]
 
-# Seconds the agent gets to exit after SIGTERM before it is killed.
-AGENT_STOP_GRACE = 10.0
 # Seconds to wait for the runner's own stop signal once the agent or the daemon
 # has gone from one: systemd and a closed terminal signal every process of the
 # run, in no set order.
@@ -141,7 +139,16 @@ def _set_on_signals(stop: threading.Event, signums: tuple[signal.Signals, ...]) 
     so a second signal whose handler set `stop` again while the first still
     held that lock would block forever. The first call swaps in a no-op before
     it takes the lock, and the main thread only ever calls `is_set()`.
+
+    A SIGHUP or SIGINT the runner was started ignoring (by `nohup`, say) stays
+    ignored.
     """
+    signums = tuple(
+        signum
+        for signum in signums
+        if signum not in (signal.SIGHUP, signal.SIGINT)
+        or signal.getsignal(signum) is not signal.SIG_IGN
+    )
 
     def arm_interrupt(*_: object) -> None:
         signal.signal(signal.SIGINT, signal.default_int_handler)
@@ -381,11 +388,11 @@ def run_playtest(
     """
     if not Path(sandbox.BWRAP).exists():
         raise SystemExit(f"playtests run agents in bubblewrap; install it ({sandbox.BWRAP})")
+    for tool in (sandbox.SLIRP4NETNS, sandbox.NSENTER, sandbox.IP):
+        if not Path(tool).exists():
+            raise SystemExit(f"the sandbox's network needs {tool}; install it")
     if command and skills:
         raise SystemExit("--skill installs skills for the claude and omp presets only")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    # agentview orders runs by this file's mtime: when the run started.
-    (out_dir / "started").touch()
     # The agent's home lives outside the run directory, which the agent must
     # not see, and is deleted afterwards because it holds a copy of the
     # harness's login.
@@ -405,6 +412,16 @@ def run_playtest(
             harness = omp_harness(prompt, model or DEFAULT_MODEL, home, skills)
         else:
             raise SystemExit(f"no agent preset named {agent!r}; give a command after -- instead")
+        # The host addresses the sandbox may reach (omp's auth broker) are let
+        # through with nftables; fail now, before the world boots.
+        if harness.allow and not Path(sandbox.NFT).exists():
+            raise SystemExit(
+                f"{harness.name} needs nftables in the sandbox; install it ({sandbox.NFT})"
+            )
+        # After the harness, so a missing login leaves no run directory behind.
+        out_dir.mkdir(parents=True, exist_ok=True)
+        # agentview orders runs by this file's mtime: when the run started.
+        (out_dir / "started").touch()
         summary = _run(
             harness,
             task,
@@ -538,8 +555,15 @@ def _run(
                     stopped = _stop_within(stop, STOP_SIGNAL_GRACE if killed else 0.0)
                     if exit_code is None or reached is not None or until is None or stopped:
                         break
-                    # The agent quit on its own, maybe right after reaching the milestone.
-                    now = progress.poll()
+                    # The agent quit on its own, maybe right after reaching the milestone,
+                    # or died of a stop signal that also has the daemon saving.
+                    try:
+                        now = progress.poll()
+                    except (OSError, FactobotError):
+                        if not _stop_within(stop, STOP_SIGNAL_GRACE):
+                            raise
+                        stopped = True
+                        break
                     reached = _milestone_tick(now, until)
                     if reached is not None:
                         break
@@ -576,25 +600,32 @@ def _run(
                     )
                     command = harness.resume(_events(transcript), _continuation(until))
             finally:
-                harness.finish()
+                # A cleanup failure must neither lose the summary nor hide an error
+                # the loop raised.
+                try:
+                    harness.finish()
+                except Exception as err:
+                    print(f"harness cleanup failed: {err}", file=sys.stderr, flush=True)
+                # Also when the loop raised, as a stop during a resumed agent's
+                # sandbox start does: the agents before it made calls.
+                agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
             try:
                 milestones = progress.poll()
             except (OSError, FactobotError):
                 # Stopped by a signal the daemon got too, so it is saving or gone:
                 # the last poll stands.
-                if not stopped:
+                if not stopped and not _stop_within(stop, STOP_SIGNAL_GRACE):
                     raise
+                stopped = True
                 milestones = progress.milestones
-            agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
     except (OSError, FactobotError, RuntimeError):
-        # systemctl stop signals the daemon too, so a stop during world boot can
-        # make start_world (RuntimeError: the daemon exited before it was ready)
-        # or the first reads of the world fail before it ever answered them. Later
-        # failures are handled above.
-        if progress is not None or not _stop_within(stop, STOP_SIGNAL_GRACE):
+        # systemctl stop and Ctrl-C signal the daemon and the sandbox too, so a stop
+        # can make start_world (RuntimeError: the daemon exited before it was
+        # ready), the first reads of the world or the sandbox's start fail.
+        if not _stop_within(stop, STOP_SIGNAL_GRACE):
             raise
         stopped = True
-        milestones = start
+        milestones = progress.milestones if progress is not None else start
 
     turns, cost, final_answer = _harness_report(harness.name, _events(transcript))
     return {
@@ -663,9 +694,9 @@ def _supervise(
         allow=harness.allow,
     ) as agent:
         # Stop the agent however the loop ends, including when a harness call raises,
-        # so a dead daemon never leaves an agent running unattended. bwrap's
-        # --die-with-parent and its own PID namespace take the agent's
-        # children down with it.
+        # so a dead daemon never leaves an agent running unattended. `agent` is
+        # bwrap, whose --die-with-parent and PID namespace kill the agent and its
+        # children at once, so a SIGTERM would give the harness no grace anyway.
         try:
             while True:
                 try:
@@ -688,12 +719,8 @@ def _supervise(
                     return None, reached
         finally:
             if agent.poll() is None:
-                agent.terminate()
-                try:
-                    agent.wait(timeout=AGENT_STOP_GRACE)
-                except subprocess.TimeoutExpired:
-                    agent.kill()
-                    agent.wait()
+                agent.kill()
+                agent.wait()
 
 
 # The player force's researched technologies, with the tick they were read at.
@@ -914,10 +941,15 @@ def _return_refreshed_login(host_file: Path, given: dict[str, Any], home: Path) 
 
 
 def _read_without_symlinks(root: Path, *parts: str, limit: int = 1 << 20) -> str | None:
-    """The text of the regular file `root/parts...`, or None if any part is a symlink or missing."""
+    """The text of the regular file `root/parts...`, or None if any part is a symlink,
+    missing or unreadable."""
     # O_NONBLOCK so a FIFO in place of the file cannot hang the harness.
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-    fd = os.open(root, flags | os.O_DIRECTORY)
+    try:
+        # The agent owns its home and may have made it unreadable.
+        fd = os.open(root, flags | os.O_DIRECTORY)
+    except OSError:
+        return None
     try:
         for i, part in enumerate(parts):
             last = i == len(parts) - 1

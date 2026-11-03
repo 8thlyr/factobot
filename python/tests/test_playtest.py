@@ -45,6 +45,15 @@ def processes_named(name: str) -> list[int]:
     return found
 
 
+def assert_gone(name: str) -> None:
+    """Wait up to 5 s for every process named `name` to end: the kernel kills the
+    rest of the sandbox's PID namespace only after bwrap is gone."""
+    deadline = time.monotonic() + 5
+    while processes_named(name):
+        assert time.monotonic() < deadline, f"{name} is still running"
+        time.sleep(0.05)
+
+
 class BrokenWorld:
     """A world whose daemon dies once the agent is running."""
 
@@ -73,14 +82,12 @@ class BrokenWorld:
         return []
 
 
-@pytest.mark.parametrize("ignores_sigterm", [False, True], ids=["terminated", "killed"])
 def test_agent_is_stopped_and_home_removed_when_harness_call_raises(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ignores_sigterm: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     agent_name = f"factobot-test-agent-{uuid.uuid4().hex}"
     agent = tmp_path / "agent"
-    trap = "trap '' TERM\n" if ignores_sigterm else ""
-    agent.write_text(f"#!/bin/bash\n{trap}exec -a {agent_name} sleep 600\n")
+    agent.write_text(f"#!/bin/bash\nexec -a {agent_name} sleep 600\n")
     agent.chmod(0o755)
 
     homes = tmp_path / "tmp"
@@ -89,7 +96,6 @@ def test_agent_is_stopped_and_home_removed_when_harness_call_raises(
     fac = tmp_path / "fac"
     fac.touch()
     monkeypatch.setattr(playtest, "find_agent_fac", lambda: fac)
-    monkeypatch.setattr(playtest, "AGENT_STOP_GRACE", 0.5)
     socket_dir = tmp_path / "socket"
     socket_dir.mkdir()
 
@@ -110,7 +116,7 @@ def test_agent_is_stopped_and_home_removed_when_harness_call_raises(
             until="automation-science-pack",
         )
 
-    assert processes_named(agent_name) == []
+    assert_gone(agent_name)
     assert list(homes.iterdir()) == []
 
 
@@ -301,6 +307,62 @@ def test_world_that_fails_to_boot_after_a_stop_still_writes_the_summary(
     assert summary["research"] == []
 
 
+class StoppingWorld(FreshWorld):
+    """A fresh map whose daemon gets the stop signal once the agent has run:
+    it is saving, so every poll after the first fails."""
+
+    def __init__(self, socket: Path, stop: threading.Event) -> None:
+        super().__init__(socket)
+        self.stop = stop
+        self.reads = 0
+
+    def milestones(self) -> dict[str, Any]:
+        self.reads += 1
+        if self.reads > 1:
+            self.stop.set()
+            raise ConnectionError("daemon closed the connection")
+        pack = {"name": "automation-science-pack", "made_by_hand": 0, "made_by_machine": 0}
+        return {"tick": 0, "packs": [{**pack, "used_by_labs": 0}]}
+
+
+@pytest.mark.parametrize("until", ["automation-science-pack", None])
+def test_a_stop_that_ends_the_agent_first_still_writes_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, until: str | None
+) -> None:
+    """bwrap passes on the agent's death by SIGTERM as exit 143 before the runner's
+    own handler has run, while the daemon, signalled too, is saving."""
+    agent = tmp_path / "agent"
+    agent.write_text("#!/bin/sh\nexit 143\n")
+    agent.chmod(0o755)
+    (tmp_path / "fac").touch()
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: tmp_path / "fac")
+    monkeypatch.setattr(playtest, "STOP_SIGNAL_GRACE", 0.1)
+    stop = threading.Event()
+
+    @contextmanager
+    def start_world(**_: Any) -> Iterator[StoppingWorld]:
+        yield StoppingWorld(tmp_path / "agent.sock", stop)
+
+    monkeypatch.setattr(playtest, "start_world", start_world)
+
+    summary = playtest.run_playtest(
+        "task",
+        tmp_path / "out",
+        command=[os.fspath(agent), "{prompt}"],
+        seed=1,
+        camera=False,
+        timeout=60,
+        until=until,
+        stop=stop,
+    )
+
+    assert json.loads((tmp_path / "out" / "summary.json").read_text()) == summary
+    assert summary["exit_code"] == 143
+    assert summary["stopped"] is True
+    assert summary["resumes"] == []
+    assert summary["end_tick"] == 0
+
+
 class RebuildingWorld(FreshWorld):
     """A fresh map while `cargo build` replaces fac-agent: on every poll after the first."""
 
@@ -349,6 +411,46 @@ def test_a_resumed_agent_keeps_the_fac_the_run_started_with(
     assert len(summary["resumes"]) == 1
     transcript = (tmp_path / "out" / "transcript.jsonl").read_text()
     assert transcript.splitlines() == ["old build", "old build"]
+
+
+def test_a_failed_cleanup_still_writes_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    agent = tmp_path / "agent"
+    agent.write_text("#!/bin/sh\nexit 0\n")
+    agent.chmod(0o755)
+    (tmp_path / "fac").touch()
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: tmp_path / "fac")
+
+    @contextmanager
+    def start_world(**_: Any) -> Iterator[FreshWorld]:
+        yield FreshWorld(tmp_path / "agent.sock")
+
+    monkeypatch.setattr(playtest, "start_world", start_world)
+    custom_harness = playtest.custom_harness
+
+    def failing_finish() -> None:
+        raise OSError("host credentials vanished")
+
+    def harness(*args: Any, **kwargs: Any) -> playtest.Harness:
+        found = custom_harness(*args, **kwargs)
+        found.finish = failing_finish
+        return found
+
+    monkeypatch.setattr(playtest, "custom_harness", harness)
+
+    summary = playtest.run_playtest(
+        "task",
+        tmp_path / "out",
+        command=[os.fspath(agent), "{prompt}"],
+        seed=1,
+        camera=False,
+        timeout=60,
+    )
+
+    assert summary["exit_code"] == 0
+    assert json.loads((tmp_path / "out" / "summary.json").read_text()) == summary
+    assert "harness cleanup failed: host credentials vanished" in capsys.readouterr().err
 
 
 def in_a_terminal() -> None:
@@ -432,7 +534,7 @@ def test_a_signal_stops_the_agent_then_saves_the_world(tmp_path: Path, how: str)
             os.write(terminal, b"\x03")
         assert runner.wait(timeout=120) == 1
 
-    assert processes_named(agent_name) == []
+    assert_gone(agent_name)
     summary = json.loads((out / "summary.json").read_text())
     assert summary["stopped"] is True
     assert summary["timed_out"] is False
@@ -460,6 +562,18 @@ def test_summary_is_written_when_the_daemon_got_the_stop_signal_first(tmp_path: 
     assert summary["timed_out"] is False
     assert summary["end_tick"] >= summary["start_tick"]
     assert (out / "world" / "save.zip").exists()
+
+
+def test_a_hangup_ignored_under_nohup_stays_ignored() -> None:
+    saved = {signum: signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGHUP)}
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        playtest._set_on_signals(threading.Event(), (signal.SIGTERM, signal.SIGHUP))
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+        assert callable(signal.getsignal(signal.SIGTERM))
+    finally:
+        for signum, handler in saved.items():
+            signal.signal(signum, handler)
 
 
 @pytest.mark.live
@@ -494,22 +608,44 @@ GIVEN = {
 }
 
 
-def return_login(tmp_path: Path, sandbox_login: Any, *, link: bool = False) -> dict[str, Any]:
-    """The host's credentials file after the agent left `sandbox_login` in its home."""
+def return_login(
+    tmp_path: Path, sandbox_login: Any, *, how: str = "file", host_login: Any = GIVEN
+) -> dict[str, Any]:
+    """The host's credentials file, which holds `host_login` when the run ends, after
+    the agent left `sandbox_login` in its home, written there as `how` says."""
     host_file = tmp_path / "host" / ".credentials.json"
     host_file.parent.mkdir()
-    host_file.write_text(json.dumps({"claudeAiOauth": GIVEN, "other": 1}))
+    host_file.write_text(json.dumps({"claudeAiOauth": host_login, "other": 1}))
     home = tmp_path / "home"
-    (home / ".claude").mkdir(parents=True)
+    home.mkdir()
+    text = json.dumps({"claudeAiOauth": sandbox_login})
+    if how == "symlinked-dir":
+        # The agent points its .claude directory at one elsewhere on the host.
+        (tmp_path / "elsewhere").mkdir()
+        (home / ".claude").symlink_to(tmp_path / "elsewhere")
+    else:
+        (home / ".claude").mkdir()
     sandbox_file = home / ".claude" / ".credentials.json"
-    if link:
+    if how == "symlink":
         # The agent points its credentials at a host file it hopes holds another login.
         target = tmp_path / "elsewhere.json"
-        target.write_text(json.dumps({"claudeAiOauth": sandbox_login}))
+        target.write_text(text)
         sandbox_file.symlink_to(target)
+    elif how == "fifo":
+        # Read without O_NONBLOCK, a FIFO would hang the runner.
+        os.mkfifo(sandbox_file)
+    elif how == "too-big":
+        sandbox_file.write_text(text + " " * (1 << 20))
+    elif how == "unparseable":
+        sandbox_file.write_text(text[:-1])
     else:
-        sandbox_file.write_text(json.dumps({"claudeAiOauth": sandbox_login}))
-    playtest._return_refreshed_login(host_file, GIVEN, home)
+        sandbox_file.write_text(text)
+    if how == "unreadable-home":
+        home.chmod(0)
+    try:
+        playtest._return_refreshed_login(host_file, GIVEN, home)
+    finally:
+        home.chmod(0o700)
     return json.loads(host_file.read_text())
 
 
@@ -532,21 +668,46 @@ REFRESH = {**GIVEN, "accessToken": "a2", "refreshToken": "r2", "expiresAt": 2000
 
 
 @pytest.mark.parametrize(
-    ("sandbox_login", "link"),
+    ("sandbox_login", "how"),
     [
-        ("garbage-from-agent", False),
-        ({**REFRESH, "accessToken": 5}, False),
-        ({**REFRESH, "refreshToken": ""}, False),
-        ({**REFRESH, "expiresAt": 1000}, False),
-        (REFRESH, True),
+        ("garbage-from-agent", "file"),
+        ({**REFRESH, "accessToken": 5}, "file"),
+        ({**REFRESH, "refreshToken": ""}, "file"),
+        ({**REFRESH, "expiresAt": 1000}, "file"),
+        (REFRESH, "symlink"),
+        (REFRESH, "symlinked-dir"),
+        (REFRESH, "fifo"),
+        (REFRESH, "too-big"),
+        (REFRESH, "unparseable"),
+        (REFRESH, "unreadable-home"),
     ],
-    ids=["not-a-login", "wrong-type", "empty-token", "not-newer", "symlink"],
+    ids=[
+        "not-a-login",
+        "wrong-type",
+        "empty-token",
+        "not-newer",
+        "symlink",
+        "symlinked-dir",
+        "fifo",
+        "too-big",
+        "unparseable",
+        "unreadable-home",
+    ],
 )
 def test_agent_cannot_plant_a_login_on_the_host(
-    tmp_path: Path, sandbox_login: Any, link: bool
+    tmp_path: Path, sandbox_login: Any, how: str
 ) -> None:
-    host = return_login(tmp_path, sandbox_login, link=link)
+    host = return_login(tmp_path, sandbox_login, how=how)
     assert host == {"claudeAiOauth": GIVEN, "other": 1}
+
+
+def test_a_login_the_host_refreshed_meanwhile_is_kept(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    host_refresh = {**GIVEN, "accessToken": "a3", "refreshToken": "r3", "expiresAt": 3000}
+    host = return_login(tmp_path, REFRESH, host_login=host_refresh)
+    assert host == {"claudeAiOauth": host_refresh, "other": 1}
+    assert "kept the host's" in capsys.readouterr().err
 
 
 def test_resumed_claude_session_cost_is_not_counted_twice() -> None:

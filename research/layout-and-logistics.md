@@ -38,12 +38,12 @@ Research date: 2026-11-02. Audience: an agent that builds one entity per `place`
 ## 1. Top takeaways, ranked by estimated time saved `[INFERENCE: ranking]`
 
 1. **Build each cell from one standing spot.** Build reach and interact reach are both 10 tiles (`build_distance = 10`, `reach_distance = 10`, FD character). Every layout in section 9 fits inside a 20x20 square around one standing point. One `walk` followed by 10 to 30 `place` calls costs far fewer agent turns than walking between placements. Running speed is 0.15 tiles/tick (9 tiles/s, FD), so 100 tiles of walking cost about 11 s of game time.
-2. **Prefer direct insertion and chest buffers to belts.** Each machine-to-machine hop is one inserter, while a belt needs one `place` per tile plus inserters at both ends. A wooden chest holds 16 stacks, which is 1,600 plates or 800 ore or coal (FD `inventory_size = 16`; plate stack 100, ore stack 50). One `insert` call fills it. Speedrunners use direct insertion for purple science and their "mixed" circuit/LDS build (Zaspar).
+2. **Prefer direct insertion inside a cell.** Each machine-to-machine hop is one inserter. A belt between cells costs one `place --to` call per straight run (decision 52), plus its walking time and inserters at both ends. A wooden chest holds 16 stacks, which is 1,600 plates or 800 ore or coal (FD `inventory_size = 16`; plate stack 100, ore stack 50). One `insert` call fills it, but a chest buffer costs a `take` and an `insert` on every visit, where a belt keeps carrying. Speedrunners use direct insertion for purple science and their "mixed" circuit/LDS build (Zaspar).
 3. **Point drills straight into furnaces.** Burner and electric drills drop into the entity on their output tile, so no ore belt or ore inserter is needed. This is the speedrun burner phase: 14 iron, 6 copper, 4 stone and 20 coal burner drills, "with the furnaces on the outside (so inserters can grab from them)" (Zaspar).
 4. **Get steam power right the first time and check it with `inspect pipes_to`.** One boiler feeds 2 engines (1.8 MW). One offshore pump feeds 200 boilers. `fac` rejects a misplaced pump and names the nearest spot that fits. Layout F gives tested coordinates.
 5. **Run an `inspect` sweep straight after building.** Look at `status`, `drops_into` or `drops_at`, `pipes_to` and `fluids`. A wrong inserter direction or a pole gap costs one `rotate` or `place` when caught at build time. Caught later, it costs minutes of stalled production. Section 8 maps each mistake to the field that reveals it.
 6. **Batch refuelling with the numbers in section 5.** 50 coal lasts a stone furnace 37 min, a burner drill 22 min, and a boiler 111 s at full load.
-7. **Avoid underground belts in fac for now.** `place` calls `create_entity` without a belt `type`, and the API defaults `type` to `"input"` ([LuaSurface.create_entity](https://lua-api.factorio.com/latest/classes/LuaSurface.html)). Every underground belt the agent places is therefore an entrance. Whether `rotate` turns one into an exit is UNVERIFIED. Underground pipes work, because their ports depend only on direction (see section 6.2).
+7. **Place underground belts one end at a time.** `fac place underground-belt X,Y --direction D` places the entrance, and the same with `--belt-type output` places the exit; both face the way items travel, with at most 4 tiles between them for yellow (decision 49). `place --to` rejects underground belts, so each end is its own `place`. Underground pipes work, because their ports depend only on direction (see section 6.2).
 
 ---
 
@@ -117,7 +117,7 @@ Rotation and extension speeds are from FD. Cycle times and throughput are the wi
 - **Burner inserters** run on fuel and refuel themselves from fuel they pick up (FA Inserters). Electric inserters stop during a blackout, so the inserter feeding a boiler should be a burner inserter. A whole grid can't restart if every boiler feeder is electric ([wiki Boiler](https://wiki.factorio.com/Boiler)).
 - **Long-handed inserters** reach 2 tiles and skip the adjacent tile. Use them to take from a second belt, or to reach over a pole or belt (FA Inserters).
 
-**Application.** The yellow inserter's 0.86 items/s is enough for every early assembler: a red-science assembler 1 needs 0.1 gears/s and 0.1 copper/s. A furnace needs 0.3125 ore/s. Its real limit is the last inserter of a belt line that empties into a chest (layout C).
+**Application.** The yellow inserter's 0.86 items/s is enough for a science assembler's own inputs: a red-science assembler 1 needs 0.1 gears/s and 0.1 copper/s. A furnace needs 0.3125 ore/s. It is not enough for a shared gear or circuit assembler: an assembler 1 on gears can use 2 iron/s and one on circuits 3 cable/s, so one yellow inserter caps it at 0.43 gears/s or 0.29 circuits/s. Feed those through several input inserters or a fast inserter. The other limit is the last inserter of a belt line that empties into a chest (layout C).
 
 ---
 
@@ -311,7 +311,7 @@ The offshore pump needs no power (energy source `void`, FD).
 | Belt runs the wrong way | Items pile at the start | `inspect` the belt `direction` | `rotate` (twice for a reversal). Rotating picks up the items on that tile |
 | Burner inserter on a boiler starved | Grid dies and can't restart | Burner inserter `burning` empty | Put a coal in the inserter too; it refuels from what it carries |
 | Electric inserter feeding the boilers | Blackout never recovers | Any boiler feeder that is not a burner inserter | Use a burner inserter for at least one boiler (wiki Boiler) |
-| Underground belt pair not linked (fac) | Items stop at the entry | Both pieces show as entrances (`create_entity` defaults to `"input"`) | Avoid underground belts, or test whether `rotate` flips one into an exit (UNVERIFIED) |
+| Underground belt pair not linked | Items stop at the entry | `inspect` on each end: `underground` should be `input` on the entrance and `output` on the exit, both facing the way items travel, and `paired_with` names the other end | Mine the wrong end and place it again with the right `--belt-type` or `--direction`, within 4 tiles for yellow |
 
 **A sweep after each build costs one `inspect` per key entity:** every drill, every inserter that bridges machines, the boiler, and one consumer at the far end of each pole chain. Zaspar's "General hint: Take the time to double and triple check every setup before moving on" applies even more when each fix costs an agent turn.
 
@@ -334,7 +334,7 @@ B = burner-mining-drill at (2, 0) facing west  -> drops at (0.7, 0.35), inside A
 ```
 
 - 2 placements, plus 2 `insert` of a few coal each to start.
-- Net output is about 0.43 coal/s, which accumulates in the two fuel slots. They fill up (100 coal) in just under 3 minutes ([wiki Burner mining drill](https://wiki.factorio.com/Burner_mining_drill)), and then both stop.
+- Net output is about 0.43 coal/s, which accumulates in the two fuel slots. They fill up (100 coal) from empty in about 4 minutes (50 / 0.2125 = 235 s per drill; the [wiki](https://wiki.factorio.com/Burner_mining_drill)'s "just under 3 minutes" disagrees), and then both stop.
 - The agent collects with `take` item `coal` from each drill. `take` with an item name reads any inventory (`protocol.md`).
 - Agent note: useful as a coal pickup point visited every few minutes. For steady coal, point a coal drill into a wooden chest (800-coal buffer) and refuel the drill by hand every 22 min.
 
@@ -350,7 +350,7 @@ dy\dx  -1  0 | 1  2
 
 - Per pair: 2 placements, plus coal into both. The drill gives 0.25 ore/s and the furnace keeps up (0.3125/s).
 - Collect plates by `take` on each furnace, at most 100 plates per furnace, which takes 400 s to fill.
-- Agent note: this is the speedrun opening (Zaspar: 14 iron, 6 copper, 4 stone burners). Keep the furnaces on the outer edge of the patch so a later inserter or belt can reach them. Mirror a second column at x = 6 facing west into furnaces at x = 4.
+- Agent note: this is the speedrun opening (Zaspar: 14 iron, 6 copper, 4 stone burners). Keep the furnaces on the outer edge of the patch so a later inserter or belt can reach them. Add a second column 4 tiles west (drills at x = -4 facing east into furnaces at x = -2), as seed-1.md has it.
 
 ### C. Electric drill -> stone furnace -> inserter -> belt -> chest (n cells)
 
@@ -391,17 +391,17 @@ Shared entities:
 ### C2. Two drill rows on one belt (ore to a smelter elsewhere)
 
 ```
-dy\dx  -1  0  1  2  3  4  5  6  7  8
- -2.5   N  N  N  N  N  N  .  N  N  N ...   N = drill facing south, centers (7q+0.5, -1.5), (7q+3.5, -1.5)
- -1.5   N  N  N  N  N  N  p  N  N  N       p = small pole (7q+5.5, -1.5)
- -0.5   N  N  N  N  N  N  .  N  N  N
-  0.5   >  >  >  >  >  >  >  >  >  > ...   belt, east (north row fills left lane, south row fills right lane)
-  1.5   S  S  S  S  S  S  .  S  S  S
-  2.5   S  S  S  S  S  S  p  S  S  S       S = drill facing north, centers (7q+0.5, 2.5), (7q+3.5, 2.5); p = (7q+5.5, 2.5)
-  3.5   S  S  S  S  S  S  .  S  S  S
+dy\dx  -2 -1  0  1  2  3  4  5  6  7  8
+ -2.5   .  N  N  N  N  N  N  .  N  N  N ...   N = drill facing south, centers (7q+0.5, -1.5), (7q+3.5, -1.5)
+ -1.5   p  N  N  N  N  N  N  p  N  N  N       p = small pole (7q-1.5, -1.5) from q = 0
+ -0.5   .  N  N  N  N  N  N  .  N  N  N
+  0.5   .  >  >  >  >  >  >  >  >  >  > ...   belt, east (north row fills left lane, south row fills right lane)
+  1.5   .  S  S  S  S  S  S  .  S  S  S
+  2.5   p  S  S  S  S  S  S  p  S  S  S       S = drill facing north, centers (7q+0.5, 2.5), (7q+3.5, 2.5); p = (7q-1.5, 2.5)
+  3.5   .  S  S  S  S  S  S  .  S  S  S
 ```
 
-- Drills go in pairs, then one pole column. Drill centers are at x = 7q + 0.5 and 7q + 3.5, with small poles at x = 7q + 5.5 in both rows (7 apart, within 7.5 reach). Each pole covers x 7q+3..7q+8, so it overlaps the drill on each side of its gap.
+- Drills go in pairs, then one pole column. Drill centers are at x = 7q + 0.5 and 7q + 3.5, with small poles at x = 7q - 1.5 in both rows from q = 0, so one pole column stands before the first pair and then one in every gap (7 apart, within 7.5 reach). Each pole covers x 7q-4..7q+1, so it overlaps the drill on each side of its column, and the first column powers the first drill.
 - 30 drills fill a yellow belt.
 - Agent note: 3 placements per 2 tiles of belt per drill pair. Worth it only for a dedicated smelting column.
 
@@ -432,7 +432,7 @@ dy\dx    0   1   2   3   4   5   6   7   8   9  10
 - 11 placements, 2 `set_recipe`, 2 chest fills.
 - Output: 0.1 red/s (6/min). That matches one lab on a 10 s research unit (automation is 10 units x 10 s).
 - One wooden chest of 1,600 copper lasts 4.4 h. One of 1,600 iron lasts 2.2 h at 0.2 iron/s `[INFERENCE]`.
-- To scale, chain a second lab with inserter (11.5, 3.5) west and lab (13.5, 3.5), plus pole (11.5, 1.5). Or hang a second red assembler on the gear assembler's free south side: inserter (1.5, 5.5) north, red at (1.5, 7.5), with its copper chest on that assembler's west.
+- To scale, chain a second lab with inserter (11.5, 3.5) west and lab (13.5, 3.5), plus pole (11.5, 1.5). For a second red assembler, build a second cell like this one beside it, with its own chests, poles and lab.
 - Agent note: no belts at all. The milestone needs assembler-made packs only, so this cell is enough to score red.
 
 ### E. Green science direct-insertion block
@@ -482,7 +482,7 @@ dy\dx  0  1  2  3  4  5  6  7  8  9 10 11 12
 | P | small-electric-pole | (3.5, -0.5), (3.5, 3.5), (7.5, 3.5), (7.5, 7.5), (11.5, 7.5), (7.5, 11.5) | all 4 apart |
 
 - About 30 placements, 6 `set_recipe`, 5 chest fills.
-- Output: 0.083 green/s (5/min). The same block can feed up to 12 green assemblers along the S row, but each extra one needs its own feed path `[INFERENCE: FA ratio]`.
+- Output: 0.083 green/s (5/min). As drawn, the block supports about 3 green assemblers: G's one iron inserter gives 0.43 gears/s and the one cable inserter K to E gives 0.29 circuits/s, and a pack takes 1.5 gears and 1 circuit, so both cap near 0.29 packs/s. 12 green assemblers (the FA ratio) need about 4 times the input inserters, or fast inserters, and a feed path per assembler `[INFERENCE: recipe arithmetic]`.
 - Iron per green pack: 5.5 plates (2 gear + 1 for the inserter, 1 circuit, 1.5 for the belt), so 0.46 iron/s. Copper: 1.5 plates per pack `[INFERENCE: recipe arithmetic]`.
 - **Fewer-action alternative for the milestone.** One green assembler, one chest and 2 inserters plus a pole, about 5 placements. Keep the chest stocked with hand-crafted inserters and belts; the auto-filtering inserter pulls both from one chest.
   - Hand-crafting costs about 2.25 s per inserter and 0.5 s per belt, so about 2.75 s of queue per pack `[INFERENCE: FD recipe times]`.
@@ -546,11 +546,11 @@ dy\dx  -2 -1  0  1  2  3  4  5  6  7  8
 - **Crude in** through input box 2, tile (cx+1, cy+3): (1.5, 3.5) and (6.5, 3.5). **Petroleum out** through output box 3, tile (cx+2, cy-3): (2.5, -2.5) and (7.5, -2.5).
 - Both headers run one row further out, so no pipe touches an unused port. That keeps the switch to advanced oil (water into box 1, heavy and light out of boxes 1 and 2) from mixing fluids `[INFERENCE: precaution; behaviour of pipes on unused ports not tested]`.
 - **Plastic plant** faces south, so its inputs sit on its south side. Rotated 180°, input box 1 is at (+1, +1) facing south, pipe tile (cx+1, cy+2) = (5.5, -4.5).
-- **Power:** pole (3.5, 3.5) covers both refineries (supply x 1..6, y 1..6). Pole (6.5, -8.5) covers the plant and both its inserters. Each needs a chain to the grid (7-tile steps).
+- **Power:** pole (3.5, 3.5) covers both refineries (supply x 1..6, y 1..6). Pole (6.5, -8.5) covers the plant and both its inserters. The two are 12.4 tiles apart, past the 7.5-tile wire reach, so a link pole at (8.5, -1.5), east of R2, joins them (7.07 and 7.28 tiles). The block needs a chain to the grid (7-tile steps).
 - **Numbers:**
-  - 2 refineries take 40 crude/s (400% total pumpjack yield) and make 18 petroleum/s, which is 0.9 of one plastic plant (20/s) at 1.8 plastic/s `[INFERENCE: FD recipes]`.
-  - Power: 2 x 420 kW + 210 kW + pumpjacks at 90 kW each, about 1.2 MW, so one boiler is not enough `[INFERENCE]`.
-- About 2 refineries + 1 plant + 2 inserters + 2 chests + 2 poles + about 20 pipes, roughly 29 placements before the pumpjack pipeline.
+  - 2 refineries take 40 crude/s (400% total pumpjack yield) and make 18 petroleum/s, which is 0.9 of one plastic plant (20/s) at 1.8 plastic/s `[INFERENCE: FD recipes]`. That needs fast inserters for coal in (0.9/s) and plastic out (1.8/s); yellow ones (0.86/s) cap the plant at about 0.86 plastic/s.
+  - Power: 2 x 420 kW + 210 kW = 1.05 MW, plus at least 4 pumpjacks at 90 kW each for 400% yield, about 1.4 MW, within one boiler's 1.8 MW `[INFERENCE]`.
+- About 2 refineries + 1 plant + 2 fast inserters + 2 chests + 3 poles + about 20 pipes, roughly 30 placements before the pumpjack pipeline.
 - Use underground pipes (9-tile gaps) on the long run from the pumpjacks to cut placements by up to 5x `[INFERENCE: 2 pieces per 11 tiles instead of 11 pipes]`.
 - Agent note: after `set_recipe`, `inspect` each refinery and the plant. `pipes_to` should list the header pipes, and `status` should not be `fluid_ingredient_shortage`. Fix the stub tile before extending the pipe.
 
@@ -564,7 +564,7 @@ dy\dx  -2 -1  0  1  2  3  4  5  6  7  8
 | Drill into furnace | Drill output tile on a furnace | 2 per furnace | Best smelting start (Zaspar burner phase) |
 | Direct insertion | Machine -> inserter -> machine, chests as buffers | 2 to 3 | Best for science cells and circuits. Speedrunners build purple and the mixed circuit/LDS block this way (Zaspar) |
 | Belt lines and columns | Ore and plate belts with inserters | 4 to 6 | Worth it for high-volume plates once one belt feeds many consumers |
-| Main bus | Parallel plate and intermediate belts with splitters off to production rows ([wiki Tutorial:Main bus](https://wiki.factorio.com/Tutorial:Main_bus)) | High: long belts, one tile per `place` | Poor. It is designed for growth, not speed, and needs undergrounds (a problem in fac, section 1) |
+| Main bus | Parallel plate and intermediate belts with splitters off to production rows ([wiki Tutorial:Main bus](https://wiki.factorio.com/Tutorial:Main_bus)) | High: many belt runs (one `place --to` each), splitters and the inserters off them | Poor. It is designed for growth, not speed, and needs many undergrounds, each end its own `place` |
 | Spaghetti | Ad-hoc belts between nearby blocks | Medium | Acceptable for short links. Zaspar leaves a 10-tile gap after the smelter "so you have space to spaghetti things later" |
 | Construction robots and blueprints | Speedrunners switch to bots and blueprints after blue science (Zaspar: roboports, "print" smelters, the mixed build copied 3 times) | n/a | **Not available.** fac has no ghosts or blueprints, so construction bots have nothing to build |
 | Logistic robots | Requester and provider chests | n/a | Possible in principle, but it needs roboports, a logistic tech and bot production. Speedrunners don't use them for the main chains. Not worth it for this agent `[INFERENCE]` |
@@ -579,7 +579,6 @@ dy\dx  -2 -1  0  1  2  3  4  5  6  7  8
 
 ## 11. Gaps and unverified items
 
-- Underground belts in fac: every placed piece is an `"input"` (`create_entity` default). Whether `rotate` makes an exit is UNVERIFIED. If fac is meant to support undergrounds, `place` needs a way to set the belt type. This is a tool gap, not a strategy choice.
 - Chemical plant port assignment for single-fluid recipes (plastic petroleum on input box 1) is `[INFERENCE]`. Confirm with `inspect` in game.
 - The assembler output cap and how much one hand `insert` can put into an assembler are UNVERIFIED-2.x in fac.
 - The belt auto-curve behaviour when a belt only feeds from the side is UNVERIFIED (no fetched source).

@@ -333,3 +333,16 @@ fn default_client_dir() -> PathBuf {
 fn default_run_dir() -> PathBuf {
     data_home("XDG_STATE_HOME", ".local/state").join("factobot/run")
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    #[test]
+    fn long_help_holds_the_guidance() {
+        let long_about = Cli::command().get_long_about().unwrap().to_string();
+        assert!(long_about.contains(agent::GUIDANCE));
+    }
+}

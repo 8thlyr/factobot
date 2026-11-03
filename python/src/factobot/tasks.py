@@ -50,7 +50,9 @@ SUSTAIN_MINUTES = 10  # decision 18
 CAP_FACTOR = 2  # decision 20: the cap is twice the reference gap
 SEEDS = (1, 2, 3, 4, 5)  # decision 20: five seeds per stage
 FAC_TIMEOUT = 660.0  # `fac job --wait` waits at most 600 s
-FORBIDDEN = ("dev", "daemon", "watch")  # harness-only, as in playtests
+# Harness-only commands. Only the Inspect tool path checks these; playtests give
+# agents fac-agent instead (decision 64).
+FORBIDDEN = ("dev", "daemon", "watch")
 
 
 @dataclass(frozen=True)

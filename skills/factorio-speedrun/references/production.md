@@ -85,14 +85,14 @@ Simple cells: one AM1 gear machine feeds 10 AM1 red machines. One AM1 red machin
 
 ## Planned factory sizes
 
-Size each stage so its production time is about its build time. Every machine costs you 4 to 8 commands with its inserters, poles and fuel, so these are deliberately small. Counts are new machines per stage, AM2 unless noted, steel furnaces unless noted.
+Size each stage so its production time is about its build time. Every machine costs you 4 to 8 commands with its inserters, poles and fuel, so these are deliberately small. Counts are the whole factory at that stage, AM2 unless noted, steel furnaces unless noted; only the last row's (+) counts add to the row above it.
 
 | Stage | Target | Machines | Drills | Oil | Labs | Power |
 |---|---|---|---|---|---|---|
-| Red and green | 0.3/s each | about 9 AM1 (3 red, 4 green, 1 gear, shared cable, circuit, inserter, belt), 10 stone furnaces | 6 to 10 | none | 9 (8 after `research-speed-1`) | 1 boiler, 2 engines |
-| Blue | red and green 0.5/s, blue 0.25/s | 22 (4 blue, 3 engine, 3 advanced circuit, 3 red, 4 green, cable), 18 furnaces (2 for steel), 1 to 2 chemical plants | about 21 iron and copper | 1 refinery, pumpjacks for 40 crude/s | 16 | 4 boilers, 8 engines |
-| Purple and yellow | all five at 0.25/s | 59 more, 99 furnaces, 6 chemical plants | about 107 in total | 3 refineries, 5 to 6 pumpjacks at 100% | 16 to 24 | 13 boilers, 25 engines |
-| Rocket parts | 100 parts over about 1.8 h | +18 (3 LDS, 3 rocket fuel, 2 processing unit), +26 furnaces, +3 chemical plants (solid fuel) | +32 | +1.4 refineries | | +4 boilers, +8 engines |
+| Red and green | 0.3/s each | about 12 AM1 (3 red, 4 green, 1 gear, 1 cable, 1 circuit, 1 inserter, 1 belt), 10 stone furnaces | 6 to 10 | none | 9 (8 after `research-speed-1`) | 1 boiler, 2 engines to start; 2 boilers, 4 engines at full size (load about 2 MW) |
+| Blue | red and green 0.5/s, blue 0.25/s | 22 (4 blue, 4 engine, 3 advanced circuit, 3 red, 4 green, cable), 18 furnaces (2 for steel), 1 to 2 chemical plants | about 21 iron and copper | 2 refineries, pumpjacks for 40 crude/s | 16 | 4 boilers, 8 engines |
+| Purple and yellow | all five at 0.25/s | 59 in total, 99 furnaces in total, 6 chemical plants in total | about 107 in total | 3 refineries, 5 to 6 pumpjacks at 100% | 16 to 24 | 13 boilers, 25 engines |
+| Rocket parts | 100 parts over about 1.8 h | +18 (3 LDS, 3 rocket fuel, 2 processing unit), +26 furnaces, +3 chemical plants (solid fuel) | +32 | +1.4 refineries, +3 pumpjacks at 100% | | +4 boilers, +8 engines |
 
 Production is back-loaded: purple, yellow and the rocket need most of the plates. Build the last third of mining while blue runs. Lower-tier machines carry over, so the red and green line keeps serving later stages.
 
@@ -107,7 +107,7 @@ Delivery, not mining, limits the red and green stage. In a test run the first ho
 | Heavy cracking (chemical plant) | 20 heavy + 15 water to 15 light |
 | Light cracking (chemical plant) | 15 light + 15 water to 10 petroleum |
 
-- Start with basic processing: one input, one output, nothing backs up. Switch each refinery to `advanced-oil-processing` with `fac recipe` right after blue: 2.17 times the petroleum, and the only source of light oil (rocket fuel) and heavy oil (lubricant).
+- Start with basic processing: one input, one output, nothing backs up. Switch each refinery to `advanced-oil-processing` with `fac recipe` once that technology is researched (Q6 in research.md, well after the first blue packs): 2.17 times the petroleum, and the only source of light oil (rocket fuel) and heavy oil (lubricant).
 - Advanced processing stops when any output backs up. Give heavy oil, light oil and petroleum each a sink: cracking, solid fuel, lubricant or a storage tank.
 - All petroleum: refinery : heavy cracking : light cracking about 8 : 2 : 7.
 - Rocket fuel takes 110 light oil each (10 solid fuel from light oil plus 10 light oil). Make solid fuel from light oil, not petroleum.
@@ -123,7 +123,7 @@ Delivery, not mining, limits the red and green stage. In a test run the first ho
 
 ## Rocket
 
-- Put 4 productivity module 3 in the silo: +40% productivity, so 72 crafts make 100 parts instead of 100 crafts. That saves about 280 each of processing units, LDS and rocket fuel. The silo then takes 7.5 s per part, 9 min in total.
+- Put 4 productivity module 3 in the silo: +40% productivity, so 72 crafts make 100 parts instead of 100 crafts. That saves about 280 each of processing units, LDS and rocket fuel. The silo then takes 7.5 s per craft, 9 min in total.
 - With prod 3s you need about 720 each of processing units, LDS and rocket fuel. 720 rocket fuel is 36 slots.
 - 4 prod 3 = 16 prod 2 = 64 prod 1, plus 420 advanced circuits, 100 processing units and 320 circuits in total.
 - The silo recipe is a hand-craft: stage 1000 steel, 1000 concrete (100 concrete crafts from 500 bricks and 100 iron ore in an AM2 with water), 100 pipes, 200 processing units and 200 electric engines in chests ahead of time.

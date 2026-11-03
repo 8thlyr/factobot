@@ -503,3 +503,16 @@ pub fn default_socket() -> PathBuf {
 fn whoami() -> String {
     std::env::var("USER").unwrap_or_else(|_| "user".into())
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    #[test]
+    fn long_help_holds_the_guidance() {
+        let long_about = Cli::command().get_long_about().unwrap().to_string();
+        assert!(long_about.contains(GUIDANCE));
+    }
+}

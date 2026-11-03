@@ -22,12 +22,12 @@ Read this when you queue research. Source: `research/tech-tree.md` (Factorio 2.1
 
 ## Queue in batches
 
-Issue each batch as one burst of calls when its condition holds, then top up as the queue drains. (opt) marks optional technologies that pay for themselves.
+Issue each batch as one burst of calls when its condition holds: issue as many as fit (the queue holds 7, the current one included), then top up with the rest as the queue drains. (opt) marks optional technologies that pay for themselves.
 
 | Batch | Issue when | Technologies, in issue order |
 |---|---|---|
 | Q1 | First lab powered and holding 10 hand-crafted red packs | `automation`, `electric-mining-drill`, `logistic-science-pack`, `steel-processing`, `logistics` |
-| Q2 | Q1 down to 1 or 2 technologies; issue as many as fit (the queue holds 7, the current one included) and the rest as it drains | `automation-2`, `research-speed-1` (opt), `engine`, `fluid-handling`, `oil-gathering`, `advanced-material-processing`, `electric-energy-distribution-1` |
+| Q2 | Q1 down to 1 or 2 technologies | `automation-2`, `research-speed-1` (opt), `engine`, `fluid-handling`, `oil-gathering`, `advanced-material-processing`, `electric-energy-distribution-1` |
 | Q3 | Q2 down to 1 or 2 technologies; go place a pumpjack meanwhile | `radar`, `research-speed-2` (opt), `toolbelt` (opt), `logistics-2`, `railway`, `concrete`, `solar-energy` |
 | Q4 | Right after `oil-processing` fires | `plastics`, `advanced-circuit`, `sulfur-processing`, `chemical-science-pack`, `battery`, `modules`, `productivity-module` |
 | Q5 | Q4 down to 1 or 2, while building refinery, red circuits and blue | `speed-module`, `flammables`, `electric-energy-accumulators`, `mining-productivity-1` (opt, skip if blue is nearly ready) |

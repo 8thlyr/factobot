@@ -25,7 +25,7 @@ Reach: build and interact reach are 10 tiles to the entity's edge, so pick one s
 
 ## Burner drill into furnace (tested)
 
-Drill at (x, y) facing east, stone furnace at (x + 2, y). Repeat every 2 tiles in y for a column. Mirror a second column 4 tiles west (drills at x - 4 into furnaces at x - 2). 2 placements and 2 coal inserts per pair, 0.25 plates/s. Empty each furnace every 6 minutes or it stalls at 100 plates. Seed 1 coordinates are in seed-1.md.
+Drill at (x, y) facing east, stone furnace at (x + 2, y). Repeat every 2 tiles in y for a column. Add a second column 4 tiles west (drills at x - 4 into furnaces at x - 2). 2 placements and 2 coal inserts per pair, 0.25 plates/s. Empty each furnace every 6 minutes or it stalls at 100 plates. Seed 1 coordinates are in seed-1.md.
 
 ## Coal drill into a chest (tested)
 
@@ -59,13 +59,13 @@ Put 1 coal in the burner inserter and up to 800 in the chest: that lasts about 4
 
 ## Coal-fed power cells (tested on seed 1)
 
-Each cell burns coal it mines itself, so boilers never need fuel inserts. Cells sit on coal, 4 tiles apart in x, all facing south; for a cell at x:
+Each cell burns coal it mines itself, so boilers need no fuel inserts while the load stays under the cells' capacity with some margin. Cells sit on coal, 4 tiles apart in x, all facing south; for a cell at x:
 
 - electric-mining-drill (x, y) facing south, on coal;
 - boiler (x, y + 2.5) facing south;
 - steam-engine (x, y + 6) and (x, y + 11) facing south.
 
-In each 1-tile gap between cells (x + 2): a pipe at (x + 2, y + 2) joining the two boilers' water ends, and small poles at (x + 2, y), (x + 2, y + 6), (x + 2, y + 11). Pipe water to the free water end of the first or last boiler, the tile 2 east or west of its center at y + 2. Start each boiler with 5 coal; the drill (0.5 coal/s) outruns a boiler at full load (0.45 coal/s). 1.8 MW per cell.
+In each 1-tile gap between cells (x + 2): a pipe at (x + 2, y + 2) joining the two boilers' water ends, and small poles at (x + 2, y), (x + 2, y + 6), (x + 2, y + 11). Pipe water to the free water end of the first or last boiler, the tile 2 east or west of its center at y + 2. Start each boiler with 5 coal; the drill (0.5 coal/s) outruns a boiler at full load (0.45 coal/s), but only on full power: the drill slows with the network's satisfaction, so an overload starves the boilers and the cell blacks out for good. To restart it, cut the load and put 5 coal into each boiler. Add a cell before the load reaches capacity (SKILL.md rule 10). 1.8 MW per cell.
 
 Build the block from outside it. Stand north of the drills, about (x, y - 2.5) of the middle cell, for the drills, boilers, pipes, the first engines and the poles at y and y + 6; then walk around the block and stand south of it, about (x, y + 15.5), for the second engines and the poles at y + 11 [standing spots from the reach rule, untested]. Never walk into a gap between engines: once the cell beside you is complete, `walk` finds no way out and you have to pick up a pole to leave (this cost a test run several turns).
 
@@ -100,7 +100,7 @@ At the belt end: inserters from the belt straight into the consumers, the gear a
 | lab | (9.5, 3.5) | |
 | small-electric-pole | (3.5, 1.5), (7.5, 1.5) | |
 
-11 placements, 2 `fac recipe`, 2 chest fills. 0.1 red/s. Add a second red assembler under the gear machine: inserter (1.5, 5.5) north, assembler at (1.5, 7.5), its copper chest and inserter on its west side.
+11 placements, 2 `fac recipe`, 2 chest fills. 0.1 red/s. For more red, build a second cell rather than squeezing an assembler into this one: seed-1.md's belt-fed strip has a tested second cell 8 tiles east of the first.
 
 Past the milestone, replace the two chests with belts: an iron belt along the north side of the cell and a copper belt along the south side, with the assemblers between them taking from each through an inserter, since an inserter takes only what its machine uses. A long-handed inserter (unlocked by `automation`) picks up 2 tiles away and drops 2 tiles away on the other side, so it passes packs over a belt into a lab beyond it. seed-1.md has this strip tested with coordinates.
 
@@ -160,11 +160,11 @@ Basic oil: crude into input box 2, petroleum out of output box 3. Advanced oil: 
 | crude header pipes | y = 4.5 for x = 1.5 .. 6.5, plus stubs (1.5, 3.5), (6.5, 3.5) | fed from the pumpjacks |
 | petroleum header pipes | y = -3.5 for x = 2.5 .. 7.5, plus stubs (2.5, -2.5), (7.5, -2.5), (5.5, -4.5) | |
 | chemical-plant | (4.5, -6.5) | south, recipe `plastic-bar` |
-| inserter, coal in | (6.5, -6.5) | east, from a coal chest at (7.5, -6.5) |
-| inserter, plastic out | (4.5, -8.5) | south, into a chest at (4.5, -9.5) |
-| small-electric-pole | (3.5, 3.5), (6.5, -8.5) | |
+| fast-inserter, coal in | (6.5, -6.5) | east, from a coal chest at (7.5, -6.5) |
+| fast-inserter, plastic out | (4.5, -8.5) | south, into a chest at (4.5, -9.5) |
+| small-electric-pole | (3.5, 3.5), (8.5, -1.5), (6.5, -8.5) | |
 
-40 crude/s (400% of pumpjack yield) in, 18 petroleum/s, about 1.8 plastic/s. Power about 1.2 MW. Use pipe-to-ground pairs on the long run from the pumpjacks.
+40 crude/s (400% of pumpjack yield) in, 18 petroleum/s, about 1.8 plastic/s with fast inserters (about 0.86/s with yellow ones, which move 0.86 items/s each). Power about 1.4 MW (1.05 MW plus 4 or more pumpjacks), within one boiler's 1.8 MW. Use pipe-to-ground pairs on the long run from the pumpjacks.
 
 ## Inserter habits
 

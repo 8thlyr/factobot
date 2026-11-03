@@ -6,13 +6,13 @@ Unless stated otherwise, "L" below is the agent's game-time cost per command (mo
 
 ## Summary: most valuable takeaways, ranked by time saved
 
-1. **The opening is bound by action count, not by resources.** The shortest path to milestone 1 (first research with an assembler-made red pack) needs about 130 iron plates, 36 copper plates, a few dozen stone, a little coal and about 65 commands. At L = 10 s, the commands alone take about 11 minutes, while the materials could be hand-mined in under 6 minutes [INFERENCE, section 9]. Batch every command: `mine --count 200`, `insert` 50 coal at once, `take` 100 plates at once. Issue `place`, `insert`, `take` and `craft` while a `mine` job runs, because those commands do not use the body ([protocol](../docs/protocol.md)).
+1. **The opening is bound by action count, not by resources.** The shortest path to milestone 1 (first research with an assembler-made red pack) needs about 130 iron plates, 36 copper plates, a few dozen stone, a little coal and about 77 commands. At L = 10 s, the commands alone take about 13 minutes, while the materials could be hand-mined in under 6 minutes [INFERENCE, section 9]. Batch every command: `mine --count 200`, `insert` 50 coal at once, `take` 100 plates at once. Issue `place`, `insert`, `take` and `craft` while a `mine` job runs, because those commands do not use the body ([protocol](../docs/protocol.md)).
 2. **Mine huge rocks first.** A huge rock takes 6 s by hand (measured 361 ticks) and drops 24 to 50 stone plus 24 to 50 coal, about 74 items. Coal ore takes 2.02 s per item. For coal alone the rock is 12.5 times faster, and counting all items 25 times faster. Every map I generated had a huge rock within 35 to 67 tiles of spawn (section 4).
 3. **2.x gates the early recipes behind trigger techs.** Smelting 50 iron plates unlocks pipe, boiler, steam engine and offshore pump. Smelting 10 copper plates unlocks copper cable, circuits, inserter, lab and small pole. Crafting 1 lab unlocks the red pack recipe. In 1.1 all of these were available from the start, so 1.1 guides skip this step. Smelt copper early; the lab cannot be crafted without circuits.
-4. **Coal limits the burner phase.** A burner drill plus its furnace burns 3.6 coal per minute. One coal drill emptying into a chest nets 12.75 coal per minute, which covers about 3.5 iron or copper pairs. Fill each fuel slot with a whole stack (50 coal, 22 minutes for a drill) so one `insert` lasts a long time.
+4. **Coal limits the burner phase.** A burner drill plus its furnace burns 3.33 coal per minute. One coal drill emptying into a chest nets 12.75 coal per minute, which covers about 3.8 iron or copper pairs. Fill each fuel slot with a whole stack (50 coal, 22 minutes for a drill) so one `insert` lasts a long time.
 5. **A drill-to-furnace pair stalls after 6.7 minutes** if nobody empties it, because the furnace output slot holds 100 plates. At L = 10 s, upkeep costs about 3.6% of the agent's time per pair, so 10 pairs eat about 36% [INFERENCE]. Keep the burner phase small, roughly 8 to 12 pairs, and move to electric drills early.
 6. **Boilers burn coal fast.** At full load (1.8 MW) a boiler burns 27 coal per minute, so one stack lasts 111 s. At early loads (one lab plus one assembler, 135 kW) a stack lasts about 25 minutes. Before load grows, put a chest of coal and a burner inserter in front of each boiler. In 2.x one offshore pump feeds 200 boilers (1:200:400), so never build a second pump for power.
-7. **Move power, not items.** A small pole covers 7.5 tiles per `place`, a belt 1 tile per `place`. Carrying is cheaper still: the 80-slot inventory holds 8000 plates, and `walk` reaches 500 tiles in one command.
+7. **Move power, not items.** A line of small poles is one `place --to` call with `--spacing 7`, and so is a straight belt run, plus the walking time (decision 52). For one-off loads carrying is cheaper still: the 80-slot inventory holds 8000 plates, and `walk` reaches 500 tiles in one command.
 8. **Get electric mining drills soon after automation.** Electric mining drill research costs 25 red packs × 10 s, so it can also serve as the first research run on assembler-made red packs. An electric drill mines twice as fast as a burner drill (0.5/s), uses 3.3 times less fuel per ore, and needs no refuel commands.
 9. **The steel axe doubles hand-mining speed** (character mining speed 0.5 to 1.0). It costs 50 steel plates crafted (250 iron plates, 800 furnace-seconds) after steel processing (50 red). Worth it only while the agent still hand-mines a lot.
 10. **Trees are action-inefficient fuel.** Each tree needs its own `mine` command and yields 4 wood (8 MJ). A single `mine --count 50` on coal yields 200 MJ. Use trees only for pole wood: 1 tree makes 8 small poles.
@@ -30,7 +30,7 @@ Unless stated otherwise, "L" below is the agent's game-time cost per command (mo
 | pistol | 1 | Useless in peaceful mode. |
 | firearm-magazine | 10 | Useless in peaceful mode. |
 
-Source: `created_items` in `data/base/script/freeplay/freeplay.lua` (2.1.24 install, lines 4 to 13). With the crash site on, freeplay moves `crashed_ship_items` (8 firearm magazines) and `crashed_debris_items` (8 iron plates) out of the player's inventory into the wreck (lines 24 to 36 and 84 to 86). The total is therefore the same with or without the wreck. The wreck parts themselves are entities with no items (`core/lualib/crash-site.lua`, `default_ship_parts`). factobot turns the wreck off and inserts `get_created_items` into the agent's body ([decisions.md row 27](../docs/decisions.md), `mod/factobot/agent.lua` lines 206 to 209), so the agent holds all 8 plates from tick 0.
+Source: `created_items` in `data/base/script/freeplay/freeplay.lua` (2.1.24 install, lines 4 to 13). With the crash site on, freeplay moves `crashed_ship_items` (8 firearm magazines) and `crashed_debris_items` (8 iron plates) out of the player's inventory into the wreck (lines 24 to 36 and 84 to 86). The total is therefore the same with or without the wreck. The wreck parts themselves are entities with no items (`core/lualib/crash-site.lua`, `default_ship_parts`). factobot turns the wreck off and inserts `get_created_items` into the agent's body ([decisions.md row 27](../docs/decisions.md), the freeplay `get_created_items` call in `mod/factobot/agent.lua`), so the agent holds all 8 plates from tick 0.
 
 **Agent:** the first useful action is to get coal and stone. The kit already contains one drill and one furnace, which make one pair once fuelled.
 
@@ -43,7 +43,7 @@ Source: `created_items` in `data/base/script/freeplay/freeplay.lua` (2.1.24 inst
 | Tile speed modifiers | Grass, sand and dirt 1.0. Shallow water 0.8, mud water 0.7, stone path 1.3, concrete 1.4, refined concrete 1.5. | [tiles.lua L1161, L1972, L2250](https://github.com/wube/factorio-data/blob/acf5a342afcb66c066b9d88d202e8622112da117/base/prototypes/tile/tiles.lua#L1161) |
 | Build distance | 10 | [entities.lua L719][char] |
 | Reach (interact: insert, take, open) | 10 | [entities.lua L721][char] |
-| Resource reach (ore, trees, rocks) | 2.7 tiles to the collision box | [entities.lua L725][char]; factobot measures distance to the box (`agent.lua` line 545) |
+| Resource reach (ore, trees, rocks) | 2.7 tiles to the collision box | [entities.lua L725][char]; factobot measures distance to the box (`mine` in `agent.lua`, against `resource_reach_distance`) |
 | Item pickup / loot pickup | 1 / 2 | [entities.lua L722-723][char] |
 | Main inventory | 80 slots | [entities.lua L718][char] |
 | Hand-craft speed | 1 (recipe seconds are real seconds). No base technology changes it. | `character-crafting-speed` appears in no base technology ([technology.lua][tech]) |
@@ -69,7 +69,8 @@ Hand time = mining_time / 0.5. Measured times agree within 1 tick, with 1 extra 
 | Target | mining_time | Hand time | Yield | Items/s | Fuel gathered | Source |
 |---|---|---|---|---|---|---|
 | Iron, copper, coal, stone ore | 1 | 2.0 s (measured 2.02 s) | 1 | 0.495 | Coal: 1.98 MW | [resources.lua L79-135][res] |
-| Tree (living, and `dry-tree`) | 0.55 | 1.1 s (measured 66 ticks) | 4 wood | 3.64 | 7.27 MW | [trees.lua L4881][trees], [L4987](https://github.com/wube/factorio-data/blob/acf5a342afcb66c066b9d88d202e8622112da117/base/prototypes/entity/trees.lua#L4987) |
+| Tree (living) | 0.55 | 1.1 s (measured 66 ticks) | 4 wood | 3.64 | 7.27 MW | [trees.lua L4881][trees] |
+| `dry-tree` | 0.5 | 1.0 s | 4 wood | 4.0 | 8 MW | [trees.lua L4987](https://github.com/wube/factorio-data/blob/acf5a342afcb66c066b9d88d202e8622112da117/base/prototypes/entity/trees.lua#L4987) |
 | Dead trees (`dead-tree-desert`, `dead-grey-trunk`, `dead-dry-hairy-tree`, `dry-hairy-tree`) | 0.5 | 1.0 s | 2 wood | 2.0 | 4 MW | [trees.lua L5084-5412](https://github.com/wube/factorio-data/blob/acf5a342afcb66c066b9d88d202e8622112da117/base/prototypes/entity/trees.lua#L5084) |
 | Big rock | 2 | 4.0 s (measured 241 ticks) | 20 stone (fixed) | 5.0 | none | [decoratives.lua L4475][bigrock] |
 | Big sand rock | 2 | 4.0 s | 19 to 25 stone (mean 22) | 5.5 | none | [decoratives.lua L5092][sandrock] |
@@ -135,7 +136,7 @@ Derived per-pair numbers, for one burner drill on iron or copper feeding one sto
 |---|---|---|
 | Plate output | 0.25/s = 15/min = 900/h | Drill-bound (furnace 0.3125 > 0.25) |
 | Ore per coal in the drill | 6.67 | 0.25 × 4 MJ / 150 kW. The wiki says "about 7". |
-| Coal use | 0.06 coal/s = 3.6/min | Drill 0.0375 + furnace 0.0225 × 0.8 |
+| Coal use | 0.0555 coal/s = 3.33/min | Drill 0.0375 + furnace 0.0225 × 0.8 |
 | Furnace output slot full | 400 s (6.7 min) | 100 plates / 0.25 |
 | Furnace input slot by hand | 50 ore = 160 s of smelting | |
 | Raw cost | 9 iron plates + 10 stone (drill 9 Fe + 5 stone, furnace 5 stone) | Drill recipe: 3 gears + 3 plates + 1 stone furnace ([recipe.lua L807][recipe-bmd]) |
@@ -156,7 +157,7 @@ Burner drill drop point: `vector_to_place_result = {-0.35, -1.3}` ([mining-drill
 | Burner drill on coal → chest | 0.25/s gross, 0.2125/s net (12.75/min) | Refuel 50 coal every 22 min (take from its own chest, then insert: 2 commands) | An iron chest (8 Fe, 32 slots) holds 1600 coal. A wooden chest (2 wood, 16 slots) holds 800. |
 | Coal loop: 2 drills on coal facing each other | 0.425/s while being drained; 0 when full | Zero fuel upkeep. Stores at most 100 coal (50 per fuel slot), then both stall. | Wiki: they fill each other in "slightly less than 3 minutes" ([Burner mining drill](https://wiki.factorio.com/Burner_mining_drill)); from an empty start I compute 50 / 0.2125 ≈ 235 s [INFERENCE]. |
 
-Coal drills per burner pair: 0.2125 / 0.06 ≈ 3.5 pairs per coal drill [INFERENCE]. Zaspar's 2.x human guide runs 20 burners on coal for 24 on iron, copper and stone, because coal also feeds boilers and human refuelling is cheap ([Zaspar's guide][zaspar], "Burner phase").
+Coal drills per burner pair: 0.2125 / 0.0555 ≈ 3.8 pairs per coal drill [INFERENCE]. Zaspar's 2.x human guide runs 20 burners on coal for 24 on iron, copper and stone, because coal also feeds boilers and human refuelling is cheap ([Zaspar's guide][zaspar], "Burner phase").
 
 **Agent:** a coal drill emptying into a chest needs fewer commands than a coal loop. The loop needs a visit every 4 minutes; the chest needs one every 20 minutes or more. Use loops only where you pass by often anyway.
 
@@ -164,7 +165,7 @@ Coal drills per burner pair: 0.2125 / 0.06 ≈ 3.5 pairs per coal drill [INFEREN
 
 - Since 2.0, a burner inserter refuels itself from fuel it carries, even if the target does not need fuel ([wiki Burner inserter](https://wiki.factorio.com/Burner_inserter), history 2.0.7). That makes it the standard way to feed a boiler from a coal belt or chest.
 - It cannot take fuel out of furnaces or other fuel-using buildings. On a furnace output it needs its own fuel (same wiki page).
-- Placed burner inserters start with 25% of a wood (0.5 MJ), enough to pick up one item ([entities.lua L2637-2638][binserter]).
+- Placed burner inserters start with 25% of a wood (0.5 MJ), enough to move about 7 items (0.5 MJ / 69 kJ) ([entities.lua L2637-2638][binserter]).
 
 **Agent:** a burner inserter from the furnace into a chest raises the time between `take`s per pair from 400 s (furnace slot) to 6400 s (wooden chest, 1600 plates). That cuts per-pair upkeep from about 0.0036 to about 0.0013 commands/s. It costs 3 Fe + 2 wood (or 8 Fe) + 3 commands [INFERENCE]. It is worth it for any pair meant to run longer than about 20 minutes. Up to 4 inserters can feed one 1×1 chest, so one `take` can collect from several furnaces (layout is left to the layout research).
 
@@ -204,7 +205,7 @@ Coal drills per burner pair: 0.2125 / 0.06 ≈ 3.5 pairs per coal drill [INFEREN
 
 Machines: assembler 1 crafting speed 0.5 at 75 kW, assembler 2 0.75 at 150 kW, lab research speed 1 at 60 kW ([entities.lua L3163, L3257, L3880][asm]). A red pack takes 10 s in an assembler 1.
 
-**Agent:** one `craft` command handles one recipe and crafts its intermediates, so queue the big items (lab, steam engine, 10 red packs) as soon as the plates exist. They run while you walk and mine. Hand-craft time is rarely the bottleneck in the first 15 minutes: the whole milestone-1 shopping list is about 120 s of crafting.
+**Agent:** one `craft` command handles one recipe and crafts its intermediates, so queue the big items (lab, steam engine) as soon as the plates exist. Queue the 10 red packs in a separate `craft` after the lab craft finishes, because the lab craft unlocks their recipe and `craft` rejects a locked recipe. They run while you walk and mine. Hand-craft time is rarely the bottleneck in the first 15 minutes: the whole milestone-1 shopping list is about 120 s of crafting.
 
 ## 7. Trigger technologies and the earliest research
 
@@ -265,7 +266,7 @@ All of this section is `[INFERENCE]`. Assumptions: L = 10 s per command. Distanc
 | Lab | 36 | 15 | | | 21.5 |
 | Offshore pump + boiler + steam engine | 42 | | 5 | | 13 |
 | 2 small poles | | 1 | | 1 | 0.5 |
-| 10 hand-made red packs (for automation) | 20 | 10 | | | 55 |
+| 10 hand-made red packs (for automation, crafted after the lab) | 20 | 10 | | | 55 |
 | Assembler 1 | 22 | 4.5 | | | 6.75 |
 | Inputs for the first assembler packs (5 packs) | 10 | 5 | | | 2.5 |
 | **Total** | **130** | **35.5** | **5** | **1** | **≈ 100** |
@@ -277,7 +278,7 @@ Plus research time: automation is 10 units × 10 s = 100 s on one lab. A second 
 - Hand-mining all 166 ore: 166 × 2.02 = 335 s of body time. Smelting at 3.2 s per plate in 3 furnaces: about 180 s, mostly overlapping the mining.
 - One burner pair placed at time t has produced 0.25 × (T − t) plates by time T. The kit pair placed at 2:00 gives 45 plates by 5:00 and 150 by 12:00.
 - Mining while building: `mine --count 200` on a tile at the patch edge keeps the body busy for 404 s, while `place`, `insert`, `take` and `craft` can still be issued within 10 tiles. Hand-mining is therefore nearly free next to a build site.
-- **Automation beats hand-mining as soon as it is placed**, in iron terms: a pair repays its 9 Fe in 36 s. What limits drills is commands (4 to build, about 1 per 6.7 minutes to empty) and coal (15 to start, 3.6/min to run), not iron.
+- **Automation beats hand-mining as soon as it is placed**, in iron terms: a pair repays its 9 Fe in 36 s. What limits drills is commands (4 to build, about 1 per 6.7 minutes to empty) and coal (15 to start, 3.33/min to run), not iron.
 - Value per command: a pair placed at minute 5 and replaced by electric drills at minute 25 yields 0.25 × 1200 = 300 plates for about 4 build + 3 take + 1 refuel = 8 commands, which is about 37 plates per command. A `mine --count 200` is 1 command for 200 ore, but it ties up the body for 404 s.
 
 ### 9c. Recommended opening (growth variant)
@@ -285,22 +286,22 @@ Plus research time: automation is 10 units × 10 s = 100 s on one lab. A second 
 | Phase | Commands | End (L = 10 s) | Actions | Resulting state |
 |---|---|---|---|---|
 | A. Scout | 2 | 0:20 | `map`; `observe` radius 32 | Patches, water and visible rocks known |
-| B. Fuel and stone | 6 | 1:20 | walk + mine the nearest huge rock; walk + mine a second huge rock (or a big rock) within about 100 tiles; `craft stone-furnace` × 5 | About 74 coal, 74 to 94 stone, 5 furnaces |
-| C. Iron start | 6 | 2:20 | walk to iron edge; place kit drill; place furnace at its drop point; insert 10 coal into drill and 5 into furnace; `mine iron-ore --count 200` (cancelled when phase E walks away; restart it after each walk) | Pair 1 at 0.25/s; body mining 0.495/s |
+| B. Fuel and stone | 5 | 1:20 | walk + mine the nearest huge rock; walk + mine a second huge rock (or a big rock) within about 100 tiles; `craft stone-furnace` × 5 | Two huge rocks: about 74 coal and 74 stone, about 49 stone left after the 5 furnaces. Huge plus big rock: about 37 coal and 57 stone (about 32 left), so fuel fewer burners. |
+| C. Iron start | 6 | 2:20 | walk to iron edge; place kit drill; place furnace at its drop point; insert 25 coal into drill and 10 into furnace; `mine iron-ore --count 200` (cancelled when phase E walks away; restart it after each walk) | Pair 1 at 0.25/s; body mining 0.495/s |
 | D. Hand-smelt | 6 | 3:30 | place 2 furnaces in reach; 5 coal each; insert the ore mined so far (about 40), split between them | Iron rate ≈ 0.25 + 0.495 = 0.745/s. Steam power fires at about 4:20 (50 smelted). |
-| E. Coal | 8 | 6:30 | take plates (about 100 Fe by 5:20: 8 + 49 from pair 1 + about 60 hand-smelted); `craft burner-mining-drill` × 2 + `craft iron-chest` × 2 (34 Fe); walk to coal; place 2 drills + 2 chests; 10 coal each; walk back and restart `mine` | +0.425 coal/s net from about 6:30 |
+| E. Coal | 8 | 6:30 | take plates (about 100 Fe by 5:20: 8 + 49 from pair 1 + about 60 hand-smelted); `craft burner-mining-drill` × 2 + `craft iron-chest` × 2 (34 Fe); walk to coal; place 2 drills + 2 chests; 12 coal each (the rock coal left after pair 1, the hand furnaces and the copper furnace); walk back and restart `mine` | +0.5 coal/s into the chests from about 6:30 |
 | F. Copper | 7 | 8:30 | walk to copper; `mine copper-ore --count 40` (81 s); place a furnace there with 5 coal; insert the ore in 2 batches; craft 1 more drill pair for copper if Fe allows | Electronics fires at about 7:30 (10 Cu smelted); about 40 Cu by 9:00 |
-| G. More iron pairs | 12 to 16 | 10:30 | take plates; craft 3 to 4 drills; place each pair (4 commands) as coal allows | 4 to 5 iron pairs ≈ 1.1 Fe/s |
-| H. Power and lab | 12 | 12:30 | `craft lab`, `craft steam-engine`, `craft boiler`, `craft offshore-pump`, `craft small-electric-pole`, `craft automation-science-pack` × 10 (queued while walking); walk to water; place pump, boiler, engine, pole, lab; 20 coal into the boiler; insert 10 red packs; `research automation` | Automation runs 12:30 to 14:10 |
-| I. Assembler red | 9 | 15:00 | `craft assembling-machine-1`; place next to the lab; `recipe automation-science-pack`; insert copper + gears; `research electric-mining-drill` (queued); after 10 s take the pack and insert it into the lab (or place an inserter) | **Milestone 1 at about 15 minutes** |
+| G. More iron pairs | 21 | 12:00 | take plates; craft 3 drills; walk to coal (about 9:40); take both chests (about 95 coal); put 10 back into each coal drill; walk back; put 10 coal into pair 1's furnace; place each new pair (4 commands, 15 coal) | 4 iron pairs ≈ 1.0 Fe/s |
+| H. Power and lab | 13 | 14:10 | `craft lab`, `craft steam-engine`, `craft boiler`, `craft offshore-pump`, `craft small-electric-pole` (queued while walking); walk to water; `craft automation-science-pack --count 10` once the lab craft has finished; place pump, boiler, engine, pole, lab; 20 coal into the boiler; insert 10 red packs; `research automation` | Automation runs 14:10 to 15:50 |
+| I. Assembler red | 9 | 16:40 | `craft assembling-machine-1`; place next to the lab; `recipe automation-science-pack`; insert copper + gears; `research electric-mining-drill` (queued); after 10 s take the pack and insert it into the lab (or place an inserter) | **Milestone 1 at about 17 minutes** |
 
-Total: about 70 commands. Checks on the balances:
+Total: about 77 commands. Checks on the balances:
 
-- **Coal:** start 74. Spending: pair 1 15, hand furnaces 10, coal drills 20, copper furnace 5, 4 more iron pairs at 15 each (60), boiler 20, so 130 total. Income: coal drills 0.425/s × (15:00 − 6:30) = 217. Balance stays positive only if the extra iron pairs are placed after about 8:00 [INFERENCE]. Without the coal drills, the 74 coal covers pair 1, the hand furnaces and the first fill of about 3 more pairs, and those run dry about 4.5 minutes after placement (10 coal per drill = 267 s).
-- **Iron by 12:00:** 8 start + pair 1 (0.25 × 600 = 150) + hand ore about 140 (about 280 s of mining between the walks in phases E, F and H) + 4 pairs from about 9:30 (0.25 × 4 × 150 = 150) ≈ 450. Spending: 6 drills 54 + 2 chests 16 + milestone list 130 = 200. Surplus ≈ 250 Fe for electric drills (23 Fe each) right after automation.
-- **Action-bound check:** 70 commands × 10 s = 700 s ≈ 11.7 min against the 15 min total. The rest is research (100 s) and waiting for smelting. Milestone time scales almost linearly with L: about 9 to 10 min at L = 5 s, about 24 min at L = 20 s, about 35 min at L = 30 s.
+- **Coal:** start 74 from two huge rocks, all spent by 6:30: pair 1 35 (25 drill, 10 furnace), hand furnaces 10, copper furnace 5, coal drills 12 each (24). The coal drills then put 0.5 coal/s into their chests (their own fuel comes from the fill), so the chests hold about 95 when phase G empties them at 9:40. G spends 20 refuelling the coal drills, 10 on pair 1's furnace and 45 on 3 new pairs, and the boiler takes the last 20. Fuel lives [INFERENCE]: pair 1's drill 25 coal = 667 s (to about 13:10); its furnace 10 coal = 556 s at 80% busy (to about 11:15, about 20:30 after the G refuel); the coal drills 12 coal = 320 s (to about 11:50, about 16:15 after the refuel); the new pairs 10 coal per drill = 267 s, so they run dry about 4.5 minutes after placement and need the next coal trip.
+- **Iron by 12:00:** 8 start + pair 1 (0.25 × 600 = 150, running because G refuels its furnace) + hand ore about 140 (about 280 s of mining between the walks in phases E, F and H) + 3 pairs placed from about 10:00 to 11:30 (0.25 × 3 × 75 ≈ 55) ≈ 350. Spending: 6 drills 54 + 2 chests 16 + milestone list 130 = 200. Surplus ≈ 150 Fe for electric drills (23 Fe each) right after automation.
+- **Action-bound check:** 77 commands × 10 s = 770 s ≈ 12.8 min against the 16.7 min total. The rest is research (100 s) and waiting for smelting. Milestone time scales almost linearly with L: about 10 min at L = 5 s, about 30 min at L = 20 s, about 42 min at L = 30 s.
 
-Lean variant (milestone 1 only): skip phases E and G (about 22 commands) and hand-mine everything into 3 to 4 furnaces. Milestone 1 lands about 2 to 3 minutes earlier at L = 10 s, but the factory then has about 150 fewer plates and no coal supply, and the gap reverses within roughly the next 10 minutes. Recommended only if milestone timing is scored separately and weighted heavily.
+Lean variant (milestone 1 only): skip phases E and G (about 29 commands) and hand-mine everything into 3 to 4 furnaces. Milestone 1 lands about 2 to 3 minutes earlier at L = 10 s, but the factory then has about 150 fewer plates and no coal supply, and the gap reverses within roughly the next 10 minutes. Recommended only if milestone timing is scored separately and weighted heavily.
 
 Human reference: 2.x speedrunners split "red science" at about 14 minutes (seb351 13:51, Nefrums 1.1 14:12, Krul87 "mini science" 16:09; [human-baselines.md](../docs/human-baselines.md) §3a). By then they have far more burners: Zaspar runs 14 on iron, 6 on copper, 4 on stone and 20 on coal ([Zaspar's guide][zaspar]).
 
@@ -322,7 +323,7 @@ Human reference: 2.x speedrunners split "red science" at about 14 minutes (seb35
 | Stone or plates inserted into a furnace | Stone smelts to bricks (enabled at start); plates turn into steel once steel processing is researched | Insert only ore into iron/copper furnaces | `insert` puts items "where they belong", including the furnace input. |
 | Mixing ores in one furnace | The furnace keeps the old recipe until its input slot is empty | One ore type per furnace | |
 | Too many burner pairs | Upkeep eats the command budget (3.6% of L-time per pair) | Cap around 8 to 12, then go electric | |
-| Belting long distances | 1 `place` per tile | Poles (7.5 tiles per place) or carry items | Inventory holds 8000 plates. |
+| Belting long distances around obstacles | One more `place --to` per bend, plus the walk | Lay straight runs; carry one-off loads instead | `place --to` stops at a tree or rock and says where; mine it and rerun. |
 | Chopping trees for fuel | 1 command per 4 wood | Huge rocks or `mine coal --count N` | Trees only for pole wood. |
 | Starting a `walk` during a long `mine` | Cancels the mine job | Do in-reach work while mining; walk afterwards | Protocol: walking and mining share the body. |
 | Full inventory during `mine` | The job fails | Keep slots free; deposit into chests | 80 slots. |
@@ -350,7 +351,7 @@ Tips I found only in 1.1-era or secondary sources:
 
 ## 12. Method and sources
 
-Measurements (2026-11-02): the cached factobot binary `~/.cache/factobot/factorio/2.1.24/bin/x64/factorio` with a throwaway mod in `/tmp` (not committed). Map creation used `--create --map-gen-settings` with factobot's settings (`{"peaceful_mode": true, "autoplace_controls": {"enemy-base": {"frequency": 0, "size": 0}}}`, from `crates/factobot/src/server.rs` lines 213 to 219) and `--map-gen-seed N`. The census ran in `on_init` after `request_to_generate_chunks({0,0}, 5)` and `force_generate_chunk_requests()`. Timings: characters created with `create_entity` and driven by `mining_state` / `walking_state` in `on_tick`, run with `--benchmark` (seed 123456). A burner drill + furnace and a burner inserter between two chests were run for 241 s of game time. These are single runs; random rock yields vary per rock.
+Measurements (2026-11-02): the cached factobot binary `~/.cache/factobot/factorio/2.1.24/bin/x64/factorio` with a throwaway mod in `/tmp` (not committed). Map creation used `--create --map-gen-settings` with factobot's settings (`{"peaceful_mode": true, "autoplace_controls": {"enemy-base": {"frequency": 0, "size": 0}}}`, from the `map-gen-settings.json` that `crates/factobot/src/server.rs` writes, decision 9) and `--map-gen-seed N`. The census ran in `on_init` after `request_to_generate_chunks({0,0}, 5)` and `force_generate_chunk_requests()`. Timings: characters created with `create_entity` and driven by `mining_state` / `walking_state` in `on_tick`, run with `--benchmark` (seed 123456). A burner drill + furnace and a burner inserter between two chests were run for 241 s of game time. These are single runs; random rock yields vary per rock.
 
 Data files (all at commit acf5a34):
 - Character: [entities.lua L704-734][char], [L976][char-mine]
