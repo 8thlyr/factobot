@@ -549,10 +549,14 @@ end
 -- would route the character, from the agent and from the target: those
 -- where the character fits standing at the tile's centre (probed: the
 -- pathfinder won't route between two inserters, poles or furnaces standing
--- side by side, though the character fits between them). A fill that runs
--- out of tiles before ENCLOSED_MAX_TILES is closed in.
+-- side by side, though the character fits between them), plus a diagonal
+-- step between two obstacles that meet at a corner where the character fits
+-- at the corner point (probed on 2.1.24: the pathfinder steps between walls,
+-- poles, inserters and pipes that way, not between iron chests). A fill that
+-- runs out of tiles before ENCLOSED_MAX_TILES is closed in.
 local ENCLOSED_MAX_TILES = 1600
 local NEIGHBOURS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+local DIAGONALS = { { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } }
 
 -- What stops the character standing at a point: an entity it collides
 -- with, "water" (any tile it can't walk on), or nil when it fits there.
@@ -611,29 +615,51 @@ local function room_around(character, layers, from)
   end
   local seen = { [start[1] .. "," .. start[2]] = true }
   local free = { [start[1] .. "," .. start[2]] = true }
+  local blocked = {}
   local stack, tiles, bounds = { start }, 0, {}
+  -- Look at a tile not seen yet; false when it is off the explored map.
+  local function visit(i, j)
+    local key = i .. "," .. j
+    seen[key] = true
+    local p = tile_centre(i, j)
+    if not on_map(p) then
+      return false
+    end
+    local what = in_the_way(character, layers, p)
+    if what then
+      blocked[key] = true
+      bounds[#bounds + 1] = { what = what, at = p }
+    else
+      free[key] = true
+      stack[#stack + 1] = { i, j }
+    end
+    return true
+  end
   while #stack > 0 do
     local cell = table.remove(stack)
     tiles = tiles + 1
     if tiles > ENCLOSED_MAX_TILES then
       return false
     end
+    local ci, cj = cell[1], cell[2]
     for _, step in ipairs(NEIGHBOURS) do
-      local i, j = cell[1] + step[1], cell[2] + step[2]
-      local key = i .. "," .. j
-      if not seen[key] then
-        seen[key] = true
-        local p = tile_centre(i, j)
-        if not on_map(p) then
-          return false
-        end
-        local what = in_the_way(character, layers, p)
-        if what then
-          bounds[#bounds + 1] = { what = what, at = p }
-        else
-          free[key] = true
-          stack[#stack + 1] = { i, j }
-        end
+      local i, j = ci + step[1], cj + step[2]
+      if not seen[i .. "," .. j] and not visit(i, j) then
+        return false
+      end
+    end
+    -- With either tile beside a diagonal step free, the steps above get
+    -- there; with both blocked only the corner point between them can.
+    for _, step in ipairs(DIAGONALS) do
+      local i, j = ci + step[1], cj + step[2]
+      if
+        not seen[i .. "," .. j]
+        and blocked[i .. "," .. cj]
+        and blocked[ci .. "," .. j]
+        and not in_the_way(character, layers, { x = math.max(i, ci), y = math.max(j, cj) })
+        and not visit(i, j)
+      then
+        return false
       end
     end
   end
@@ -691,11 +717,17 @@ local function water_touches(character, layers, from, free)
   return false
 end
 
-local function no_path_reason(character, target)
+-- The collision layers the character walks into.
+local function walk_layers(character)
   local layers = {}
   for layer in pairs(character.prototype.collision_mask.layers) do
     layers[#layers + 1] = layer
   end
+  return layers
+end
+
+local function no_path_reason(character, target)
+  local layers = walk_layers(character)
   local here = character.position
   local closed, room, bounds, free = room_around(character, layers, here)
   -- What stands at the target shows only on the explored map, as on a
@@ -744,6 +776,75 @@ local function no_path_reason(character, target)
     )
   end
   return "no path: nothing walkable reaches that point"
+end
+
+-- Whether a building just placed may have cut the room around it in two:
+-- it stops the character, and the free tiles in the ring around its
+-- footprint aren't one unbroken arc, so it joins up obstacles. A path that
+-- crossed its footprint can go round it otherwise. Only then is the agent's
+-- room filled, which takes far longer (about 65 ms for 1600 tiles).
+local function may_cut_room(character, layers, entity)
+  local blocks = false
+  local walks_into = character.prototype.collision_mask.layers
+  for layer in pairs(entity.prototype.collision_mask.layers) do
+    blocks = blocks or walks_into[layer] ~= nil
+  end
+  if not blocks then
+    return false
+  end
+  local box = entity.bounding_box
+  local left, top = math.floor(box.left_top.x), math.floor(box.left_top.y)
+  local right, bottom = math.ceil(box.right_bottom.x) - 1, math.ceil(box.right_bottom.y) - 1
+  -- The ring of tiles around the footprint, clockwise from its top left.
+  local ring = {}
+  for i = left - 1, right + 1 do
+    ring[#ring + 1] = { i, top - 1 }
+  end
+  for j = top, bottom + 1 do
+    ring[#ring + 1] = { right + 1, j }
+  end
+  for i = right, left - 1, -1 do
+    ring[#ring + 1] = { i, bottom + 1 }
+  end
+  for j = bottom, top, -1 do
+    ring[#ring + 1] = { left - 1, j }
+  end
+  local free = {}
+  for k, cell in ipairs(ring) do
+    free[k] = not in_the_way(character, layers, tile_centre(cell[1], cell[2]))
+  end
+  local arcs = 0
+  for k = 1, #ring do
+    if free[k] and not free[k == 1 and #ring or k - 1] then
+      arcs = arcs + 1
+    end
+  end
+  return arcs > 1
+end
+
+-- Why the agent can't walk anywhere now that a building is down, if that
+-- building closed the room it stands in: the fill `walk` explains a missing
+-- route with (decision 51) finds no way out, and the building is one of
+-- the room's walls.
+local function enclosed_by(character, entity)
+  local layers = walk_layers(character)
+  if not may_cut_room(character, layers, entity) then
+    return nil
+  end
+  local closed, room, bounds = room_around(character, layers, character.position)
+  if not (closed and bounds) then
+    return nil
+  end
+  for _, bound in ipairs(bounds) do
+    if bound.what == entity then
+      return string.format(
+        "you are enclosed: no walkable route leaves your position now (about %d tiles of room); mine this %s, or another building around you, to get out",
+        room,
+        entity.name
+      )
+    end
+  end
+  return nil
 end
 
 function M.on_path(event)
@@ -1520,6 +1621,9 @@ local function place(params)
   ---@cast entity LuaEntity
   local view = entity_view(entity)
   view.already_there = already or nil
+  if not already then
+    view.enclosed = enclosed_by(character, entity)
+  end
   return view
 end
 

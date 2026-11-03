@@ -866,6 +866,35 @@ def test_placing_a_building_overlapping_its_twin_is_blocked(world: World) -> Non
     assert world.lua("game.surfaces[1].count_entities_filtered{name='assembling-machine-1'}") == 1
 
 
+def test_placing_a_building_that_shuts_the_agent_in_says_so(world: World) -> None:
+    # A one-tile corridor along y 0, between two rows of walls from x -5 to
+    # 4, closed by a wall at its west end and open at its east end.
+    for x in range(-5, 5):
+        for y in (-1, 1):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    put(world, "stone-wall", -4.5, 0.5)
+    world.lua("storage.agent.character.teleport{0.5, 0.5}")
+    give(world, "small-electric-pole", 2)
+
+    # A pole just past the corridor's end leaves a diagonal step between it
+    # and each row's last wall, which the pathfinder takes.
+    past_the_end = world.agent.call("place", {"item": "small-electric-pole", "x": 5.5, "y": 0.5})
+    assert "enclosed" not in past_the_end
+    out = run_until_done(world, world.agent.call("walk", {"x": 10.5, "y": 0.5})["id"], 600)
+    assert out["state"] == "done"
+
+    # A pole across the corridor, as in the speedrun test of 2026-11-03.
+    world.lua("storage.agent.character.teleport{0.5, 0.5}")
+    across = world.agent.call("place", {"item": "small-electric-pole", "x": 3.5, "y": 0.5})
+
+    assert across["enclosed"] == (
+        "you are enclosed: no walkable route leaves your position now (about 7 tiles of room); "
+        "mine this small-electric-pole, or another building around you, to get out"
+    )
+    shut_in = run_until_done(world, world.agent.call("walk", {"x": 10.5, "y": 0.5})["id"], 600)
+    assert "you are enclosed" in shut_in["error"]
+
+
 def test_a_furnace_smelts_what_the_agent_puts_in(world: World) -> None:
     give(world, "stone-furnace", 1)
     give(world, "coal", 2)

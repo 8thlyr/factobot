@@ -144,6 +144,8 @@ enum Command {
     /// the tile grid; the result shows where it went. If the same building
     /// already stands there facing the same way, nothing is used up and the
     /// result says `already_there`; facing another way, rotate it instead.
+    /// If the building leaves you no walkable way out, the result says
+    /// `enclosed` and what to mine to get out.
     ///
     /// With --to, drag a straight line of them (belts, pipes, walls, poles
     /// with --spacing) from X,Y to the --to end, as a player does while
