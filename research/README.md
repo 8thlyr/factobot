@@ -63,14 +63,6 @@ Scanned in factobot test worlds on 2026-11-02 with factobot's own map settings. 
 | How long is the research queue? | 7. The eighth `fac research` call is rejected with "the research queue would not take ...". |
 | Water to steam ratio in 2.1.24 | 1 water to 10 steam (`data/changelog.txt`, 2.0.7). |
 
-## Gaps in fac that block or slow a rocket run
-
-Found while researching; none is fixed here.
-
-- **No launch command.** Nothing in fac launches the rocket ([production-chains §1](production-chains.md)).
-- **Fish can't be mined.** `mine` accepts resources, trees, rocks (`simple-entity`), own buildings and ground items (`NATURAL` in `mod/factobot/agent.lua`); a `fish` entity is rejected with "can't be mined by hand", so the agent cannot get the payload.
-- **Underground belts place only as entrances.** `place` creates them without a belt `type`, which defaults to `"input"`. Whether `rotate` turns one into an exit is unverified ([layout-and-logistics](layout-and-logistics.md)).
-
 ## Benchmark finding: seeds 1 to 5 are near-duplicates
 
 Small consecutive seeds generate the same terrain and near-identical rocks, and ore layouts repeat in pairs (2 = 3, 4 = 5, and in [early-game.md](early-game.md)'s wider scan 6 = 7, 8 = 9). Decision 44's five seeds therefore give three ore maps on one terrain. Large seeds (1000, 123456, 987654321 and others) all differed. Spreading the seeds, for example to large random u32 values, would restore the variation decision 20 assumes.
