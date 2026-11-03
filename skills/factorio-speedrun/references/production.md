@@ -92,7 +92,7 @@ Size each stage so its production time is about its build time. Every machine co
 | Red and green | 0.3/s each | about 12 AM1 (3 red, 4 green, 1 gear, 1 cable, 1 circuit, 1 inserter, 1 belt), 10 stone furnaces | 6 to 10 | none | 9 (8 after `research-speed-1`) | 1 boiler, 2 engines to start; 2 boilers, 4 engines at full size (load about 2 MW) |
 | Blue | red and green 0.5/s, blue 0.25/s | 22 (4 blue, 4 engine, 3 advanced circuit, 3 red, 4 green, cable), 18 furnaces (2 for steel), 1 to 2 chemical plants | about 21 iron and copper | 2 refineries, pumpjacks for 40 crude/s | 16 | 4 boilers, 8 engines |
 | Purple and yellow | all five at 0.25/s | 59 in total, 99 furnaces in total, 6 chemical plants in total | about 107 in total | 3 refineries, 5 to 6 pumpjacks at 100% | 16 to 24 | 13 boilers, 25 engines |
-| Rocket parts | 100 parts over about 1.8 h | +18 (3 LDS, 3 rocket fuel, 2 processing unit), +26 furnaces, +3 chemical plants (solid fuel) | +32 | +1.4 refineries | | +4 boilers, +8 engines |
+| Rocket parts | 100 parts over about 1.8 h | +18 (3 LDS, 3 rocket fuel, 2 processing unit), +26 furnaces, +3 chemical plants (solid fuel) | +32 | +1.4 refineries, +3 pumpjacks at 100% | | +4 boilers, +8 engines |
 
 Production is back-loaded: purple, yellow and the rocket need most of the plates. Build the last third of mining while blue runs. Lower-tier machines carry over, so the red and green line keeps serving later stages.
 
