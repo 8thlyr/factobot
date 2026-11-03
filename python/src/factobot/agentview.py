@@ -133,13 +133,15 @@ class View:
             self.line(BOLD, f"agent started: {event.get('model')}")
         elif kind == "system" and event.get("subtype") == "permission_denied":
             self.line(YELLOW, f"denied: {event.get('tool_name')}")
-        elif kind == "assistant":
-            for block in event.get("message", {}).get("content", []):
-                self.assistant(block)
-        elif kind == "user":
-            content = event.get("message", {}).get("content", [])
+        elif kind in ("assistant", "user"):
+            message = event.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
             for block in content if isinstance(content, list) else []:
-                if block.get("type") == "tool_result":
+                if not isinstance(block, dict):
+                    continue
+                if kind == "assistant":
+                    self.assistant(block)
+                elif block.get("type") == "tool_result":
                     self.result(block.get("content"), is_error=bool(block.get("is_error")))
         elif kind == "result":
             cost = event.get("total_cost_usd")
@@ -156,9 +158,11 @@ class View:
         if kind == "session":
             self.line(BOLD, "agent started: omp")
         elif kind == "message_end" and isinstance(message, dict):
-            if message.get("role") == "assistant":
-                for block in message.get("content", []):
-                    self.assistant(block)
+            content = message.get("content")
+            if message.get("role") == "assistant" and isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict):
+                        self.assistant(block)
         elif kind == "tool_execution_end":
             result = event.get("result")
             content = result.get("content") if isinstance(result, dict) else result
@@ -167,11 +171,12 @@ class View:
             self.line(BOLD, "agent finished")
 
     def assistant(self, block: dict[str, Any]) -> None:
-        if block.get("type") == "text" and block.get("text", "").strip():
-            self.line(BOLD, block["text"].strip())
-        elif block.get("type") == "thinking" and block.get("thinking", "").strip():
+        text, thinking = block.get("text"), block.get("thinking")
+        if block.get("type") == "text" and isinstance(text, str) and text.strip():
+            self.line(BOLD, text.strip())
+        elif block.get("type") == "thinking" and isinstance(thinking, str) and thinking.strip():
             # Recent Claude models leave thinking text out by default; show it when there is some.
-            self.line(DIM, block["thinking"].strip())
+            self.line(DIM, thinking.strip())
         elif block.get("type") in ("tool_use", "toolCall"):
             # Claude Code's tool_use carries `input`, omp's toolCall `arguments`.
             tool_input = block.get("input", block.get("arguments", {}))

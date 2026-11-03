@@ -93,6 +93,28 @@ def test_known_harness_leaves_the_call_log_to_its_transcript() -> None:
     ]
 
 
+def test_malformed_messages_are_skipped() -> None:
+    init = {"type": "system", "subtype": "init", "model": "m"}
+    assert render(
+        [
+            init,
+            {"type": "user", "message": "text"},
+            {"type": "assistant", "message": {"content": "text"}},
+            {"type": "assistant", "message": {"content": ["text", {"type": "text", "text": 1}]}},
+            {"type": "user", "message": {"content": [None]}},
+        ],
+        [],
+    ) == ["agent started: m"]
+    assert render(
+        [
+            {"type": "session"},
+            {"type": "message_end", "message": {"role": "assistant", "content": "text"}},
+            {"type": "message_end", "message": {"role": "assistant", "content": ["text"]}},
+        ],
+        [],
+    ) == ["agent started: omp"]
+
+
 def test_escape_sequences_reach_the_terminal_as_text() -> None:
     # OSC 52 writes the watcher's clipboard, OSC 0 sets the window title, CSI clears the screen.
     text = "hi \x1b]52;c;ZWNobyBwd25lZA==\x07 \x1b]0;owned\x07 \x9b2J\x1b[2J done"
