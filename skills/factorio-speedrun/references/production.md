@@ -107,7 +107,7 @@ Delivery, not mining, limits the red and green stage. In a test run the first ho
 | Heavy cracking (chemical plant) | 20 heavy + 15 water to 15 light |
 | Light cracking (chemical plant) | 15 light + 15 water to 10 petroleum |
 
-- Start with basic processing: one input, one output, nothing backs up. Switch each refinery to `advanced-oil-processing` with `fac recipe` right after blue: 2.17 times the petroleum, and the only source of light oil (rocket fuel) and heavy oil (lubricant).
+- Start with basic processing: one input, one output, nothing backs up. Switch each refinery to `advanced-oil-processing` with `fac recipe` once that technology is researched (Q6 in research.md, well after the first blue packs): 2.17 times the petroleum, and the only source of light oil (rocket fuel) and heavy oil (lubricant).
 - Advanced processing stops when any output backs up. Give heavy oil, light oil and petroleum each a sink: cracking, solid fuel, lubricant or a storage tank.
 - All petroleum: refinery : heavy cracking : light cracking about 8 : 2 : 7.
 - Rocket fuel takes 110 light oil each (10 solid fuel from light oil plus 10 light oil). Make solid fuel from light oil, not petroleum.

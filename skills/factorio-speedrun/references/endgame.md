@@ -12,7 +12,7 @@ Read this when you start the oil phase, and again before building purple, yellow
 
 ## Blue (chemical science)
 
-Two packs per craft from 2 engines, 3 advanced circuits and 1 sulfur, 24 s. Engines come only from assemblers (10 s, steel, gear, 2 pipes). Advanced circuits need plastic: carry plastic in stacks of 100 from the oil site, or pipe petroleum to the plastic plants at the base. Target 0.25 blue/s: about 4 blue AM2, 3 engine AM2 (or AM1), 3 advanced-circuit AM2 plus their cable and circuit supply. After the first blue packs, switch refineries to `advanced-oil-processing` (water into box 1) and add cracking: refinery : heavy cracking : light cracking about 8 : 2 : 7.
+Two packs per craft from 2 engines, 3 advanced circuits and 1 sulfur, 24 s. Engines come only from assemblers (10 s, steel, gear, 2 pipes). Advanced circuits need plastic: carry plastic in stacks of 100 from the oil site, or pipe petroleum to the plastic plants at the base. Target 0.25 blue/s: about 4 blue AM2, 3 engine AM2 (or AM1), 3 advanced-circuit AM2 plus their cable and circuit supply. Once `advanced-oil-processing` is researched (Q6 in research.md), switch refineries to it (water into box 1) and add cracking: refinery : heavy cracking : light cracking about 8 : 2 : 7.
 
 ## Purple (production science) before yellow
 
