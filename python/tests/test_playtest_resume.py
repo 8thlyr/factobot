@@ -37,8 +37,8 @@ skills = [
     str(path.relative_to(home))
     for path in sorted(home.glob("**/SKILL.md"))
 ]
-print(json.dumps({{"type": "session", "id": "fake-session"}}))
-print(json.dumps({{"type": "system", "subtype": "init", "session_id": "fake-session"}}))
+print(json.dumps({{"type": "session", "id": "omp-session"}}))
+print(json.dumps({{"type": "system", "subtype": "init", "session_id": "claude-session"}}))
 print(json.dumps({{
     "type": "fake",
     "run": run,
@@ -198,7 +198,7 @@ def test_preset_with_a_skill_is_resumed_until_the_rocket_launches(
             assert run["omp_config"] == "bash:\n  autoBackground:\n    enabled: false\n"
     assert "--resume" not in first["argv"]
     resumed = second["argv"]
-    assert resumed[resumed.index("--resume") + 1] == "fake-session"
+    assert resumed[resumed.index("--resume") + 1] == f"{preset}-session"
     message = "The rocket has not launched yet. Keep playing."
     if preset == "omp":
         assert resumed[-1] == message
