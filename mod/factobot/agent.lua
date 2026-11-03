@@ -478,8 +478,9 @@ local function tile_centre(i, j)
 end
 
 -- Flood-fill from the free tile nearest a position. Returns whether the
--- room there is closed, how many tiles it has and what bounds it; nothing
--- when no tile next to the position is free.
+-- room there is closed, how many tiles it has, what bounds it and the set
+-- of its tiles keyed "i,j"; nothing when no tile next to the position is
+-- free.
 local function room_around(character, layers, from)
   local candidates = {}
   for di = -1, 1 do
@@ -501,6 +502,7 @@ local function room_around(character, layers, from)
     return nil
   end
   local seen = { [start[1] .. "," .. start[2]] = true }
+  local free = { [start[1] .. "," .. start[2]] = true }
   local stack, tiles, bounds = { start }, 0, {}
   while #stack > 0 do
     local cell = table.remove(stack)
@@ -518,12 +520,13 @@ local function room_around(character, layers, from)
         if what then
           bounds[#bounds + 1] = { what = what, at = p }
         else
+          free[key] = true
           stack[#stack + 1] = { i, j }
         end
       end
     end
   end
-  return true, tiles, bounds
+  return true, tiles, bounds, free
 end
 
 -- What is in the way, in words: "water", or a name and position.
@@ -551,27 +554,34 @@ local function no_path_reason(character, target)
   for layer in pairs(character.prototype.collision_mask.layers) do
     layers[#layers + 1] = layer
   end
+  -- What stands at the target shows only on the explored map, as on a
+  -- player's map view.
+  local chunk = math.floor(target.x / CHUNK) .. "," .. math.floor(target.y / CHUNK)
+  local explored = state().explored[chunk]
+  if explored then
+    local inside = in_the_way(character, layers, target)
+    if inside then
+      return string.format(
+        "no path: the target is in %s; walk to a point beside it, or walk with a larger within",
+        obstacle(inside, target)
+      )
+    end
+  end
   local here = character.position
-  local closed, room, bounds = room_around(character, layers, here)
+  local closed, room, bounds, free = room_around(character, layers, here)
   if closed then
+    -- A target inside the agent's own room needs no way out.
+    if free and free[math.floor(target.x) .. "," .. math.floor(target.y)] then
+      return "no path: nothing walkable reaches that point"
+    end
     return string.format(
       "no path: you are enclosed; no walkable route leaves your position (about %d tiles of room). Mine a way out, such as the %s",
       room or 0,
       nearest_bound(bounds, target)
     )
   end
-  -- What stands at the target shows only on the explored map, as on a
-  -- player's map view.
-  local chunk = math.floor(target.x / CHUNK) .. "," .. math.floor(target.y / CHUNK)
-  if not state().explored[chunk] then
+  if not explored then
     return "no path: nothing walkable reaches that point"
-  end
-  local inside = in_the_way(character, layers, target)
-  if inside then
-    return string.format(
-      "no path: the target is in %s; walk to a point beside it, or walk with a larger within",
-      obstacle(inside, target)
-    )
   end
   closed, room, bounds = room_around(character, layers, target)
   if closed then
