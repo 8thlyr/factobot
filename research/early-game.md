@@ -164,7 +164,7 @@ Coal drills per burner pair: 0.2125 / 0.06 ≈ 3.5 pairs per coal drill [INFEREN
 
 - Since 2.0, a burner inserter refuels itself from fuel it carries, even if the target does not need fuel ([wiki Burner inserter](https://wiki.factorio.com/Burner_inserter), history 2.0.7). That makes it the standard way to feed a boiler from a coal belt or chest.
 - It cannot take fuel out of furnaces or other fuel-using buildings. On a furnace output it needs its own fuel (same wiki page).
-- Placed burner inserters start with 25% of a wood (0.5 MJ), enough to pick up one item ([entities.lua L2637-2638][binserter]).
+- Placed burner inserters start with 25% of a wood (0.5 MJ), enough to move about 7 items (0.5 MJ / 69 kJ) ([entities.lua L2637-2638][binserter]).
 
 **Agent:** a burner inserter from the furnace into a chest raises the time between `take`s per pair from 400 s (furnace slot) to 6400 s (wooden chest, 1600 plates). That cuts per-pair upkeep from about 0.0036 to about 0.0013 commands/s. It costs 3 Fe + 2 wood (or 8 Fe) + 3 commands [INFERENCE]. It is worth it for any pair meant to run longer than about 20 minutes. Up to 4 inserters can feed one 1×1 chest, so one `take` can collect from several furnaces (layout is left to the layout research).
 
