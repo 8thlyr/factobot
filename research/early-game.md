@@ -204,7 +204,7 @@ Coal drills per burner pair: 0.2125 / 0.06 ≈ 3.5 pairs per coal drill [INFEREN
 
 Machines: assembler 1 crafting speed 0.5 at 75 kW, assembler 2 0.75 at 150 kW, lab research speed 1 at 60 kW ([entities.lua L3163, L3257, L3880][asm]). A red pack takes 10 s in an assembler 1.
 
-**Agent:** one `craft` command handles one recipe and crafts its intermediates, so queue the big items (lab, steam engine, 10 red packs) as soon as the plates exist. They run while you walk and mine. Hand-craft time is rarely the bottleneck in the first 15 minutes: the whole milestone-1 shopping list is about 120 s of crafting.
+**Agent:** one `craft` command handles one recipe and crafts its intermediates, so queue the big items (lab, steam engine) as soon as the plates exist. Queue the 10 red packs in a separate `craft` after the lab craft finishes, because the lab craft unlocks their recipe and `craft` rejects a locked recipe. They run while you walk and mine. Hand-craft time is rarely the bottleneck in the first 15 minutes: the whole milestone-1 shopping list is about 120 s of crafting.
 
 ## 7. Trigger technologies and the earliest research
 
@@ -265,7 +265,7 @@ All of this section is `[INFERENCE]`. Assumptions: L = 10 s per command. Distanc
 | Lab | 36 | 15 | | | 21.5 |
 | Offshore pump + boiler + steam engine | 42 | | 5 | | 13 |
 | 2 small poles | | 1 | | 1 | 0.5 |
-| 10 hand-made red packs (for automation) | 20 | 10 | | | 55 |
+| 10 hand-made red packs (for automation, crafted after the lab) | 20 | 10 | | | 55 |
 | Assembler 1 | 22 | 4.5 | | | 6.75 |
 | Inputs for the first assembler packs (5 packs) | 10 | 5 | | | 2.5 |
 | **Total** | **130** | **35.5** | **5** | **1** | **≈ 100** |
@@ -286,18 +286,18 @@ Plus research time: automation is 10 units × 10 s = 100 s on one lab. A second 
 |---|---|---|---|---|
 | A. Scout | 2 | 0:20 | `map`; `observe` radius 32 | Patches, water and visible rocks known |
 | B. Fuel and stone | 6 | 1:20 | walk + mine the nearest huge rock; walk + mine a second huge rock (or a big rock) within about 100 tiles; `craft stone-furnace` × 5 | About 74 coal, 74 to 94 stone, 5 furnaces |
-| C. Iron start | 6 | 2:20 | walk to iron edge; place kit drill; place furnace at its drop point; insert 10 coal into drill and 5 into furnace; `mine iron-ore --count 200` (cancelled when phase E walks away; restart it after each walk) | Pair 1 at 0.25/s; body mining 0.495/s |
+| C. Iron start | 6 | 2:20 | walk to iron edge; place kit drill; place furnace at its drop point; insert 25 coal into drill and 10 into furnace; `mine iron-ore --count 200` (cancelled when phase E walks away; restart it after each walk) | Pair 1 at 0.25/s; body mining 0.495/s |
 | D. Hand-smelt | 6 | 3:30 | place 2 furnaces in reach; 5 coal each; insert the ore mined so far (about 40), split between them | Iron rate ≈ 0.25 + 0.495 = 0.745/s. Steam power fires at about 4:20 (50 smelted). |
-| E. Coal | 8 | 6:30 | take plates (about 100 Fe by 5:20: 8 + 49 from pair 1 + about 60 hand-smelted); `craft burner-mining-drill` × 2 + `craft iron-chest` × 2 (34 Fe); walk to coal; place 2 drills + 2 chests; 10 coal each; walk back and restart `mine` | +0.425 coal/s net from about 6:30 |
+| E. Coal | 8 | 6:30 | take plates (about 100 Fe by 5:20: 8 + 49 from pair 1 + about 60 hand-smelted); `craft burner-mining-drill` × 2 + `craft iron-chest` × 2 (34 Fe); walk to coal; place 2 drills + 2 chests; 12 coal each (the rock coal left after pair 1, the hand furnaces and the copper furnace); walk back and restart `mine` | +0.5 coal/s into the chests from about 6:30 |
 | F. Copper | 7 | 8:30 | walk to copper; `mine copper-ore --count 40` (81 s); place a furnace there with 5 coal; insert the ore in 2 batches; craft 1 more drill pair for copper if Fe allows | Electronics fires at about 7:30 (10 Cu smelted); about 40 Cu by 9:00 |
-| G. More iron pairs | 12 to 16 | 10:30 | take plates; craft 3 to 4 drills; place each pair (4 commands) as coal allows | 4 to 5 iron pairs ≈ 1.1 Fe/s |
-| H. Power and lab | 12 | 12:30 | `craft lab`, `craft steam-engine`, `craft boiler`, `craft offshore-pump`, `craft small-electric-pole`, `craft automation-science-pack` × 10 (queued while walking); walk to water; place pump, boiler, engine, pole, lab; 20 coal into the boiler; insert 10 red packs; `research automation` | Automation runs 12:30 to 14:10 |
-| I. Assembler red | 9 | 15:00 | `craft assembling-machine-1`; place next to the lab; `recipe automation-science-pack`; insert copper + gears; `research electric-mining-drill` (queued); after 10 s take the pack and insert it into the lab (or place an inserter) | **Milestone 1 at about 15 minutes** |
+| G. More iron pairs | 21 | 12:00 | take plates; craft 3 drills; walk to coal (about 9:40); take both chests (about 95 coal); put 10 back into each coal drill; walk back; put 10 coal into pair 1's furnace; place each new pair (4 commands, 15 coal) | 4 iron pairs ≈ 1.0 Fe/s |
+| H. Power and lab | 13 | 14:10 | `craft lab`, `craft steam-engine`, `craft boiler`, `craft offshore-pump`, `craft small-electric-pole` (queued while walking); walk to water; `craft automation-science-pack --count 10` once the lab craft has finished; place pump, boiler, engine, pole, lab; 20 coal into the boiler; insert 10 red packs; `research automation` | Automation runs 14:10 to 15:50 |
+| I. Assembler red | 9 | 16:40 | `craft assembling-machine-1`; place next to the lab; `recipe automation-science-pack`; insert copper + gears; `research electric-mining-drill` (queued); after 10 s take the pack and insert it into the lab (or place an inserter) | **Milestone 1 at about 17 minutes** |
 
 Total: about 70 commands. Checks on the balances:
 
-- **Coal:** start 74. Spending: pair 1 15, hand furnaces 10, coal drills 20, copper furnace 5, 4 more iron pairs at 15 each (60), boiler 20, so 130 total. Income: coal drills 0.425/s × (15:00 − 6:30) = 217. Balance stays positive only if the extra iron pairs are placed after about 8:00 [INFERENCE]. Without the coal drills, the 74 coal covers pair 1, the hand furnaces and the first fill of about 3 more pairs, and those run dry about 4.5 minutes after placement (10 coal per drill = 267 s).
-- **Iron by 12:00:** 8 start + pair 1 (0.25 × 600 = 150) + hand ore about 140 (about 280 s of mining between the walks in phases E, F and H) + 4 pairs from about 9:30 (0.25 × 4 × 150 = 150) ≈ 450. Spending: 6 drills 54 + 2 chests 16 + milestone list 130 = 200. Surplus ≈ 250 Fe for electric drills (23 Fe each) right after automation.
+- **Coal:** start 74 from two huge rocks, all spent by 6:30: pair 1 35 (25 drill, 10 furnace), hand furnaces 10, copper furnace 5, coal drills 12 each (24). The coal drills then put 0.5 coal/s into their chests (their own fuel comes from the fill), so the chests hold about 95 when phase G empties them at 9:40. G spends 20 refuelling the coal drills, 10 on pair 1's furnace and 45 on 3 new pairs, and the boiler takes the last 20. Fuel lives [INFERENCE]: pair 1's drill 25 coal = 667 s (to about 13:10); its furnace 10 coal = 556 s at 80% busy (to about 11:15, about 20:30 after the G refuel); the coal drills 12 coal = 320 s (to about 11:50, about 16:15 after the refuel); the new pairs 10 coal per drill = 267 s, so they run dry about 4.5 minutes after placement and need the next coal trip.
+- **Iron by 12:00:** 8 start + pair 1 (0.25 × 600 = 150, running because G refuels its furnace) + hand ore about 140 (about 280 s of mining between the walks in phases E, F and H) + 3 pairs placed from about 10:00 to 11:30 (0.25 × 3 × 75 ≈ 55) ≈ 350. Spending: 6 drills 54 + 2 chests 16 + milestone list 130 = 200. Surplus ≈ 150 Fe for electric drills (23 Fe each) right after automation.
 - **Action-bound check:** 70 commands × 10 s = 700 s ≈ 11.7 min against the 15 min total. The rest is research (100 s) and waiting for smelting. Milestone time scales almost linearly with L: about 9 to 10 min at L = 5 s, about 24 min at L = 20 s, about 35 min at L = 30 s.
 
 Lean variant (milestone 1 only): skip phases E and G (about 22 commands) and hand-mine everything into 3 to 4 furnaces. Milestone 1 lands about 2 to 3 minutes earlier at L = 10 s, but the factory then has about 150 fewer plates and no coal supply, and the gap reverses within roughly the next 10 minutes. Recommended only if milestone timing is scored separately and weighted heavily.
