@@ -70,6 +70,9 @@ CLAUDE_FLAGS = [
     "--no-session-persistence",
 ]
 
+# Seconds the agent gets to exit after SIGTERM before it is killed.
+AGENT_STOP_GRACE = 10.0
+
 
 def run_playtest(
     task: str,
@@ -141,7 +144,7 @@ def run_playtest(
                     if agent.poll() is None:
                         agent.terminate()
                         try:
-                            agent.wait(timeout=10)
+                            agent.wait(timeout=AGENT_STOP_GRACE)
                         except subprocess.TimeoutExpired:
                             agent.kill()
                             agent.wait()
