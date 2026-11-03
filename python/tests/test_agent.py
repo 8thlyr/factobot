@@ -142,6 +142,33 @@ def test_walk_fails_when_nothing_reaches_the_target(world: World) -> None:
 
     assert failed["state"] == "failed"
     assert "no path" in failed["error"]
+    # The walls close in the target, not the agent.
+    assert "target is enclosed" in failed["error"]
+    assert "stone-wall" in failed["error"]
+
+
+def test_a_walk_from_inside_walls_says_the_agent_is_enclosed(world: World) -> None:
+    for d in range(-3, 4):
+        for x, y in ((d, -3), (d, 3), (-3, d), (3, d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+
+    walk = world.agent.call("walk", {"x": 20.5, "y": 0.5})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert "you are enclosed" in failed["error"]
+    # It names a wall to mine on the way out, the one nearest the target.
+    assert "stone-wall at 3.5, 0.5" in failed["error"]
+
+
+def test_a_walk_into_a_building_says_so(world: World) -> None:
+    put(world, "assembling-machine-1", 10.5, 0.5)
+
+    walk = world.agent.call("walk", {"x": 10.5, "y": 0.5, "within": 0})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert "assembling-machine-1 at 10.5, 0.5" in failed["error"]
 
 
 def test_a_walk_that_gets_boxed_in_fails_as_stuck(world: World) -> None:

@@ -68,7 +68,10 @@ enum Command {
     #[command(after_help = "Examples:\n  fac map")]
     Map,
     /// Walk to a position along a planned route, at running speed. One walk
-    /// goes at most 500 tiles.
+    /// goes at most 500 tiles. The route goes through whole tiles: you can't
+    /// be routed between two buildings standing side by side. When there is
+    /// no route, the error says whether you or the target is closed in and
+    /// what stands in the way.
     #[command(
         after_help = "Examples:\n  fac walk 12,-30\n  fac walk 12,-30 --within 2 --wait\n\nA new walk or mine replaces the running one."
     )]

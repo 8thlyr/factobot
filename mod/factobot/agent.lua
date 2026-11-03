@@ -443,6 +443,140 @@ local function step_walk(character, job)
   end
 end
 
+-- Why the pathfinder found no route, as near as the mod can tell. The
+-- pathfinder only says it failed, so the mod flood-fills the tiles where it
+-- would route the character, from the agent and from the target: those
+-- where the character fits standing at the tile's centre (probed: the
+-- pathfinder won't route between two inserters, poles or furnaces standing
+-- side by side, though the character fits between them). A fill that runs
+-- out of tiles before ENCLOSED_MAX_TILES is closed in.
+local ENCLOSED_MAX_TILES = 1600
+local NEIGHBOURS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+
+-- What stops the character standing at a point: an entity it collides
+-- with, "water" (any tile it can't walk on), or nil when it fits there.
+local function in_the_way(character, layers, p)
+  local box = character.prototype.collision_box
+  local area = {
+    { p.x + box.left_top.x, p.y + box.left_top.y },
+    { p.x + box.right_bottom.x, p.y + box.right_bottom.y },
+  }
+  local surface = character.surface
+  for _, other in pairs(surface.find_entities_filtered({ area = area, collision_mask = layers })) do
+    if other ~= character then
+      return other
+    end
+  end
+  if surface.count_tiles_filtered({ area = area, collision_mask = layers }) > 0 then
+    return "water"
+  end
+  return nil
+end
+
+local function tile_centre(i, j)
+  return { x = i + 0.5, y = j + 0.5 }
+end
+
+-- Flood-fill from the free tile nearest a position. Returns whether the
+-- room there is closed, how many tiles it has and what bounds it; nothing
+-- when no tile next to the position is free.
+local function room_around(character, layers, from)
+  local candidates = {}
+  for di = -1, 1 do
+    for dj = -1, 1 do
+      local i, j = math.floor(from.x) + di, math.floor(from.y) + dj
+      candidates[#candidates + 1] = { i, j, distance(from, tile_centre(i, j)) }
+    end
+  end
+  table.sort(candidates, function(a, b)
+    return a[3] < b[3]
+  end)
+  local start
+  for _, candidate in ipairs(candidates) do
+    if not start and not in_the_way(character, layers, tile_centre(candidate[1], candidate[2])) then
+      start = { candidate[1], candidate[2] }
+    end
+  end
+  if not start then
+    return nil
+  end
+  local seen = { [start[1] .. "," .. start[2]] = true }
+  local stack, tiles, bounds = { start }, 0, {}
+  while #stack > 0 do
+    local cell = table.remove(stack)
+    tiles = tiles + 1
+    if tiles > ENCLOSED_MAX_TILES then
+      return false
+    end
+    for _, step in ipairs(NEIGHBOURS) do
+      local i, j = cell[1] + step[1], cell[2] + step[2]
+      local key = i .. "," .. j
+      if not seen[key] then
+        seen[key] = true
+        local p = tile_centre(i, j)
+        local what = in_the_way(character, layers, p)
+        if what then
+          bounds[#bounds + 1] = { what = what, at = p }
+        else
+          stack[#stack + 1] = { i, j }
+        end
+      end
+    end
+  end
+  return true, tiles, bounds
+end
+
+-- What is in the way, in words: "water", or a name and position.
+local function obstacle(what, at)
+  if what == "water" then
+    return string.format("water at %s, %s", round(at.x), round(at.y))
+  end
+  return string.format("%s at %s, %s", what.name, round(what.position.x), round(what.position.y))
+end
+
+-- The thing bounding a room nearest to a point.
+local function nearest_bound(bounds, to)
+  local best, best_away
+  for _, bound in ipairs(bounds) do
+    local away = distance(bound.what == "water" and bound.at or bound.what.position, to)
+    if not best_away or away < best_away then
+      best, best_away = obstacle(bound.what, bound.at), away
+    end
+  end
+  return best
+end
+
+local function no_path_reason(character, target)
+  local layers = {}
+  for layer in pairs(character.prototype.collision_mask.layers) do
+    layers[#layers + 1] = layer
+  end
+  local here = character.position
+  local closed, room, bounds = room_around(character, layers, here)
+  if closed then
+    return string.format(
+      "no path: you are enclosed; no walkable route leaves your position (about %d tiles of room). Mine a way out, such as the %s",
+      room or 0,
+      nearest_bound(bounds, target)
+    )
+  end
+  local inside = in_the_way(character, layers, target)
+  if inside then
+    return string.format(
+      "no path: the target is in %s; walk to a point beside it, or walk with a larger within",
+      obstacle(inside, target)
+    )
+  end
+  closed, room, bounds = room_around(character, layers, target)
+  if closed then
+    return string.format(
+      "no path: the target is enclosed; nothing walkable reaches it, blocked by %s",
+      nearest_bound(bounds, here)
+    )
+  end
+  return "no path: nothing walkable reaches that point"
+end
+
 function M.on_path(event)
   local s = state()
   local job
@@ -465,7 +599,7 @@ function M.on_path(event)
     return
   end
   if not event.path then
-    finish(job, "failed", { error = "no path: nothing walkable reaches that point" })
+    finish(job, "failed", { error = no_path_reason(character, job.target) })
     return
   end
   local path = {}
