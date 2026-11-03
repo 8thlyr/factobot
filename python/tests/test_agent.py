@@ -1411,6 +1411,21 @@ def test_research_shows_where_technologies_lead_without_queueing(world: World) -
     assert needs[-1] in ("advanced-circuit", "sulfur-processing")
     assert chemical["cost"]["units"] > 0
 
+    def show(tech: str) -> dict[str, Any]:
+        return world.agent.call("research", {"tech": tech, "show": True})
+
+    assert show("electronics")["state"] == "researched"
+    assert show("oil-processing")["state"] == "available"
+    world.agent.call("research", {"tech": "automation"})
+    world.agent.call("research", {"tech": "logistics"})
+    assert show("automation")["state"] == "current"
+    assert show("logistics")["state"] == "queued"
+    # A queued prerequisite is not still needed.
+    logistics_2 = show("logistics-2")
+    assert "logistics" in logistics_2["prerequisites"]
+    assert "logistics" not in logistics_2["needs"]
+    assert "logistic-science-pack" in logistics_2["needs"]
+
 
 def test_queueing_research_returns_the_queue_and_names_the_cap(world: World) -> None:
     research(world, "electronics", "steam-power", "automation-science-pack")
