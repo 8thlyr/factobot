@@ -4,9 +4,9 @@ Read this when you queue research. Source: `research/tech-tree.md` (Factorio 2.1
 
 ## How `fac research` behaves
 
-- `fac research TECH` appends one technology to the queue. The queue holds 7; the eighth call is rejected.
-- A technology is accepted only when every prerequisite is researched or already queued. Queue in the order below; nothing is added for you.
-- Trigger technologies can't be queued. They finish by themselves when their condition is met, and anything that needs them is rejected until then.
+- `fac research TECH` queues TECH and, before it, every prerequisite that is neither researched nor queued, in dependency order, as the game's tech screen does. The queue holds 7: when TECH and its missing prerequisites don't fit, nothing is queued and the message says how many slots it takes.
+- Queue the next pack's technology directly (for example `fac research chemical-science-pack` once oil is unlocked) rather than listing every step; check the resulting order with `fac research`.
+- Trigger technologies can't be queued. They finish by themselves when their condition is met; queueing anything that needs an unfinished one queues nothing and names the trigger (craft 10 copper plates, mine crude oil, and so on).
 - `fac research TECH --cancel` removes a technology and every queued technology behind it that depends on it. Progress on a cancelled technology is kept.
 - `fac research` with no argument shows the current research, its progress and the queue. Use it as the research check at every phase exit.
 
