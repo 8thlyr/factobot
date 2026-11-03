@@ -2,12 +2,22 @@
 //! starts it with the factobot mod and RCON on localhost, and stops it.
 //! The game port listens on localhost too unless `listen` names another
 //! address for remote spectators (`fac watch`).
+//!
+//! Only the daemon stops the server, by RCON `/quit`, so the server saves
+//! exactly once. Factorio saves when it gets SIGTERM or SIGINT but dies at
+//! once, mid-save, on a second one, and `systemctl stop` sends a second
+//! SIGTERM to the whole unit as soon as its main process exits. The server
+//! therefore runs in its own process group (a terminal's Ctrl-C reaches the
+//! daemon only), with SIGTERM blocked (signals sent to every process of a
+//! unit or session never reach it). A daemon killed outright takes the
+//! server with it, unsaved, as it did when they shared a process group.
 
 use std::fs;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
+use std::{io, ptr};
 
 use anyhow::{Context, Result, bail};
 use rand::distr::{Alphanumeric, SampleString};
@@ -18,7 +28,10 @@ use crate::rcon::{Rcon, RconError};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 const RCON_TIMEOUT: Duration = Duration::from_secs(10);
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a quitting server may take to save before it is killed. Saves
+/// of large factories take seconds; this stays under systemd's default
+/// TimeoutStopSec of 90 s, and the harness waits longer for the daemon.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Built-in content packs that ship with the 2.x headless build (which
 /// bundles the expansion) and stay off: the benchmark targets the base game
@@ -91,7 +104,8 @@ impl Server {
             .append(true)
             .open(&log_path)
             .with_context(|| format!("opening {}", log_path.display()))?;
-        let child = Command::new(&binary)
+        let mut command = Command::new(&binary);
+        command
             .arg("--config")
             .arg(&run.config_ini)
             .arg("--mod-directory")
@@ -112,6 +126,9 @@ impl Server {
             .stdout(Stdio::from(log.try_clone()?))
             .stderr(Stdio::from(log))
             .kill_on_drop(true)
+            .process_group(0);
+        shield_from_signals(&mut command);
+        let child = command
             .spawn()
             .with_context(|| format!("starting {}", binary.display()))?;
         let mut server = Self { child, log_path };
@@ -147,10 +164,13 @@ impl Server {
         self.child.try_wait().ok().flatten()
     }
 
-    /// Ask the server to quit (it saves first), then kill it if it hangs.
+    /// Ask the server to quit (it saves first), wait for it, and kill it
+    /// only if it is still running after `SHUTDOWN_TIMEOUT`.
     pub async fn stop(&mut self, rcon: Option<&mut Rcon>) -> Result<()> {
         if let Some(rcon) = rcon {
-            // The connection drops as the server exits, so an error here is expected.
+            // The connection drops as the server exits, so an error here is
+            // expected. A server already quitting on a SIGINT of its own
+            // ignores the command and saves anyway; either way, wait.
             let _ = rcon.exec("/quit").await;
         }
         match tokio::time::timeout(SHUTDOWN_TIMEOUT, self.child.wait()).await {
@@ -163,6 +183,40 @@ impl Server {
             }
         }
         Ok(())
+    }
+}
+
+/// Block SIGTERM in the server and kill it when the daemon dies (see the
+/// module docs). Factorio keeps an inherited signal mask in every thread
+/// (probed on 2.1.24: SIGTERM stays pending, SIGINT still saves).
+#[allow(unsafe_code)]
+fn shield_from_signals(command: &mut Command) {
+    let daemon = std::process::id();
+    // SAFETY: the closure runs in the forked child before exec and calls
+    // only async-signal-safe functions on its own stack.
+    unsafe {
+        command.pre_exec(move || {
+            let mut set = std::mem::zeroed::<libc::sigset_t>();
+            libc::sigemptyset(&mut set);
+            libc::sigaddset(&mut set, libc::SIGTERM);
+            let err = libc::pthread_sigmask(libc::SIG_BLOCK, &set, ptr::null_mut());
+            if err != 0 {
+                return Err(io::Error::from_raw_os_error(err));
+            }
+            // A saving death signal would be no use: the kernel sends it
+            // again each time the server is handed to another of the dying
+            // daemon's threads, and the second one cuts the save short
+            // (probed with SIGINT). It is sent when the forking thread
+            // exits, and tokio's worker threads live as long as the daemon.
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            // The daemon died before the death signal was armed.
+            if libc::getppid() != daemon as libc::pid_t {
+                return Err(io::Error::other("the daemon exited"));
+            }
+            Ok(())
+        });
     }
 }
 

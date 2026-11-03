@@ -20,9 +20,11 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -86,6 +88,7 @@ def run_playtest(
     listen: str | None = None,
     until: str | None = None,
     save: Path | None = None,
+    stop: threading.Event | None = None,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     # The agent works in an empty directory outside any project, so neither
@@ -141,6 +144,7 @@ def run_playtest(
                 )
                 # --timeout limits the agent's own run, so world boot and setup don't count.
                 deadline = time.monotonic() + timeout
+                stopped = False
                 # Stop the agent however the loop ends, including when a harness call raises,
                 # so a dead daemon never leaves Claude running unattended.
                 try:
@@ -155,7 +159,8 @@ def run_playtest(
                             pass
                         if until is not None:
                             reached = _milestone_tick(world.milestones(), until)
-                        if reached is not None or time.monotonic() >= deadline:
+                        stopped = stop is not None and stop.is_set()
+                        if reached is not None or stopped or time.monotonic() >= deadline:
                             break
                 finally:
                     if agent.poll() is None:
@@ -185,7 +190,8 @@ def run_playtest(
         "seed": None if save else seed,
         "save": os.fspath(save.absolute()) if save else None,
         "exit_code": exit_code,
-        "timed_out": exit_code is None and reached is None,
+        "stopped": stopped,
+        "timed_out": exit_code is None and reached is None and not stopped,
         "wall_seconds": round(time.monotonic() - started, 1),
         "turns": result.get("num_turns"),
         "cost_usd": result.get("total_cost_usd"),
@@ -284,6 +290,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    # SIGTERM (systemctl stop, kill) and SIGHUP (a closed terminal) end the run
+    # the way --timeout does: stop the agent, stop the world, which saves, and
+    # write the summary. Dying on the signal would leave the agent running, and
+    # systemd sends a second SIGTERM that must not cut that cleanup short.
+    stop = threading.Event()
+    for signum in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, lambda *_: stop.set())
     out = (
         args.out or Path("target/playtests") / f"{args.task.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
     )
@@ -299,6 +312,7 @@ def main(argv: list[str] | None = None) -> int:
         listen=args.listen,
         until=args.until,
         save=args.save,
+        stop=stop,
     )
     print(json.dumps(summary, indent=2))
     if args.until is not None:
