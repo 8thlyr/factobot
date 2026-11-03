@@ -20,13 +20,16 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
 
+from factobot.client import FactobotError
 from factobot.harness import find_fac, start_world
 
 PREAMBLE = """\
@@ -72,6 +75,49 @@ CLAUDE_FLAGS = [
 
 # Seconds the agent gets to exit after SIGTERM before it is killed.
 AGENT_STOP_GRACE = 10.0
+# Seconds to wait for the runner's own stop signal once the agent or the daemon
+# has gone from one: systemd and a closed terminal signal every process of the
+# run, in no set order.
+STOP_SIGNAL_GRACE = 2.0
+# How often the runner checks for its stop signal while it waits for one.
+STOP_POLL_INTERVAL = 0.05
+
+
+def _stop_within(stop: threading.Event | None, seconds: float) -> bool:
+    """Whether `stop` is set now or within `seconds`.
+
+    Polls `is_set()` rather than calling `stop.wait()`: the signal handler sets
+    `stop` on this same thread, and `Event.wait` holds the event's lock, which
+    `Event.set` in a handler that interrupts it would then block on forever.
+    `is_set()` takes no lock.
+    """
+    if stop is None:
+        return False
+    deadline = time.monotonic() + seconds
+    while not stop.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(STOP_POLL_INTERVAL, remaining))
+    return True
+
+
+def _set_on_signals(stop: threading.Event, signums: tuple[signal.Signals, ...]) -> None:
+    """Set `stop` on the first of `signums`; later ones are swallowed.
+
+    The handler runs on the main thread and `Event.set` takes the event's lock,
+    so a second signal whose handler set `stop` again while the first still
+    held that lock would block forever. The first call swaps in a no-op before
+    it takes the lock, and the main thread only ever calls `is_set()`.
+    """
+
+    def on_signal(*_: object) -> None:
+        for signum in signums:
+            signal.signal(signum, lambda *_: None)
+        stop.set()
+
+    for signum in signums:
+        signal.signal(signum, on_signal)
 
 
 def run_playtest(
@@ -86,6 +132,7 @@ def run_playtest(
     listen: str | None = None,
     until: str | None = None,
     save: Path | None = None,
+    stop: threading.Event | None = None,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     # The agent works in an empty directory outside any project, so neither
@@ -135,12 +182,16 @@ def run_playtest(
                         "--until needs a milestone the run has yet to reach"
                     )
             reached: int | None = None
+            # The latest milestones seen, which the summary falls back on when the
+            # daemon is already saving for a stop signal of its own.
+            milestones = start
             with transcript.open("w") as out:
                 agent = subprocess.Popen(
                     command, cwd=workspace, env=env, stdout=out, stderr=subprocess.STDOUT
                 )
                 # --timeout limits the agent's own run, so world boot and setup don't count.
                 deadline = time.monotonic() + timeout
+                stopped = False
                 # Stop the agent however the loop ends, including when a harness call raises,
                 # so a dead daemon never leaves Claude running unattended.
                 try:
@@ -150,11 +201,27 @@ def run_playtest(
                             exit_code = agent.wait(
                                 timeout=max(0.0, min(5.0, deadline - time.monotonic()))
                             )
+                            # An agent killed by a signal the runner never sent: the
+                            # signal that stops the unit may be on its way here too.
+                            stopped = _stop_within(
+                                stop, STOP_SIGNAL_GRACE if exit_code < 0 else 0.0
+                            )
                             break
                         except subprocess.TimeoutExpired:
                             pass
+                        stopped = _stop_within(stop, 0.0)
+                        if stopped:
+                            break
+                        try:
+                            milestones = world.milestones()
+                        except (OSError, FactobotError):
+                            # The daemon got the stop signal first and is saving.
+                            stopped = _stop_within(stop, STOP_SIGNAL_GRACE)
+                            if not stopped:
+                                raise
+                            break
                         if until is not None:
-                            reached = _milestone_tick(world.milestones(), until)
+                            reached = _milestone_tick(milestones, until)
                         if reached is not None or time.monotonic() >= deadline:
                             break
                 finally:
@@ -165,7 +232,13 @@ def run_playtest(
                         except subprocess.TimeoutExpired:
                             agent.kill()
                             agent.wait()
-            milestones = world.milestones()
+            try:
+                milestones = world.milestones()
+            except (OSError, FactobotError):
+                # Stopped by a signal the daemon got too, so it is saving or gone:
+                # the last poll stands.
+                if not stopped:
+                    raise
             agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
@@ -185,7 +258,8 @@ def run_playtest(
         "seed": None if save else seed,
         "save": os.fspath(save.absolute()) if save else None,
         "exit_code": exit_code,
-        "timed_out": exit_code is None and reached is None,
+        "stopped": stopped,
+        "timed_out": exit_code is None and reached is None and not stopped,
         "wall_seconds": round(time.monotonic() - started, 1),
         "turns": result.get("num_turns"),
         "cost_usd": result.get("total_cost_usd"),
@@ -284,6 +358,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    # SIGTERM (systemctl stop, kill) and SIGHUP (a closed terminal) end the run
+    # the way --timeout does: stop the agent, stop the world, which saves, and
+    # write the summary. Dying on the signal would leave the agent running, and
+    # systemd sends a second SIGTERM that must not cut that cleanup short.
+    stop = threading.Event()
+    _set_on_signals(stop, (signal.SIGTERM, signal.SIGHUP))
     out = (
         args.out or Path("target/playtests") / f"{args.task.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
     )
@@ -299,6 +379,7 @@ def main(argv: list[str] | None = None) -> int:
         listen=args.listen,
         until=args.until,
         save=args.save,
+        stop=stop,
     )
     print(json.dumps(summary, indent=2))
     if args.until is not None:

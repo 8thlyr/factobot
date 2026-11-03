@@ -30,6 +30,9 @@ from typing import Any
 from factobot.client import Client
 
 PR_SET_PDEATHSIG = 1  # linux/prctl.h
+# Seconds the daemon gets to save and stop its server; longer than its own
+# 60 s limit for the server.
+DAEMON_STOP_TIMEOUT = 90.0
 
 
 def _free_port(kind: int) -> int:
@@ -220,8 +223,8 @@ def start_world(
             },
             stdout=log,
             stderr=subprocess.STDOUT,
-            # Own process group, so a hung daemon can be killed with its
-            # Factorio child instead of orphaning the server.
+            # Own session and process group, so a hung daemon can be killed
+            # with its clients; its server, in a group of its own, dies with it.
             start_new_session=True,
             preexec_fn=_die_with_parent(os.getpid()),
         )
@@ -244,9 +247,11 @@ def start_world(
         for client in clients:
             client.close()
         if process.poll() is None:
+            # The daemon saves and stops the server; never signal the server
+            # too, since a second signal kills a saving server outright.
             process.send_signal(signal.SIGTERM)
             try:
-                process.wait(timeout=30)
+                process.wait(timeout=DAEMON_STOP_TIMEOUT)
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
