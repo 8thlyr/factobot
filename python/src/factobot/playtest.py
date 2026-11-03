@@ -116,10 +116,11 @@ def run_playtest(
             agent = subprocess.Popen(
                 command, cwd=workspace, env=env, stdout=out, stderr=subprocess.STDOUT
             )
+            # --timeout limits the agent's own run, so world boot and setup don't count.
+            deadline = time.monotonic() + timeout
             # Stop the agent however the loop ends, including when a harness call raises,
             # so a dead daemon never leaves Claude running unattended.
             try:
-                deadline = started + timeout
                 exit_code: int | None = None
                 while True:
                     try:
@@ -219,7 +220,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--camera", action="store_true", help="also start a camera client")
     parser.add_argument(
-        "--timeout", type=float, default=1800, help="seconds before the agent is stopped"
+        "--timeout",
+        type=float,
+        default=1800,
+        help="seconds the agent may run before it is stopped, not counting world boot",
     )
     parser.add_argument(
         "--out",
