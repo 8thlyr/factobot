@@ -240,7 +240,7 @@ def main(argv: list[str] | None = None) -> int:
         "  python -m factobot.playtest playtests/red-science.md --model opus \\\n"
         "      --until automation-science-pack --timeout 36000 --listen $(tailscale ip -4)\n"
         "  python -m factobot.playtest playtests/keep-going.md --model opus \\\n"
-        "      --save target/playtests/red-science-20261102-230056/world/save.zip",
+        "      --save target/playtests/red-science-20261102-230056/world/save.zip --timeout 36000",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
