@@ -901,7 +901,11 @@ function M.on_path(event)
     return
   end
   if not event.path then
-    local reason = no_path_reason(character, job.target, job.kind == "place_line")
+    local reason = no_path_reason(
+      character,
+      job.target,
+      job.kind == "place_line" and job.next_index <= job.tiles
+    )
     if job.kind == "place_line" then
       end_line(character, job, reason)
     else

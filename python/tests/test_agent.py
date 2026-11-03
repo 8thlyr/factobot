@@ -853,6 +853,26 @@ def test_a_line_whose_far_end_cannot_be_reached_says_how_far_short_the_agent_sto
     assert done["stopped_short"].endswith("; you are 4.5 tiles from the last one")
 
 
+def test_a_finished_line_whose_walk_has_no_path_gives_no_line_advice(world: World) -> None:
+    # Every belt is in build reach from the start, so the line is down
+    # before the walk beside the far end, here inside a building, finds no path.
+    world.lua("storage.agent.character.teleport{0, -1}")
+    give(world, "transport-belt", 5)
+    put(world, "assembling-machine-1", 4.5, -1.5)
+
+    line = world.agent.call(
+        "place_line", {"item": "transport-belt", "x": 0.5, "y": 0.5, "to_x": 4.5, "to_y": 0.5}
+    )
+    done = run_until_done(world, line["id"], 600)
+
+    assert done["state"] == "done", done
+    assert done["placed"] == 5
+    assert done["stopped_short"].startswith(
+        "no path: the target is in assembling-machine-1 at 4.5, -1.5; "
+    ), done
+    assert "end the line short" not in done["stopped_short"]
+
+
 def test_a_line_whose_walk_has_no_path_says_how_to_change_the_line(world: World) -> None:
     # Off the line: a belt under the agent carries it along.
     world.lua("storage.agent.character.teleport{0, -1}")
