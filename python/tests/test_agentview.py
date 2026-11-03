@@ -140,7 +140,7 @@ def test_follower_holds_a_partial_line_until_its_newline(tmp_path: Path) -> None
     path = tmp_path / "t.jsonl"
     follower = Follower(path)
     assert list(follower.read()) == []
-    path.write_bytes(b'not json\n{"type":"a"}\n{"type":')
+    path.write_bytes(b'not json\n{"x":"\xff"}\n{bad\n{"type":"a"}\n{"type":')
     assert list(follower.read()) == [{"type": "a"}]
     with path.open("ab") as file:
         file.write(b'"b"}\n')

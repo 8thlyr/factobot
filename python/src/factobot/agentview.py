@@ -67,7 +67,7 @@ class Follower:
                 continue
             try:
                 event = json.loads(line)
-            except json.JSONDecodeError:
+            except ValueError:  # bad JSON, or bytes that are not UTF-8
                 continue
             if isinstance(event, dict):
                 yield event
