@@ -79,6 +79,45 @@ AGENT_STOP_GRACE = 10.0
 # has gone from one: systemd and a closed terminal signal every process of the
 # run, in no set order.
 STOP_SIGNAL_GRACE = 2.0
+# How often the runner checks for its stop signal while it waits for one.
+STOP_POLL_INTERVAL = 0.05
+
+
+def _stop_within(stop: threading.Event | None, seconds: float) -> bool:
+    """Whether `stop` is set now or within `seconds`.
+
+    Polls `is_set()` rather than calling `stop.wait()`: the signal handler sets
+    `stop` on this same thread, and `Event.wait` holds the event's lock, which
+    `Event.set` in a handler that interrupts it would then block on forever.
+    `is_set()` takes no lock.
+    """
+    if stop is None:
+        return False
+    deadline = time.monotonic() + seconds
+    while not stop.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(STOP_POLL_INTERVAL, remaining))
+    return True
+
+
+def _set_on_signals(stop: threading.Event, signums: tuple[signal.Signals, ...]) -> None:
+    """Set `stop` on the first of `signums`; later ones are swallowed.
+
+    The handler runs on the main thread and `Event.set` takes the event's lock,
+    so a second signal whose handler set `stop` again while the first still
+    held that lock would block forever. The first call swaps in a no-op before
+    it takes the lock, and the main thread only ever calls `is_set()`.
+    """
+
+    def on_signal(*_: object) -> None:
+        for signum in signums:
+            signal.signal(signum, lambda *_: None)
+        stop.set()
+
+    for signum in signums:
+        signal.signal(signum, on_signal)
 
 
 def run_playtest(
@@ -164,20 +203,20 @@ def run_playtest(
                             )
                             # An agent killed by a signal the runner never sent: the
                             # signal that stops the unit may be on its way here too.
-                            stopped = stop is not None and stop.wait(
-                                STOP_SIGNAL_GRACE if exit_code < 0 else 0
+                            stopped = _stop_within(
+                                stop, STOP_SIGNAL_GRACE if exit_code < 0 else 0.0
                             )
                             break
                         except subprocess.TimeoutExpired:
                             pass
-                        stopped = stop is not None and stop.is_set()
+                        stopped = _stop_within(stop, 0.0)
                         if stopped:
                             break
                         try:
                             milestones = world.milestones()
                         except (OSError, FactobotError):
                             # The daemon got the stop signal first and is saving.
-                            stopped = stop is not None and stop.wait(STOP_SIGNAL_GRACE)
+                            stopped = _stop_within(stop, STOP_SIGNAL_GRACE)
                             if not stopped:
                                 raise
                             break
@@ -324,8 +363,7 @@ def main(argv: list[str] | None = None) -> int:
     # write the summary. Dying on the signal would leave the agent running, and
     # systemd sends a second SIGTERM that must not cut that cleanup short.
     stop = threading.Event()
-    for signum in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(signum, lambda *_: stop.set())
+    _set_on_signals(stop, (signal.SIGTERM, signal.SIGHUP))
     out = (
         args.out or Path("target/playtests") / f"{args.task.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
     )
