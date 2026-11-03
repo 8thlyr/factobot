@@ -135,6 +135,9 @@ def rocket_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     homes = tmp_path / "tmp"
     homes.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", os.fspath(homes))
+    fac = tmp_path / "fac"
+    fac.touch()
+    monkeypatch.setattr(playtest, "find_agent_fac", lambda: fac)
     return out
 
 
