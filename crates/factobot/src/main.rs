@@ -18,10 +18,10 @@ use crate::server::ServerConfig;
 /// on stdout: `{"ok": true, "result": ...}` or `{"ok": false, "error": ...}`.
 ///
 /// The game runs in real time and does not wait for you. Positions are map
-/// tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`
-/// and `craft` start a job and return at once; follow it with `fac job ID`,
-/// or pass `--wait` to block until it ends. `place`, `insert`, `take`,
-/// `rotate`, `recipe` and `research` happen at once.
+/// tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`,
+/// `craft` and `place --to` start a job and return at once; follow it with
+/// `fac job ID`, or pass `--wait` to block until it ends. `place`, `insert`,
+/// `take`, `rotate`, `recipe`, `research` and `launch` happen at once.
 #[derive(Parser)]
 #[command(name = "fac", version)]
 struct Cli {
@@ -41,19 +41,37 @@ enum Command {
     #[command(after_help = "Examples:\n  fac status\n  fac status | jq .result.game.tick")]
     Status,
     /// What the agent sees around itself: position, reach, inventory,
-    /// crafting queue, running jobs, nearby entities, resources and water.
-    #[command(after_help = "Examples:\n  fac observe\n  fac observe --radius 24")]
+    /// crafting queue, running jobs, the nearest 50 things (fish in the
+    /// water among them), resources and water. Machines show the status
+    /// their icon shows (working, no_fuel, no_power, no_ingredients,
+    /// full_output, ...); a straight belt run is one entry from its first
+    /// tile to its last.
+    #[command(
+        after_help = "Examples:\n  fac observe\n  fac observe --radius 24\n\nFor just your items, `fac inventory` is shorter."
+    )]
     Observe {
         /// How far to look, in tiles (1 to 32).
         #[arg(long, default_value_t = 10.0, value_parser = parse_finite)]
         radius: f64,
+    },
+    /// What you carry: every item with its count, or only the items you
+    /// name (0 for one you have none of).
+    #[command(
+        after_help = "Examples:\n  fac inventory\n  fac inventory coal iron-plate copper-plate"
+    )]
+    Inventory {
+        /// Item names, e.g. coal (default: everything).
+        items: Vec<String>,
     },
     /// Resource patches and water on the explored map, nearest first: ore,
     /// stone, coal, oil, water. Walking reveals the area around the agent.
     #[command(after_help = "Examples:\n  fac map")]
     Map,
     /// Walk to a position along a planned route, at running speed. One walk
-    /// goes at most 500 tiles.
+    /// goes at most 500 tiles. The route goes through whole tiles: you can't
+    /// be routed between two buildings standing side by side. When there is
+    /// no route, the error says whether you or the target is closed in and
+    /// what stands in the way.
     #[command(
         after_help = "Examples:\n  fac walk 12,-30\n  fac walk 12,-30 --within 2 --wait\n\nA new walk or mine replaces the running one."
     )]
@@ -68,26 +86,30 @@ enum Command {
         #[command(flatten)]
         wait: WaitArg,
     },
-    /// Mine what is at a position: a resource, tree or rock, one of your
-    /// buildings (it comes back to your inventory with what it holds), or an
-    /// item on the ground. It must be in reach: see `reach` in `fac observe`.
+    /// Mine what is at a position: a resource, tree or rock, a fish in the
+    /// water (5 raw-fish), one of your buildings (it comes back to your
+    /// inventory with what it holds), or an item on the ground. It must be
+    /// in reach: see `reach` in `fac observe`. Resources, trees and rocks
+    /// need `mine` reach (2.7 tiles to their edge), so walk up to them with
+    /// `--within 2` first; fish, buildings and items need `interact` reach.
     #[command(
-        after_help = "Examples:\n  fac mine -74.5,-6.5 --count 10 --wait\n  fac mine 11.3,-58.6            # a tree: mines it down\n  fac mine 3,4 --wait             # pick up your stone furnace\n\nA new walk or mine replaces the running one."
+        after_help = "Examples:\n  fac walk 11.3,-58.6 --within 2 --wait\n  fac mine 11.3,-58.6            # a tree: mines it down\n  fac mine -74.5,-6.5 --count 10 --wait\n  fac mine 58.1,1.8 --wait        # a fish from `fac observe`\n  fac mine 3,4 --wait             # pick up your stone furnace\n\nA new walk or mine replaces the running one."
     )]
     Mine {
         /// Position as X,Y.
         #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
         at: (f64, f64),
-        /// Units to take from a resource tile (trees and rocks always come
-        /// down whole).
+        /// Units to take from a resource tile (trees, rocks and fish always
+        /// come whole).
         #[arg(long, default_value_t = 1)]
         count: u32,
         #[command(flatten)]
         wait: WaitArg,
     },
     /// Hand-craft items. Ingredients leave the inventory at once; missing
-    /// intermediates are crafted first. Crafting runs alongside walking
-    /// and mining.
+    /// intermediates are crafted first. The job's `eta_tick` says when it
+    /// should be done. Crafting runs alongside walking and mining, so you
+    /// can walk and build while it runs instead of waiting for it.
     #[command(
         after_help = "Examples:\n  fac craft iron-gear-wheel --count 4\n  fac craft stone-furnace --wait"
     )]
@@ -113,9 +135,19 @@ enum Command {
     #[command(after_help = "Examples:\n  fac cancel 3")]
     Cancel { id: u64 },
     /// Place a building from your inventory, within build reach. It snaps to
-    /// the tile grid; the result shows where it went.
+    /// the tile grid; the result shows where it went. If the same building
+    /// already stands there facing the same way, nothing is used up and the
+    /// result says `already_there`; facing another way, rotate it instead.
+    ///
+    /// With --to, drag a straight line of them (belts, pipes, walls, poles
+    /// with --spacing) from X,Y to the --to end, as a player does while
+    /// running: this starts a job. The first one must be in build reach. You
+    /// walk beside the line at running speed and each one goes down when it
+    /// comes into build reach, one item each; ones already there are kept.
+    /// The job fails where it stops, saying why (out of items, something in
+    /// the way) with how many it placed and where the next one goes.
     #[command(
-        after_help = "Examples:\n  fac place stone-furnace 3,4\n  fac place burner-mining-drill -70,-6 --direction south\n  fac place transport-belt 5.5,0.5 --direction east"
+        after_help = "Examples:\n  fac place stone-furnace 3,4\n  fac place burner-mining-drill -70,-6 --direction south\n  fac place transport-belt 5.5,0.5 --direction east\n  fac place underground-belt 6.5,0.5 --direction east                     # entrance\n  fac place underground-belt 10.5,0.5 --direction east --belt-type output # exit\n  fac place transport-belt 0.5,0.5 --to 30.5,0.5 --wait   # 31 belts moving east\n  fac place pipe 2.5,-3.5 --to 2.5,-20.5                   # a job; follow it with fac job\n  fac place small-electric-pole 0.5,2.5 --to 40.5,2.5 --spacing 7\n\nUnderground belts: give the entrance and the exit the same --direction, the\nway items travel (both east above, for items moving east), and put the exit\nfurther along that way with at most 4 tiles between them (underground-belt;\nfast and express go further). The result shows `underground` (input or\noutput) and, once the pair joins, `paired_with`: the other end. Don't rotate\nan end to make an exit: rotating turns it into the other kind facing the\nopposite way, which doesn't join the entrance.\n\nA line's job shows `placed`, `already_there`, `tiles` (how many the line\nhas) and `next` (where the next one goes) as it runs. A new walk or mine\nreplaces it."
     )]
     Place {
         /// Item name, e.g. stone-furnace.
@@ -125,14 +157,36 @@ enum Command {
         at: (f64, f64),
         /// Which way the building faces. A mining drill drops its output on
         /// that side; an inserter picks up from that side and drops on the
-        /// opposite one; a belt moves items that way.
-        #[arg(long, default_value = "north", value_parser = ["north", "east", "south", "west"])]
-        direction: String,
+        /// opposite one; a belt, underground belts included, moves items
+        /// that way [default: north, or for a line the way it runs].
+        #[arg(long, value_parser = ["north", "east", "south", "west"])]
+        direction: Option<String>,
+        /// For an underground belt: `input` is the entrance where items go
+        /// under, `output` the exit where they come up [default: input].
+        #[arg(long, value_parser = ["input", "output"], conflicts_with = "to")]
+        belt_type: Option<String>,
+        /// Place a straight line from X,Y to this end, as X,Y: both ends
+        /// share x or y. At most 500 tiles long.
+        #[arg(long, value_parser = parse_pair, allow_hyphen_values = true)]
+        to: Option<(f64, f64)>,
+        /// With --to, tiles from one building to the next (1 to 64)
+        /// [default: the building's length, so they touch].
+        #[arg(long, requires = "to")]
+        spacing: Option<u32>,
+        /// With --to, block until the line is done, at most this many
+        /// seconds of real time (default 60, up to 600).
+        #[arg(long, requires = "to", num_args = 0..=1, default_missing_value = "60", value_parser = parse_finite)]
+        wait: Option<f64>,
     },
     /// Put items from your inventory into a building in reach: fuel,
-    /// furnace ore, chest contents. The building takes only what it can use.
+    /// furnace ore, chest contents, assembler ingredients, modules (into
+    /// module slots, where the machine and its recipe allow them), rocket
+    /// parts' ingredients and a rocket's payload into a rocket silo. The
+    /// building takes only what it can use. Asking for more than you carry
+    /// puts in what you have and the result's `short` says how many were
+    /// missing; carrying none is an error.
     #[command(
-        after_help = "Examples:\n  fac insert 3,4 coal --count 5\n  fac insert 3,4 iron-ore        # all you carry"
+        after_help = "Examples:\n  fac insert 3,4 coal 5\n  fac insert 3,4 coal --count 5   # the same\n  fac insert 3,4 iron-ore         # all you carry\n  fac insert 3,4 coal 50          # carrying 20: inserted 20, short 30\n  fac insert 12.5,0.5 productivity-module 4\n  fac insert 12.5,0.5 raw-fish 1  # the rocket's payload"
     )]
     Insert {
         /// Position as X,Y.
@@ -140,15 +194,19 @@ enum Command {
         at: (f64, f64),
         /// Item name, e.g. coal.
         item: String,
+        /// How many (default: all you carry); the same as --count.
+        #[arg(value_name = "COUNT", conflicts_with = "count")]
+        how_many: Option<u32>,
         /// How many (default: all you carry).
         #[arg(long)]
         count: Option<u32>,
     },
     /// Take items out of a building in reach. With no item, takes what it
     /// made: a furnace's or assembler's output, a chest's contents, or a
-    /// burnt fuel's leftovers.
+    /// burnt fuel's leftovers. If there is nothing, the error says what the
+    /// machine is doing: when its next item is done, or what it lacks.
     #[command(
-        after_help = "Examples:\n  fac take 3,4                    # the plates a furnace made\n  fac take 3,4 coal --count 2     # any item, from any slot"
+        after_help = "Examples:\n  fac take 3,4                    # the plates a furnace made\n  fac take 3,4 coal 2             # any item, from any slot\n  fac take 3,4 coal --count 2     # the same"
     )]
     Take {
         /// Position as X,Y.
@@ -156,11 +214,17 @@ enum Command {
         at: (f64, f64),
         /// Item name (default: everything in its output).
         item: Option<String>,
+        /// At most this many; the same as --count. Needs an item before it.
+        #[arg(value_name = "COUNT", conflicts_with = "count")]
+        how_many: Option<u32>,
         /// At most this many.
         #[arg(long)]
         count: Option<u32>,
     },
-    /// Turn a building in reach a quarter turn clockwise.
+    /// Turn a building in reach a quarter turn clockwise. An underground
+    /// belt turns around instead: an entrance becomes an exit facing the
+    /// opposite way, and an exit an entrance. One end of a joined pair
+    /// turns the other with it, so the pair carries items the other way.
     #[command(after_help = "Examples:\n  fac rotate 5.5,0.5")]
     Rotate {
         /// Position as X,Y.
@@ -170,8 +234,16 @@ enum Command {
     /// Look at one thing up close, within 32 tiles: what a building holds,
     /// whether it is working or what it lacks (fuel, power, ingredients),
     /// where its output goes, the fluids in it and what its pipes join;
-    /// how much ore a tile has.
-    #[command(after_help = "Examples:\n  fac inspect 3,4")]
+    /// how much ore a tile has; a rocket silo's rocket parts, rocket status
+    /// and payload; which end of an underground belt it is and its partner.
+    /// A pole, or a machine on electric power, shows its network's `power`:
+    /// `demand_kw`, `capacity_kw` and `satisfaction` (below 1 is
+    /// `low_power`: add generators). A drill or inserter shows `drops_into`
+    /// the building its output goes into, or `drops_at` when nothing is
+    /// there and it would land on the ground.
+    #[command(
+        after_help = "Examples:\n  fac inspect 3,4\n  fac inspect 2.5,-4.5   # a pole: its network's power"
+    )]
     Inspect {
         /// Position as X,Y.
         #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
@@ -188,19 +260,41 @@ enum Command {
         /// Recipe name, e.g. iron-gear-wheel.
         recipe: String,
     },
-    /// Research: with no technology, show the current research, the queue,
-    /// what can be researched next and its cost. With one, add it to the
-    /// end of the queue. Labs need power and science packs; some early
-    /// technologies instead unlock when you craft or mine something.
+    /// Research: with no technology, show the current research and its
+    /// progress, the queue, what can be researched next with its cost and
+    /// where each leads (`leads_to`), and how many technologies are
+    /// researched. With one, add it to the end of the queue (at most 7
+    /// technologies, the current one included) and show the queue. Labs
+    /// need power and science packs; some early technologies instead
+    /// unlock when you craft or mine something.
     #[command(
-        after_help = "Examples:\n  fac research\n  fac research automation\n  fac research automation --cancel"
+        after_help = "Examples:\n  fac research\n  fac research automation\n  fac research automation --cancel\n  fac research chemical-science-pack --show   # look it up without queueing\n  fac research --researched                   # also list what is researched\n\n--show gives a technology's state (researched, current, queued, available or\nlocked), cost, unlocks, prerequisites, `needs` (every prerequisite still to\nresearch, in an order you can queue them) and `leads_to`."
     )]
     Research {
         /// Technology name, e.g. automation.
         tech: Option<String>,
         /// Take it out of the research queue instead.
-        #[arg(long, requires = "tech")]
+        #[arg(long, requires = "tech", conflicts_with = "show")]
         cancel: bool,
+        /// Look the technology up without queueing it.
+        #[arg(long, requires = "tech")]
+        show: bool,
+        /// Also list the names of the researched technologies.
+        #[arg(long, conflicts_with = "tech")]
+        researched: bool,
+    },
+    /// Launch the rocket from a rocket silo in reach, as its Launch button
+    /// does. The rocket must be built (all rocket parts made) and standing
+    /// ready in the silo, with a payload in it: insert raw-fish or a
+    /// satellite first. The game counts the launch about 19 s later, when
+    /// the rocket reaches space.
+    #[command(
+        after_help = "Examples:\n  fac inspect 12.5,0.5                     # rocket.status rocket_ready?\n  fac insert 12.5,0.5 raw-fish --count 1\n  fac launch 12.5,0.5"
+    )]
+    Launch {
+        /// Position of the silo as X,Y.
+        #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
+        at: (f64, f64),
     },
     /// Run the daemon in the foreground: start a headless server, then serve
     /// agent commands until SIGINT, SIGTERM or SIGHUP, which save the world
@@ -299,7 +393,7 @@ enum DevCommand {
     /// Science milestones for scoring: per science pack, how many were made
     /// by hand and by machines, how many labs used, the tick labs first
     /// researched with a machine-made one, and machine-made packs so far at
-    /// the end of each game minute.
+    /// the end of each game minute; and the tick of the first rocket launch.
     #[command(after_help = "Examples:\n  fac dev milestones")]
     Milestones,
     /// Render part of the map to a PNG with the camera client (daemon needs
@@ -399,6 +493,14 @@ async fn main() -> ExitCode {
         Command::Observe { radius } => {
             agent_call(&cli.socket, "observe", json!({ "radius": radius })).await
         }
+        Command::Inventory { items } => {
+            let params = if items.is_empty() {
+                Value::Null
+            } else {
+                json!({ "items": items })
+            };
+            agent_call(&cli.socket, "inventory", params).await
+        }
         Command::Map => agent_call(&cli.socket, "map", Value::Null).await,
         Command::Walk {
             to: (x, y),
@@ -436,24 +538,41 @@ async fn main() -> ExitCode {
             item,
             at: (x, y),
             direction,
-        } => {
-            let params = json!({ "item": item, "x": x, "y": y, "direction": direction });
-            agent_call(&cli.socket, "place", params).await
-        }
+            belt_type,
+            to,
+            spacing,
+            wait,
+        } => match to {
+            Some((to_x, to_y)) => {
+                let params = json!({
+                    "item": item, "x": x, "y": y, "to_x": to_x, "to_y": to_y,
+                    "direction": direction, "spacing": spacing,
+                });
+                job_call(&cli.socket, "place_line", params, wait).await
+            }
+            None => {
+                let params = json!({
+                    "item": item, "x": x, "y": y, "direction": direction, "belt_type": belt_type,
+                });
+                agent_call(&cli.socket, "place", params).await
+            }
+        },
         Command::Insert {
             at: (x, y),
             item,
+            how_many,
             count,
         } => {
-            let params = json!({ "x": x, "y": y, "item": item, "count": count });
+            let params = json!({ "x": x, "y": y, "item": item, "count": count.or(how_many) });
             agent_call(&cli.socket, "insert", params).await
         }
         Command::Take {
             at: (x, y),
             item,
+            how_many,
             count,
         } => {
-            let params = json!({ "x": x, "y": y, "item": item, "count": count });
+            let params = json!({ "x": x, "y": y, "item": item, "count": count.or(how_many) });
             agent_call(&cli.socket, "take", params).await
         }
         Command::Rotate { at: (x, y) } => {
@@ -466,9 +585,19 @@ async fn main() -> ExitCode {
             let params = json!({ "x": x, "y": y, "recipe": recipe });
             agent_call(&cli.socket, "set_recipe", params).await
         }
-        Command::Research { tech, cancel } => {
-            let params = json!({ "tech": tech, "cancel": cancel });
+        Command::Research {
+            tech,
+            cancel,
+            show,
+            researched,
+        } => {
+            let params = json!({
+                "tech": tech, "cancel": cancel, "show": show, "researched": researched,
+            });
             agent_call(&cli.socket, "research", params).await
+        }
+        Command::Launch { at: (x, y) } => {
+            agent_call(&cli.socket, "launch", json!({ "x": x, "y": y })).await
         }
         Command::Dev(command) => {
             let socket = dev_socket(&cli.socket, cli.dev_socket);

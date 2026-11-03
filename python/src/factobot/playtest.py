@@ -423,59 +423,78 @@ def _run(
     stop: threading.Event | None,
 ) -> dict[str, Any]:
     transcript = out_dir / "transcript.jsonl"
+    # A reused --out may hold an earlier run's transcript. Remove it now, so a
+    # stop during boot, which never starts an agent, can't report that run's
+    # turns, cost and answer as this one's.
+    transcript.unlink(missing_ok=True)
     started = time.monotonic()
-    with start_world(
-        seed=None if save else seed,
-        save=save,
-        camera=camera,
-        setup=setup,
-        run_dir=out_dir / "world",
-        listen=listen,
-    ) as world:
-        if listen is not None:
-            print(f"watch with: fac watch {listen}:{world.game_port}", file=sys.stderr, flush=True)
-        # A save carries its tick and pack counts into the run, so the summary
-        # records where the agent started.
-        start = world.milestones()
-        if until is not None:
-            # Fails now on an unknown pack. A save keeps its milestone ticks, so one
-            # that already reached the milestone would stop the agent on the first
-            # poll and report a success this run never earned.
-            already = _milestone_tick(start, until)
-            if already is not None:
-                raise ValueError(
-                    f"the world already reached {until} at tick {already}; "
-                    "--until needs a milestone the run has yet to reach"
+    # Unset until the world first answers; a stop during boot can leave them so.
+    start: dict[str, Any] | None = None
+    progress: _Progress | None = None
+    milestones: dict[str, Any] | None = None
+    autosaver: _Autosaver | None = None
+    reached: int | None = None
+    exit_code: int | None = None
+    # Set once a signal (`stop`) ends the run; no agent starts or resumes after it.
+    stopped = False
+    resumes: list[dict[str, Any]] = []
+    agent_calls: list[dict[str, Any]] = []
+    try:
+        with start_world(
+            seed=None if save else seed,
+            save=save,
+            camera=camera,
+            setup=setup,
+            run_dir=out_dir / "world",
+            listen=listen,
+        ) as world:
+            if listen is not None:
+                print(
+                    f"watch with: fac watch {listen}:{world.game_port}",
+                    file=sys.stderr,
+                    flush=True,
                 )
-        autosaver = _Autosaver(world, autosave_minutes) if autosave_minutes else None
-        progress = _Progress(world, start)
-        reached: int | None = None
-        exit_code: int | None = None
-        # Set once a signal (`stop`) ends the run; no agent starts or resumes after it.
-        stopped = False
-        resumes: list[dict[str, Any]] = []
-        command = harness.command
-        # --timeout limits the agent's own run, so world boot and setup don't count.
-        deadline = time.monotonic() + timeout
-        try:
-            with transcript.open("w") as out:
+            # A save carries its tick and pack counts into the run, so the summary
+            # records where the agent started.
+            start = world.milestones()
+            if until is not None:
+                # Fails now on an unknown pack. A save keeps its milestone ticks, so one
+                # that already reached the milestone would stop the agent on the first
+                # poll and report a success this run never earned.
+                already = _milestone_tick(start, until)
+                if already is not None:
+                    raise ValueError(
+                        f"the world already reached {until} at tick {already}; "
+                        "--until needs a milestone the run has yet to reach"
+                    )
+            progress = _Progress(world, start)
+            milestones = start
+            autosaver = _Autosaver(world, autosave_minutes) if autosave_minutes else None
+            command = harness.command
+            # --timeout limits the agent's own run, so world boot and setup don't count.
+            deadline = time.monotonic() + timeout
+            try:
                 while True:
-                    # A stop signal during world boot leaves nothing for the agent to do.
+                    # A stop signal during world boot, or between an agent quitting and
+                    # its resume, leaves nothing for the agent to do.
                     if _stop_within(stop, 0.0):
                         stopped = True
                         break
-                    exit_code, reached = _supervise(
-                        command,
-                        harness,
-                        world,
-                        state,
-                        out,
-                        deadline,
-                        until,
-                        autosaver,
-                        stop,
-                        progress,
-                    )
+                    # Appends, so the transcript keeps growing across resumes and
+                    # agentview follows on.
+                    with transcript.open("a") as out:
+                        exit_code, reached = _supervise(
+                            command,
+                            harness,
+                            world,
+                            state,
+                            out,
+                            deadline,
+                            until,
+                            autosaver,
+                            stop,
+                            progress,
+                        )
                     # An agent (or its sandbox) killed by a signal the runner never
                     # sent: the signal that stops the run may be on its way here too.
                     killed = exit_code is not None and exit_code < 0
@@ -504,20 +523,27 @@ def _run(
                         file=sys.stderr,
                         flush=True,
                     )
-                    out.flush()
-                    # The transcript keeps growing across resumes, so agentview follows on.
                     command = harness.resume(_events(transcript), _continuation(until))
-        finally:
-            harness.finish()
-        try:
-            milestones = progress.poll()
-        except (OSError, FactobotError):
-            # Stopped by a signal the daemon got too, so it is saving or gone:
-            # the last poll stands.
-            if not stopped:
-                raise
-            milestones = progress.milestones
-        agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
+            finally:
+                harness.finish()
+            try:
+                milestones = progress.poll()
+            except (OSError, FactobotError):
+                # Stopped by a signal the daemon got too, so it is saving or gone:
+                # the last poll stands.
+                if not stopped:
+                    raise
+                milestones = progress.milestones
+            agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
+    except (OSError, FactobotError, RuntimeError):
+        # systemctl stop signals the daemon too, so a stop during world boot can
+        # make start_world (RuntimeError: the daemon exited before it was ready)
+        # or the first reads of the world fail before it ever answered them. Later
+        # failures are handled above.
+        if progress is not None or not _stop_within(stop, STOP_SIGNAL_GRACE):
+            raise
+        stopped = True
+        milestones = start
 
     turns, cost, final_answer = _harness_report(harness.name, _events(transcript))
     return {
@@ -539,15 +565,18 @@ def _run(
         "response_bytes": _response_bytes(agent_calls),
         "final_answer": final_answer,
         "until": until,
-        "milestone_tick": _milestone_tick(milestones, until) if until is not None else None,
+        "milestone_tick": (
+            _milestone_tick(milestones, until) if until is not None and milestones else None
+        ),
         "resumes": resumes,
-        "research": progress.research,
-        "lab_use_by_minute": progress.lab_use,
+        "research": progress.research if progress else [],
+        "lab_use_by_minute": progress.lab_use if progress else [],
         "autosaves": autosaver.latest() if autosaver else [],
-        "start_tick": start["tick"],
-        "end_tick": milestones["tick"],
-        "packs_at_start": _pack_counts(start),
-        "packs": _pack_counts(milestones),
+        # Null when a stop during world boot left the world unread.
+        "start_tick": start["tick"] if start else None,
+        "end_tick": milestones["tick"] if milestones else None,
+        "packs_at_start": _pack_counts(start) if start else None,
+        "packs": _pack_counts(milestones) if milestones else None,
         "out_dir": os.fspath(out_dir),
     }
 
@@ -697,7 +726,9 @@ class _Autosaver:
 
 
 def _events(transcript: Path) -> list[dict[str, Any]]:
-    return [event for event in map(_json_or_none, transcript.read_text().splitlines()) if event]
+    # A stop during world boot leaves no transcript: the agent never started.
+    lines = transcript.read_text().splitlines() if transcript.exists() else []
+    return [event for event in map(_json_or_none, lines) if event]
 
 
 def _harness_report(

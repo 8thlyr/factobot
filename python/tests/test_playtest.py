@@ -214,6 +214,89 @@ def test_stop_during_world_boot_never_starts_the_agent(
     assert summary["exit_code"] is None
 
 
+class SavingWorld:
+    """A world whose daemon got the stop signal and is saving: every poll fails."""
+
+    game_port = 0
+
+    def __init__(self, socket: Path) -> None:
+        self.agent_socket = socket
+
+    def milestones(self) -> dict[str, Any]:
+        raise ConnectionError("daemon closed the connection")
+
+    def calls(self) -> list[dict[str, Any]]:
+        return []
+
+
+@pytest.mark.parametrize("fails", ["daemon-exits", "first-poll"])
+@pytest.mark.parametrize("stopped", [True, False], ids=["stopped", "not-stopped"])
+def test_world_that_fails_to_boot_after_a_stop_still_writes_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: str, stopped: bool
+) -> None:
+    """`systemctl stop` during boot signals the daemon too, so it exits before
+    it is ready or stops answering before the runner's first poll."""
+    started = tmp_path / "agent-started"
+    agent = tmp_path / "agent"
+    agent.write_text(f"#!/bin/sh\ntouch {started}\n")
+    agent.chmod(0o755)
+    monkeypatch.setattr(playtest, "find_fac", lambda: tmp_path / "fac")
+    monkeypatch.setattr(playtest, "STOP_SIGNAL_GRACE", 0.1)
+    stop = threading.Event()
+
+    @contextmanager
+    def start_world(**_: Any) -> Iterator[SavingWorld]:
+        if stopped:
+            stop.set()
+        if fails == "daemon-exits":
+            raise RuntimeError("fac daemon did not start:\n")
+        yield SavingWorld(tmp_path / "agent.sock")
+
+    monkeypatch.setattr(playtest, "start_world", start_world)
+    # A reused --out: an earlier run's transcript must not leak into this summary.
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "transcript.jsonl").write_text(
+        json.dumps({"type": "result", "num_turns": 42, "total_cost_usd": 1.5, "result": "old"})
+        + "\n"
+    )
+
+    def run() -> dict[str, Any]:
+        return playtest.run_playtest(
+            "task",
+            tmp_path / "out",
+            command=[os.fspath(agent), "{prompt}"],
+            seed=1,
+            camera=False,
+            timeout=5,
+            until="automation-science-pack",
+            stop=stop,
+        )
+
+    if not stopped:
+        # Without a stop signal a world that fails to boot is an error.
+        with pytest.raises((RuntimeError, ConnectionError)):
+            run()
+        assert not (tmp_path / "out" / "summary.json").exists()
+        return
+
+    summary = run()
+
+    assert not started.exists()
+    assert json.loads((tmp_path / "out" / "summary.json").read_text()) == summary
+    assert summary["stopped"] is True
+    assert summary["timed_out"] is False
+    assert summary["exit_code"] is None
+    assert summary["milestone_tick"] is None
+    assert summary["start_tick"] is None
+    assert summary["end_tick"] is None
+    assert summary["packs"] is None
+    assert summary["turns"] is None
+    assert summary["cost_usd"] is None
+    assert summary["final_answer"] is None
+    assert summary["resumes"] == []
+    assert summary["research"] == []
+
+
 def in_a_terminal() -> None:
     """Make the child a session leader with its stdin as controlling terminal, as a shell does."""
     os.setsid()

@@ -211,6 +211,9 @@ def test_resumes_stop_at_the_cap(
     out = rocket_world
     monkeypatch.setattr(RocketWorld, "launch_at_run", None)
     agent = fake_agent(tmp_path, "quitter", play_from=99)
+    # A reused --out: an earlier run's transcript must not count among this run's agents.
+    out.mkdir()
+    (out / "transcript.jsonl").write_text(json.dumps({"type": "fake", "run": 7, "argv": []}) + "\n")
 
     summary = playtest.run_playtest(
         "Launch a rocket.",

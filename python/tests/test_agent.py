@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Iterator
@@ -142,6 +143,153 @@ def test_walk_fails_when_nothing_reaches_the_target(world: World) -> None:
 
     assert failed["state"] == "failed"
     assert "no path" in failed["error"]
+    # The walls close in the target, not the agent.
+    assert "target is enclosed" in failed["error"]
+    assert "stone-wall" in failed["error"]
+
+
+def test_a_walk_to_an_enclosed_target_names_nothing_on_unexplored_map(world: World) -> None:
+    # The ring straddles chunk rows 1 and 2; its north wall is in chunk 0,1.
+    for x in range(10, 15):
+        for y in (62, 66):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    for y in range(63, 66):
+        for x in (10, 14):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    assert world.lua("storage.agent.explored['0,2'] ~= nil") is True
+    world.lua("storage.agent.explored['0,1'] = nil")
+
+    walk = world.agent.call("walk", {"x": 12.5, "y": 65.5, "within": 0})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert failed["error"] == "no path: nothing walkable reaches that point"
+
+
+def test_a_walk_from_inside_walls_says_the_agent_is_enclosed(world: World) -> None:
+    for d in range(-3, 4):
+        for x, y in ((d, -3), (d, 3), (-3, d), (3, d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+
+    walk = world.agent.call("walk", {"x": 20.5, "y": 0.5})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert "you are enclosed" in failed["error"]
+    # It names a wall to mine on the way out, the one nearest the target.
+    assert "stone-wall at 3.5, 0.5" in failed["error"]
+
+
+def test_a_walk_from_inside_walls_to_a_building_outside_says_the_agent_is_enclosed(
+    world: World,
+) -> None:
+    for d in range(-3, 4):
+        for x, y in ((d, -3), (d, 3), (-3, d), (3, d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    put(world, "stone-furnace", 20, 0)
+
+    walk = world.agent.call("walk", {"x": 20, "y": 0, "within": 0})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    # The walls hold the agent in; the furnace is not what stops it.
+    assert "you are enclosed" in failed["error"]
+    assert "stone-furnace" not in failed["error"]
+
+
+def test_a_walk_into_a_building_in_the_agents_own_room_names_the_building(
+    world: World,
+) -> None:
+    for d in range(-4, 5):
+        for x, y in ((d, -4), (d, 4), (-4, d), (4, d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    put(world, "stone-furnace", 2, 2)
+
+    walk = world.agent.call("walk", {"x": 2, "y": 2, "within": 0})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert "target is in stone-furnace at 2, 2" in failed["error"]
+    assert "enclosed" not in failed["error"]
+
+
+def test_a_walk_into_water_in_the_agents_own_room_names_the_water(world: World) -> None:
+    for d in range(-3, 4):
+        for x, y in ((d, -3), (d, 3), (-3, d), (3, d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    world.lua(
+        "local t = {} for x = 1, 2 do for y = 1, 2 do "
+        "t[#t + 1] = {name = 'water', position = {x, y}} end end "
+        "for x = 10, 11 do for y = 0, 1 do "
+        "t[#t + 1] = {name = 'water', position = {x, y}} end end "
+        "game.surfaces[1].set_tiles(t)"
+    )
+
+    # Tile 2, 2 touches no free tile of the room, only the pond's other tiles.
+    walk = world.agent.call("walk", {"x": 2.5, "y": 2.5, "within": 0})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert failed["error"] == (
+        "no path: the target is in water at 2.5, 2.5; walk to a point beside it, "
+        "or walk with a larger within"
+    )
+
+    # Water outside the walls is still beyond the room.
+    walk = world.agent.call("walk", {"x": 10.5, "y": 0.5, "within": 0})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert "you are enclosed" in failed["error"]
+
+
+def test_a_walk_into_a_building_says_so(world: World) -> None:
+    put(world, "assembling-machine-1", 10.5, 0.5)
+
+    walk = world.agent.call("walk", {"x": 10.5, "y": 0.5, "within": 0})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert "assembling-machine-1 at 10.5, 0.5" in failed["error"]
+
+
+def test_a_walk_off_the_explored_map_says_nothing_of_what_blocks_it(world: World) -> None:
+    # Chunk 0,-13 lies past the explored start area: a building and a ring
+    # of walls there are as unseen to the agent as to a player.
+    world.lua(
+        """
+local s = game.surfaces[1]
+s.request_to_generate_chunks({16, -400}, 1)
+s.force_generate_chunk_requests()
+local area = {{0, -416}, {32, -384}}
+for _, e in pairs(s.find_entities_filtered{area = area}) do e.destroy() end
+local tiles = {}
+for x = 0, 31 do
+  for y = -416, -385 do tiles[#tiles + 1] = {name = "grass-1", position = {x, y}} end
+end
+s.set_tiles(tiles)
+"""
+    )
+    assert world.lua("storage.agent.explored['0,-13'] == nil")
+    put(world, "assembling-machine-1", 8.5, -400.5)
+    for d in range(-2, 3):
+        for x, y in ((20 + d, -402), (20 + d, -398), (18, -400 + d), (22, -400 + d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+
+    try:
+        for target in ({"x": 8.5, "y": -400.5}, {"x": 20.5, "y": -399.5}):
+            walk = world.agent.call("walk", {**target, "within": 0})
+            failed = run_until_done(world, walk["id"], 6000)
+
+            assert failed["state"] == "failed"
+            assert failed["error"] == "no path: nothing walkable reaches that point"
+    finally:
+        # The lab's reset clears only around the origin; later tests count
+        # buildings across the whole surface.
+        world.lua(
+            "for _, e in pairs(game.surfaces[1].find_entities_filtered"
+            "{area = {{0, -416}, {32, -384}}}) do e.destroy() end"
+        )
 
 
 def test_a_walk_that_gets_boxed_in_fails_as_stuck(world: World) -> None:
@@ -248,13 +396,22 @@ def test_crafts_finish_in_queue_order_at_their_craft_time(world: World) -> None:
     # Each 0.5 s craft takes 30 ticks plus one between crafts, and a job
     # sees its last craft finish on the next tick.
     gears_done = started + 2 * (TICKS_PER_GEAR + 1) + 1
+    # Each job estimates its end from the crafts queued up to its own.
+    assert gears["eta_tick"] == gears_done
+    estimates = [belts["eta_tick"]]
+    world.run_to_tick(started + 40)
+    estimates.append(job(world, belts["id"])["eta_tick"])
+    assert job(world, gears["id"])["eta_tick"] == gears_done
     world.run_to_tick(gears_done - 1)
     assert job(world, gears["id"])["state"] == "running"
     world.run_to_tick(gears_done)
     assert job(world, gears["id"])["state"] == "done"
+    assert "eta_tick" not in job(world, gears["id"])
     assert job(world, belts["id"])["state"] == "running"
     world.run_to_tick(started + 4 * (TICKS_PER_GEAR + 1) + 2)
-    assert job(world, belts["id"])["state"] == "done"
+    belts_done = job(world, belts["id"])
+    assert belts_done["state"] == "done"
+    assert all(abs(estimate - belts_done["ended_tick"]) <= 1 for estimate in estimates)
     assert world.lua("storage.agent.character.get_item_count('transport-belt')") == 2
 
 
@@ -411,6 +568,44 @@ def inventory(view: dict[str, Any], name: str) -> list[dict[str, Any]]:
     return next(inv["items"] for inv in view["inventories"] if inv["name"] == name)
 
 
+def standing_spot(message: str) -> dict[str, float]:
+    """The point a reach rejection says the agent could reach the target from."""
+    found = re.search(r"you are at (\S+), (\S+); from (\S+), (\S+) you could reach it", message)
+    assert found, message
+    return {"x": float(found[3]), "y": float(found[4])}
+
+
+@pytest.mark.parametrize(
+    ("method", "params", "setup"),
+    [
+        ("insert", {"x": 14, "y": 6, "item": "coal", "count": 1}, "stone-furnace"),
+        ("insert", {"x": 40, "y": 0, "item": "coal", "count": 1}, None),
+        ("place", {"item": "stone-furnace", "x": 14, "y": 6}, None),
+        ("mine", {"x": 6.5, "y": -4.5}, "iron-ore"),
+    ],
+)
+def test_a_reach_rejection_says_where_to_stand(
+    world: World, method: str, params: dict[str, Any], setup: str | None
+) -> None:
+    give(world, "coal", 5)
+    give(world, "stone-furnace", 1)
+    if setup == "stone-furnace":
+        put(world, "stone-furnace", 14, 6)
+    elif setup == "iron-ore":
+        put(world, "iron-ore", 6.5, -4.5, ", amount=100")
+
+    message = rejected(world, method, params)
+
+    assert "you are at 0.0, 0.0" in message
+    spot = standing_spot(message)
+    # Walking there the usual way, ending within a tile of it, is enough.
+    run_until_done(world, world.agent.call("walk", spot)["id"], 1200)
+    if setup is None and method == "insert":
+        # Nothing stood at the far point; a building there is now in reach.
+        put(world, "stone-furnace", 40, 0)
+    world.agent.call(method, params)
+
+
 def test_build_reach_is_measured_to_the_building(world: World) -> None:
     give(world, "assembling-machine-1", 2)
 
@@ -450,6 +645,166 @@ def test_placement_follows_the_game_rules(world: World) -> None:
     assert count(world, "wooden-chest") == 2
 
 
+def test_placing_what_already_stands_there_uses_nothing(world: World) -> None:
+    give(world, "transport-belt", 3)
+    give(world, "underground-belt", 2)
+    belt = {"item": "transport-belt", "x": 3.5, "y": 0.5, "direction": "east"}
+    tunnel = {"item": "underground-belt", "x": 5.5, "y": 0.5, "direction": "east"}
+    first = world.agent.call("place", belt)
+    world.agent.call("place", {**tunnel, "belt_type": "output"})
+    assert "already_there" not in first
+
+    again = world.agent.call("place", belt)
+    tunnel_again = world.agent.call("place", {**tunnel, "belt_type": "output"})
+
+    assert again["already_there"] is True
+    assert again["position"] == first["position"]
+    assert tunnel_again["already_there"] is True
+    assert count(world, "transport-belt") == 2
+    assert count(world, "underground-belt") == 1
+    assert "rotate" in rejected(world, "place", {**belt, "direction": "north"})
+    assert "already stands" in rejected(world, "place", {**tunnel, "belt_type": "input"})
+    assert count(world, "transport-belt") == 2
+    assert count(world, "underground-belt") == 1
+    assert world.lua("game.surfaces[1].count_entities_filtered{name='transport-belt'}") == 1
+
+
+def directions(world: World, name: str) -> dict[str, int]:
+    """How many of a building stand on the map, by direction."""
+    found = world.lua(
+        f"""(function()
+  local by = {{}}
+  for _, e in pairs(game.surfaces[1].find_entities_filtered{{name = '{name}'}}) do
+    local d = tostring(e.direction)
+    by[d] = (by[d] or 0) + 1
+  end
+  return by
+end)()"""
+    )
+    return found or {}
+
+
+def test_a_dragged_belt_line_goes_down_as_the_agent_runs_beside_it(world: World) -> None:
+    give(world, "transport-belt", 40)
+    started = world.tick()
+
+    line = world.agent.call(
+        "place_line", {"item": "transport-belt", "x": 0.5, "y": 0.5, "to_x": 30.5, "to_y": 0.5}
+    )
+    # Only the belts in build reach go down at once; the rest wait for the walk.
+    assert line["kind"] == "place_line"
+    assert line["state"] == "running"
+    assert line["tiles"] == 31
+    assert line["direction"] == "east"
+    assert line["placed"] == 10
+    assert line["next"] == {"x": 10.5, "y": 0.5}
+
+    done = run_until_done(world, line["id"], 600)
+
+    assert done["state"] == "done", done
+    assert (done["placed"], done["already_there"]) == (31, 0)
+    assert "next" not in done
+    assert directions(world, "transport-belt") == {"4": 31}  # defines.direction.east
+    assert count(world, "transport-belt") == 9
+    # It walked until the last belt came into build reach, at running speed.
+    assert done["distance_walked"] > 15
+    assert done["ended_tick"] - started >= done["distance_walked"] / RUNNING_SPEED
+    assert done["position"]["x"] > 15
+
+    # Dragging over the same line again keeps what is there and uses nothing.
+    world.lua("storage.agent.character.teleport{0, 0}")
+    belts = {"item": "transport-belt", "x": 0.5, "y": 0.5, "to_x": 30.5, "to_y": 0.5}
+    again = run_until_done(world, world.agent.call("place_line", belts)["id"], 600)
+    assert again["state"] == "done", again
+    assert (again["placed"], again["already_there"]) == (0, 31)
+    assert count(world, "transport-belt") == 9
+
+
+def test_a_line_stops_where_the_items_run_out_or_something_is_in_the_way(world: World) -> None:
+    # The agent stands on the first tile; it steps off before the pipe goes there.
+    world.lua("storage.agent.character.teleport{0.5, 0.5}")
+    pipes = {"item": "pipe", "x": 0.5, "y": 0.5, "to_x": 0.5, "to_y": -29.5}
+    assert "you have no pipe" in rejected(world, "place_line", pipes)
+    assert "you can build 10.0" in rejected(world, "place_line", {**pipes, "y": -40.5})
+    with pytest.raises(FactobotError) as crooked:
+        world.agent.call("place_line", {**pipes, "to_x": 5.5})
+    assert crooked.value.code == "bad_request"
+    give(world, "pipe", 12)
+
+    short = run_until_done(world, world.agent.call("place_line", pipes)["id"], 600)
+
+    assert short["state"] == "failed"
+    assert short["error"] == "you ran out of pipe; placed 12 of 31; the next goes at 0.5, -11.5"
+    assert (short["placed"], short["next"]) == (12, {"x": 0.5, "y": -11.5})
+    assert world.lua("game.surfaces[1].count_entities_filtered{name='pipe'}") == 12
+    assert world.lua("game.surfaces[1].find_entity('pipe', {0.5, 0.5}) ~= nil") is True
+
+    give(world, "pipe", 30)
+    put(world, "tree-01", 0.5, -20.5)
+    blocked = run_until_done(world, world.agent.call("place_line", pipes)["id"], 600)
+
+    assert blocked["state"] == "failed"
+    assert "can't place pipe at 0.5, -20.5: blocked by tree-01" in blocked["error"]
+    assert "placed 21 of 31" in blocked["error"]
+    assert (blocked["already_there"], blocked["placed"]) == (12, 9)
+    assert count(world, "pipe") == 21
+
+
+def test_poles_go_down_with_a_spacing_up_to_the_far_end(world: World) -> None:
+    give(world, "small-electric-pole", 10)
+
+    done = cli(
+        world,
+        "place",
+        "small-electric-pole",
+        "0.5,2.5",
+        "--to",
+        "40.5,2.5",
+        "--spacing",
+        "7",
+    )["result"]
+    done = run_until_done(world, done["id"], 900)
+
+    assert done["state"] == "done", done
+    assert done["tiles"] == 7
+    xs = world.lua(
+        "(function() local xs = {} for _, e in pairs(game.surfaces[1].find_entities_filtered"
+        "{name = 'small-electric-pole'}) do xs[#xs + 1] = e.position.x end "
+        "table.sort(xs) return xs end)()"
+    )
+    assert xs == [0.5, 7.5, 14.5, 21.5, 28.5, 35.5, 40.5]
+    assert count(world, "small-electric-pole") == 3
+
+
+def test_a_line_of_furnaces_that_does_not_fit_its_length_stops_short(world: World) -> None:
+    give(world, "stone-furnace", 10)
+
+    job = world.agent.call(
+        "place_line", {"item": "stone-furnace", "x": 0, "y": 3, "to_x": 5, "to_y": 3}
+    )
+    done = run_until_done(world, job["id"], 900)
+
+    assert done["state"] == "done", done
+    assert (done["tiles"], done["placed"]) == (3, 3)
+    xs = world.lua(
+        "(function() local xs = {} for _, e in pairs(game.surfaces[1].find_entities_filtered"
+        "{name = 'stone-furnace'}) do xs[#xs + 1] = e.position.x end "
+        "table.sort(xs) return xs end)()"
+    )
+    assert xs == [0, 2, 4]
+
+
+def test_placing_a_building_overlapping_its_twin_is_blocked(world: World) -> None:
+    give(world, "assembling-machine-1", 2)
+    world.agent.call("place", {"item": "assembling-machine-1", "x": 4.5, "y": 0.5})
+
+    error = rejected(world, "place", {"item": "assembling-machine-1", "x": 5.5, "y": 0.5})
+
+    assert "blocked by assembling-machine-1" in error
+    assert count(world, "assembling-machine-1") == 1
+    assert world.lua("game.surfaces[1].count_entities_filtered{name='assembling-machine-1'}") == 1
+
+
 def test_a_furnace_smelts_what_the_agent_puts_in(world: World) -> None:
     give(world, "stone-furnace", 1)
     give(world, "coal", 2)
@@ -471,6 +826,56 @@ def test_a_furnace_smelts_what_the_agent_puts_in(world: World) -> None:
     assert took["taken"] == [{"name": "iron-plate", "count": 2}]
     assert inventory(took["entity"], "fuel") == [{"name": "coal", "count": 1}]
     assert count(world, "iron-plate") == 3
+    # With nothing in the output, the rejection says when the next plate is done.
+    message = rejected(world, "take", {"x": 3, "y": 0})
+    assert "iron-plate" in message
+    [ticks] = [int(word) for word in message.split() if word.isdigit()]
+    assert 0 < ticks <= TICKS_PER_PLATE
+    world.run_ticks(ticks + 1)
+    assert world.agent.call("take", {"x": 3, "y": 0})["taken"] == [
+        {"name": "iron-plate", "count": 1}
+    ]
+
+
+def test_observe_shows_belt_runs_machine_status_and_no_scenery(world: World) -> None:
+    # Six runs of ten belts carrying items east, and one belt on its own.
+    for y in range(-7, -1):
+        for x in range(-5, 5):
+            put(world, "transport-belt", x + 0.5, y + 0.5, ", direction=defines.direction.east")
+    put(world, "transport-belt", 0.5, 5.5, ", direction=defines.direction.north")
+    put(world, "stone-furnace", 4, 3)
+    put(world, "stone-furnace", -4, 3)
+    world.lua("game.surfaces[1].find_entity('stone-furnace', {-4, 3}).insert{name='coal', count=1}")
+    put(world, "burner-inserter", 6.5, 5.5, ", direction=defines.direction.west")
+    put(world, "tree-08-stump", -2.5, 6.5)
+
+    entities = world.agent.call("observe")["entities"]
+
+    runs = [e for e in entities if e["type"] == "transport-belt" and "from" in e]
+    assert len(runs) == 6
+    assert {
+        "name": "transport-belt",
+        "type": "transport-belt",
+        "direction": "east",
+        "from": {"x": -4.5, "y": -1.5},
+        "to": {"x": 4.5, "y": -1.5},
+        "tiles": 10,
+    } in runs
+    assert {
+        "name": "transport-belt",
+        "type": "transport-belt",
+        "direction": "north",
+        "position": {"x": 0.5, "y": 5.5},
+    } in entities
+    status = {(e["position"]["x"], e["name"]): e.get("status") for e in entities if "position" in e}
+    assert status[(4, "stone-furnace")] == "no_fuel"
+    assert status[(-4, "stone-furnace")] == "no_ingredients"
+    assert next(e for e in entities if e["name"] == "burner-inserter")["direction"] == "west"
+    assert all(e["type"] != "corpse" for e in entities)
+    assert all("distance" not in e for e in entities)
+    # 60 belt tiles count as 6 entries against the cap of 50.
+    assert len(entities) == 10
+    assert world.agent.call("observe")["entities_not_shown"] == 0
 
 
 def test_a_drill_feeds_the_furnace_it_faces(world: World) -> None:
@@ -496,6 +901,35 @@ def test_a_drill_feeds_the_furnace_it_faces(world: World) -> None:
     turned = world.agent.call("rotate", {"x": 5, "y": 0})
     assert turned["direction"] == "south"
     assert "drops_into" not in turned
+
+
+def test_an_idle_drill_or_inserter_still_shows_where_it_drops(world: World) -> None:
+    for x in range(-5, 5):
+        for y in range(-5, 5):
+            put(world, "iron-ore", x + 0.5, y + 0.5, ", amount=1000")
+    # Unpowered and unfuelled: the engine has no drop target for any of them yet.
+    put(world, "electric-mining-drill", 0.5, 0.5, ", direction=defines.direction.east")
+    put(world, "wooden-chest", 2.5, 0.5)
+    put(world, "burner-mining-drill", 0, -3, ", direction=defines.direction.east")
+    put(world, "stone-furnace", 2, -3)
+    put(world, "inserter", -3.5, 3.5)
+    put(world, "transport-belt", -3.5, 4.5)
+    put(world, "burner-mining-drill", -3, -3, ", direction=defines.direction.west")
+    assert world.lua("game.surfaces[1].find_entity('inserter', {-3.5, 3.5}).drop_target") is None
+
+    def drops(x: float, y: float) -> dict[str, Any]:
+        view = world.agent.call("inspect", {"x": x, "y": y})
+        return {key: view[key] for key in ("drops_into", "drops_at") if key in view}
+
+    assert drops(0.5, 0.5) == {
+        "drops_into": {"name": "wooden-chest", "position": {"x": 2.5, "y": 0.5}}
+    }
+    assert drops(0, -3) == {"drops_into": {"name": "stone-furnace", "position": {"x": 2, "y": -3}}}
+    assert drops(-3.5, 3.5) == {
+        "drops_into": {"name": "transport-belt", "position": {"x": -3.5, "y": 4.5}}
+    }
+    # Nothing in front of it: the ore lands on the ground there.
+    assert list(drops(-3, -3)) == ["drops_at"]
 
 
 def test_an_inserter_picks_up_from_the_side_it_faces(world: World) -> None:
@@ -663,6 +1097,36 @@ def test_using_a_building_needs_it_in_reach_and_yours(
         )
 
 
+def test_a_pole_shows_what_its_network_asks_for_and_can_give(world: World) -> None:
+    # One 60 kW solar panel in full daylight under an assembler that wants more.
+    put(world, "solar-panel", 0.5, -6.5)
+    put(world, "small-electric-pole", 2.5, -4.5)
+    put(world, "assembling-machine-1", 4.5, -2.5)
+    put(world, "small-electric-pole", 20.5, 0.5)
+    world.lua(
+        "local m = game.surfaces[1].find_entity('assembling-machine-1', {4.5, -2.5}) "
+        "m.set_recipe('iron-gear-wheel') m.insert{name = 'iron-plate', count = 100}"
+    )
+    world.lua("game.surfaces[1].always_day = true")
+    try:
+        world.run_ticks(120)
+        pole = world.agent.call("inspect", {"x": 2.5, "y": -4.5})
+        machine = world.agent.call("inspect", {"x": 4.5, "y": -2.5})
+        lone = world.agent.call("inspect", {"x": 20.5, "y": 0.5})
+    finally:
+        world.lua("game.surfaces[1].always_day = false")
+
+    assert machine["status"] == "low_power"
+    power = pole["power"]
+    assert power["capacity_kw"] == 60
+    assert power["demand_kw"] > 75  # the assembler's 75 kW and its drain
+    assert power["satisfaction"] == pytest.approx(60 / power["demand_kw"], abs=0.01)
+    # A machine on the network shows the same, as the pole above it would.
+    assert machine["power"] == power
+    # A pole with nothing on it: no demand, so no share of it met.
+    assert lone["power"] == {"demand_kw": 0, "capacity_kw": 0}
+
+
 def test_inspect_sees_32_tiles(world: World) -> None:
     put(world, "wooden-chest", 31.5, 0.5)
     put(world, "wooden-chest", 32.5, 0.5)
@@ -771,7 +1235,10 @@ def test_a_hand_crafted_lab_unlocks_red_science(world: World) -> None:
     # The engine checks research triggers periodically, not on the craft's tick.
     world.run_ticks(60)
 
-    assert "automation-science-pack" in world.agent.call("research")["researched"]
+    assert (
+        "automation-science-pack"
+        in world.agent.call("research", {"researched": True})["researched_names"]
+    )
     assert world.lua("game.forces.player.recipes['automation-science-pack'].enabled") is True
 
 
@@ -841,6 +1308,57 @@ def test_research_follows_the_tech_tree(world: World) -> None:
     # Taking out a prerequisite takes out what was queued behind it.
     assert left["queue"] == ["automation"]
     assert left["current"]["name"] == "automation"
+
+
+def test_research_shows_where_technologies_lead_without_queueing(world: World) -> None:
+    research(world, "electronics", "steam-power", "automation-science-pack", "oil-gathering")
+
+    state = world.agent.call("research")
+    oil = next(tech for tech in state["available"] if tech["name"] == "oil-processing")
+    assert {"plastics", "sulfur-processing"} <= set(oil["leads_to"])
+    # The researched technologies are a count unless asked for.
+    assert state["researched"] == 4
+    assert "researched_names" not in state
+    assert set(world.agent.call("research", {"researched": True})["researched_names"]) == {
+        "electronics",
+        "steam-power",
+        "automation-science-pack",
+        "oil-gathering",
+    }
+
+    chemical = world.agent.call("research", {"tech": "chemical-science-pack", "show": True})
+
+    assert world.agent.call("research")["queue"] == []
+    assert chemical["state"] == "locked"
+    assert chemical["prerequisites"] == ["advanced-circuit", "sulfur-processing"]
+    needs = chemical["needs"]
+    assert {"oil-processing", "plastics", "advanced-circuit", "sulfur-processing"} <= set(needs)
+    assert "oil-gathering" not in needs
+    # Each comes after its own prerequisites: the order to queue them in.
+    assert needs.index("oil-processing") < needs.index("plastics") < needs.index("advanced-circuit")
+    assert needs[-1] in ("advanced-circuit", "sulfur-processing")
+    assert chemical["cost"]["units"] > 0
+
+
+def test_queueing_research_returns_the_queue_and_names_the_cap(world: World) -> None:
+    research(world, "electronics", "steam-power", "automation-science-pack")
+    techs = [
+        "automation",
+        "logistics",
+        "gun-turret",
+        "military",
+        "logistic-science-pack",
+        "electric-mining-drill",
+        "repair-pack",
+    ]
+    queued = [world.agent.call("research", {"tech": tech}) for tech in techs]
+    assert all(set(result) == {"current", "queue"} for result in queued)
+    assert queued[-1]["queue"] == techs
+
+    assert "holds at most 7 technologies and is full" in rejected(
+        world, "research", {"tech": "stone-wall"}
+    )
+    assert "stone-wall" not in world.agent.call("research")["queue"]
 
 
 def test_an_assembler_makes_what_it_is_told(world: World) -> None:
@@ -976,3 +1494,255 @@ def test_cli_wait_returns_the_finished_job(world: World) -> None:
     assert json.loads(ran.stdout)["result"]["state"] == "done"
     assert refused.returncode != 0
     assert json.loads(refused.stdout)["error"]["code"] == "rejected"
+
+
+def cli(world: World, *args: str) -> dict[str, Any]:
+    """Run `fac` as an agent would and return its JSON output."""
+    env = {**os.environ, "FACTOBOT_SOCKET": os.fspath(world.agent_socket)}
+    ran = subprocess.run(
+        [os.environ["FACTOBOT_FAC"], *args], env=env, capture_output=True, text=True, timeout=60
+    )
+    return json.loads(ran.stdout)
+
+
+def test_insert_hands_over_what_the_agent_has_when_short(world: World) -> None:
+    put(world, "stone-furnace", 2, 0)
+    give(world, "coal", 3)
+
+    short = world.agent.call("insert", {"x": 2, "y": 0, "item": "coal", "count": 5})
+    assert (short["inserted"], short["short"]) == (3, 2)
+    assert count(world, "coal") == 0
+    assert inventory(short["entity"], "fuel") == [{"name": "coal", "count": 3}]
+
+    # With none carried, there is nothing to hand over.
+    assert "you have no coal" in rejected(
+        world, "insert", {"x": 2, "y": 0, "item": "coal", "count": 5}
+    )
+    give(world, "coal", 4)
+    exact = world.agent.call("insert", {"x": 2, "y": 0, "item": "coal", "count": 4})
+    assert exact["inserted"] == 4
+    assert "short" not in exact
+
+
+def test_insert_and_take_take_the_count_after_the_item(world: World) -> None:
+    put(world, "wooden-chest", 2.5, 0.5)
+    give(world, "coal", 10)
+
+    inserted = cli(world, "insert", "2.5,0.5", "coal", "4")["result"]
+    taken = cli(world, "take", "2.5,0.5", "coal", "3")["result"]
+
+    assert inserted["inserted"] == 4
+    assert taken["taken"] == [{"name": "coal", "count": 3}]
+    assert count(world, "coal") == 9
+
+
+def test_inventory_lists_what_the_agent_carries(world: World) -> None:
+    give(world, "coal", 7)
+    give(world, "iron-plate", 30)
+
+    everything = cli(world, "inventory")["result"]["inventory"]
+    some = cli(world, "inventory", "iron-plate", "copper-plate")["result"]["inventory"]
+    unknown = cli(world, "inventory", "iron-plates")
+
+    assert everything == [{"name": "coal", "count": 7}, {"name": "iron-plate", "count": 30}]
+    assert some == [{"name": "iron-plate", "count": 30}, {"name": "copper-plate", "count": 0}]
+    assert unknown["error"]["code"] == "rejected"
+
+
+TICKS_PER_FISH = 48  # fish mining time 0.4 s at the character's mining speed 0.5
+
+
+def fish_pond(world: World) -> None:
+    """Water from x 3 to 24 around y 0, with a fish in it about 6 tiles east.
+    A new fish swims for about a second (probed), so it gets time to settle."""
+    world.lua(
+        "local tiles = {} for x = 3, 24 do for y = -3, 3 do "
+        "tiles[#tiles + 1] = {name = 'water', position = {x, y}} end end "
+        "game.surfaces[1].set_tiles(tiles) "
+        "game.surfaces[1].create_entity{name = 'fish', position = {5.5, 0.5}}"
+    )
+    world.run_ticks(300)
+
+
+def test_fish_are_mined_from_interaction_reach(world: World) -> None:
+    fish_pond(world)
+    seen = world.agent.call("observe", {"radius": 20})
+    [fish] = [e["position"] for e in seen["entities"] if e["type"] == "fish"]
+    edge = world.lua(
+        "game.surfaces[1].find_entities_filtered{name = 'fish', "
+        f"position = {{{fish['x']}, {fish['y']}}}, radius = 0.5}}[1].bounding_box.left_top.x"
+    )
+    reach = seen["reach"]["interact"]
+
+    # Fish are measured like buildings, with interaction reach rather than
+    # the shorter mining reach (probed: so does the engine).
+    world.lua(f"storage.agent.character.teleport{{{edge - reach - 0.05}, {fish['y']}}}")
+    assert "you can reach 10.0" in rejected(world, "mine", fish)
+    world.lua(f"storage.agent.character.teleport{{{edge - reach + 0.05}, {fish['y']}}}")
+    started = world.tick()
+    mine = world.agent.call("mine", fish)
+    world.run_to_tick(started + TICKS_PER_FISH - 5)
+    assert job(world, mine["id"])["state"] == "running"
+    world.run_to_tick(started + TICKS_PER_FISH + 10)
+
+    done = job(world, mine["id"])
+    assert done["state"] == "done"
+    assert done["mined"] == [{"name": "raw-fish", "count": 5}]
+    assert count(world, "raw-fish") == 5
+
+
+def test_an_underground_belt_pair_carries_items(world: World) -> None:
+    give(world, "transport-belt", 3)
+    give(world, "underground-belt", 3)
+    world.agent.call("place", {"item": "transport-belt", "x": 1.5, "y": 3.5, "direction": "east"})
+    entrance = world.agent.call(
+        "place", {"item": "underground-belt", "x": 2.5, "y": 3.5, "direction": "east"}
+    )
+    # Four tiles between the ends, the most an underground-belt spans.
+    exit_ = cli(
+        world,
+        *("place", "underground-belt", "7.5,3.5", "--direction", "east", "--belt-type", "output"),
+    )["result"]
+    world.agent.call("place", {"item": "transport-belt", "x": 8.5, "y": 3.5, "direction": "east"})
+    with pytest.raises(FactobotError) as misused:
+        world.agent.call(
+            "place", {"item": "transport-belt", "x": 1.5, "y": 5.5, "belt_type": "output"}
+        )
+    assert misused.value.code == "bad_request"
+    assert "only for underground belts" in misused.value.message
+
+    assert (entrance["underground"], "paired_with" in entrance) == ("input", False)
+    assert (exit_["underground"], exit_["direction"]) == ("output", "east")
+    assert exit_["paired_with"] == {"name": "underground-belt", "position": {"x": 2.5, "y": 3.5}}
+    seen = {
+        e["position"]["x"]: (e["underground"], e["paired_with"]["position"])
+        for e in world.agent.call("observe")["entities"]
+        if e["type"] == "underground-belt"
+    }
+    assert seen == {2.5: ("input", {"x": 7.5, "y": 3.5}), 7.5: ("output", {"x": 2.5, "y": 3.5})}
+    world.lua(
+        "local belt = game.surfaces[1].find_entity('transport-belt', {1.5, 3.5}) "
+        "for lane = 1, 2 do belt.get_transport_line(lane).insert_at_back{name = 'iron-plate'} end"
+    )
+    world.run_ticks(300)
+
+    on_last_belt = world.lua(
+        "game.surfaces[1].find_entity('transport-belt', {8.5, 3.5}).get_item_count('iron-plate')"
+    )
+    assert on_last_belt == 2
+
+    # Rotating a lone entrance makes an exit facing the other way, which
+    # joins nothing; rotating one end of a pair turns the pair around.
+    world.agent.call("place", {"item": "underground-belt", "x": 2.5, "y": 6.5, "direction": "east"})
+    lone = world.agent.call("rotate", {"x": 2.5, "y": 6.5})
+    assert (lone["underground"], lone["direction"], "paired_with" in lone) == (
+        "output",
+        "west",
+        False,
+    )
+    turned = world.agent.call("rotate", {"x": 7.5, "y": 3.5})
+    assert (turned["underground"], turned["direction"]) == ("input", "west")
+    other_end = world.agent.call("inspect", {"x": 2.5, "y": 3.5})
+    assert (other_end["underground"], other_end["direction"]) == ("output", "west")
+
+
+def silo_status(world: World) -> dict[str, Any]:
+    return world.agent.call("inspect", {"x": 13.5, "y": 0.5})["rocket"]
+
+
+def test_modules_go_into_module_slots_the_machine_allows(world: World) -> None:
+    give(world, "rocket-silo", 1)
+    give(world, "productivity-module", 5)
+    world.agent.call("place", {"item": "rocket-silo", "x": 13.5, "y": 0.5})
+    put(world, "assembling-machine-2", -4.5, 0.5)
+    put(world, "assembling-machine-1", 0.5, -4.5)
+    world.lua(
+        "game.surfaces[1].find_entity('assembling-machine-2', {-4.5, 0.5})"
+        ".set_recipe('wooden-chest')"
+    )
+
+    inserted = world.agent.call("insert", {"x": 13.5, "y": 0.5, "item": "productivity-module"})
+
+    assert inserted["inserted"] == 4
+    assert inventory(inserted["entity"], "crafter_modules") == [
+        {"name": "productivity-module", "count": 4}
+    ]
+    assert inserted["entity"]["recipe"] == "rocket-part"
+    assert "all 4 module slots of rocket-silo are full" in rejected(
+        world, "insert", {"x": 13.5, "y": 0.5, "item": "productivity-module"}
+    )
+    assert "making wooden-chest doesn't allow productivity" in rejected(
+        world, "insert", {"x": -4.5, "y": 0.5, "item": "productivity-module"}
+    )
+    assert "assembling-machine-1 has no module slots" in rejected(
+        world, "insert", {"x": 0.5, "y": -4.5, "item": "productivity-module"}
+    )
+    assert count(world, "productivity-module") == 1
+
+
+def test_a_rocket_launches_only_when_built_ready_and_loaded(world: World) -> None:
+    give(world, "rocket-silo", 1)
+    for item in ("low-density-structure", "rocket-fuel", "processing-unit", "satellite"):
+        give(world, item, 1)
+    give(world, "raw-fish", 2)
+    world.agent.call("place", {"item": "rocket-silo", "x": 13.5, "y": 0.5})
+    put(world, "electric-energy-interface", 9, -7)
+    put(world, "medium-electric-pole", 8.5, -5.5)
+    silo = "game.surfaces[1].find_entity('rocket-silo', {13.5, 0.5})"
+
+    # Rocket part ingredients go into the silo's input.
+    for item in ("low-density-structure", "rocket-fuel", "processing-unit"):
+        world.agent.call("insert", {"x": 13.5, "y": 0.5, "item": item})
+    view = world.agent.call("inspect", {"x": 13.5, "y": 0.5})
+    assert inventory(view, "crafter_input") == [
+        {"name": "low-density-structure", "count": 1},
+        {"name": "processing-unit", "count": 1},
+        {"name": "rocket-fuel", "count": 1},
+    ]
+    assert view["rocket"] == {
+        "status": "building_rocket",
+        "parts": 0,
+        "parts_required": 100,
+        "payload": [],
+    }
+    world.lua(f"{silo}.rocket_parts = 37")
+    assert "not built yet: 37/100 rocket parts" in rejected(world, "launch", {"x": 13.5, "y": 0.5})
+
+    # The last part makes the rocket, which then rises into position.
+    world.lua(f"{silo}.rocket_parts = 100")
+    assert "still rising" in rejected(world, "launch", {"x": 13.5, "y": 0.5})
+    world.lua("game.speed = 20")
+    try:
+        for _ in range(60):
+            if silo_status(world)["status"] == "rocket_ready":
+                break
+            world.run_ticks(60)
+        assert silo_status(world)["status"] == "rocket_ready"
+        assert "no payload" in rejected(world, "launch", {"x": 13.5, "y": 0.5})
+
+        world.agent.call("insert", {"x": 13.5, "y": 0.5, "item": "raw-fish", "count": 1})
+        assert silo_status(world)["payload"] == [{"name": "raw-fish", "count": 1}]
+        assert "the rocket already carries 1 raw-fish" in rejected(
+            world, "insert", {"x": 13.5, "y": 0.5, "item": "satellite"}
+        )
+        world.lua("storage.agent.character.teleport{-12, 0}")
+        assert "you can reach" in rejected(world, "launch", {"x": 13.5, "y": 0.5})
+        world.lua("storage.agent.character.teleport{0, 0}")
+
+        launched_on = world.tick()
+        launch = cli(world, "launch", "13.5,0.5")["result"]
+        assert launch["launched"] == [{"name": "raw-fish", "count": 1}]
+        assert launch["entity"]["rocket"]["status"] == "launch_starting"
+        assert "already under way" in rejected(world, "launch", {"x": 13.5, "y": 0.5})
+        assert world.milestones()["rocket_launched_tick"] is None
+
+        # The game counts the launch when the rocket reaches space.
+        for _ in range(60):
+            if world.milestones()["rocket_launched_tick"] is not None:
+                break
+            world.run_ticks(60)
+        first = world.milestones()["rocket_launched_tick"]
+        assert launched_on + 600 < first <= world.tick()
+        world.run_ticks(60)  # the game keeps running after the win
+    finally:
+        world.lua("game.speed = 1")
