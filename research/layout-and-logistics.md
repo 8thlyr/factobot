@@ -350,7 +350,7 @@ dy\dx  -1  0 | 1  2
 
 - Per pair: 2 placements, plus coal into both. The drill gives 0.25 ore/s and the furnace keeps up (0.3125/s).
 - Collect plates by `take` on each furnace, at most 100 plates per furnace, which takes 400 s to fill.
-- Agent note: this is the speedrun opening (Zaspar: 14 iron, 6 copper, 4 stone burners). Keep the furnaces on the outer edge of the patch so a later inserter or belt can reach them. Mirror a second column at x = 6 facing west into furnaces at x = 4.
+- Agent note: this is the speedrun opening (Zaspar: 14 iron, 6 copper, 4 stone burners). Keep the furnaces on the outer edge of the patch so a later inserter or belt can reach them. Add a second column 4 tiles west (drills at x = -4 facing east into furnaces at x = -2), as seed-1.md has it.
 
 ### C. Electric drill -> stone furnace -> inserter -> belt -> chest (n cells)
 

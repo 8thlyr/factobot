@@ -25,7 +25,7 @@ Reach: build and interact reach are 10 tiles to the entity's edge, so pick one s
 
 ## Burner drill into furnace (tested)
 
-Drill at (x, y) facing east, stone furnace at (x + 2, y). Repeat every 2 tiles in y for a column. Mirror a second column 4 tiles west (drills at x - 4 into furnaces at x - 2). 2 placements and 2 coal inserts per pair, 0.25 plates/s. Empty each furnace every 6 minutes or it stalls at 100 plates. Seed 1 coordinates are in seed-1.md.
+Drill at (x, y) facing east, stone furnace at (x + 2, y). Repeat every 2 tiles in y for a column. Add a second column 4 tiles west (drills at x - 4 into furnaces at x - 2). 2 placements and 2 coal inserts per pair, 0.25 plates/s. Empty each furnace every 6 minutes or it stalls at 100 plates. Seed 1 coordinates are in seed-1.md.
 
 ## Coal drill into a chest (tested)
 
