@@ -180,6 +180,44 @@ def test_a_walk_from_inside_walls_says_the_agent_is_enclosed(world: World) -> No
     assert "stone-wall at 3.5, 0.5" in failed["error"]
 
 
+def test_a_walk_from_inside_walls_and_water_names_a_wall_to_mine(world: World) -> None:
+    # Walls on three sides, a pond two tiles wide on the side facing the target.
+    for d in range(-3, 4):
+        for x, y in ((d - 1, -3), (d - 1, 3), (-3, d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    world.lua(
+        "local t = {} for x = 3, 4 do for y = -3, 3 do "
+        "t[#t + 1] = {name = 'water', position = {x, y}} end end game.surfaces[1].set_tiles(t)"
+    )
+
+    walk = world.agent.call("walk", {"x": 20.5, "y": 2.5})
+    failed = run_until_done(world, walk["id"], 600)
+
+    # The water is nearer the target, but only the wall can be mined.
+    assert failed["state"] == "failed"
+    assert "you are enclosed" in failed["error"]
+    assert failed["error"].endswith("Mine a way out, such as the stone-wall at 2.5, 3.5")
+
+    # Closed in by water alone, there is nothing to mine. The ring is two
+    # tiles wide: the character crosses a strip of water one tile wide.
+    world.lua(
+        "for _, e in pairs(game.surfaces[1].find_entities_filtered{name = 'stone-wall'}) do "
+        "e.destroy() end "
+        "local t = {} for x = -4, 4 do for y = -4, 4 do "
+        "if math.max(math.abs(x), math.abs(y)) >= 3 then "
+        "t[#t + 1] = {name = 'water', position = {x, y}} end end end "
+        "game.surfaces[1].set_tiles(t)"
+    )
+    walk = world.agent.call("walk", {"x": 20.5, "y": 2.5})
+    failed = run_until_done(world, walk["id"], 600)
+
+    assert failed["state"] == "failed"
+    assert "Mine a way out" not in failed["error"]
+    assert failed["error"].endswith(
+        "closed in by things you can't mine, such as the water at 3.5, 2.5"
+    )
+
+
 def test_a_walk_from_inside_walls_to_a_building_outside_says_the_agent_is_enclosed(
     world: World,
 ) -> None:

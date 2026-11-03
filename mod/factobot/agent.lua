@@ -593,12 +593,25 @@ local function obstacle(what, at)
   return string.format("%s at %s, %s", what.name, round(what.position.x), round(what.position.y))
 end
 
--- The thing bounding a room nearest to a point.
-local function nearest_bound(bounds, to)
+local function is_own(character, entity)
+  return entity.force.name == character.force.name and entity.type ~= "character"
+end
+
+-- Whether `mine` would take a thing bounding a room: rocks, trees and the
+-- agent's own buildings, not water, cliffs or other forces' buildings.
+local function mineable(character, what)
+  return what ~= "water"
+    and (NATURAL[what.type] or is_own(character, what))
+    and what.prototype.mineable_properties.minable
+end
+
+-- The thing bounding a room nearest to a point, of those `keep` accepts
+-- when given.
+local function nearest_bound(bounds, to, keep)
   local best, best_away
   for _, bound in ipairs(bounds) do
     local away = distance(bound.what == "water" and bound.at or bound.what.position, to)
-    if not best_away or away < best_away then
+    if (not keep or keep(bound.what)) and (not best_away or away < best_away) then
       best, best_away = obstacle(bound.what, bound.at), away
     end
   end
@@ -662,8 +675,18 @@ local function no_path_reason(character, target)
       end
     end
     if not reachable then
+      local way_out = nearest_bound(bounds, target, function(what)
+        return mineable(character, what)
+      end)
+      if way_out then
+        return string.format(
+          "no path: you are enclosed; no walkable route leaves your position (about %d tiles of room). Mine a way out, such as the %s",
+          room or 0,
+          way_out
+        )
+      end
       return string.format(
-        "no path: you are enclosed; no walkable route leaves your position (about %d tiles of room). Mine a way out, such as the %s",
+        "no path: you are enclosed; no walkable route leaves your position (about %d tiles of room), closed in by things you can't mine, such as the %s",
         room or 0,
         nearest_bound(bounds, target)
       )
@@ -866,10 +889,6 @@ local function check_point_reach(character, target)
         .. reach_hint(character, target, reach)
     )
   end
-end
-
-local function is_own(character, entity)
-  return entity.force.name == character.force.name and entity.type ~= "character"
 end
 
 local function mine(params)
