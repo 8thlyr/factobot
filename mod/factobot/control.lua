@@ -74,6 +74,40 @@ end
 -- player, so no player needs a body. Without one a player can't build, mine
 -- or touch an inventory, so connecting never changes the world, whatever
 -- name a client joins under.
+--
+-- A spectator can still send input actions (queue research, chat, run
+-- console commands, change entity settings), so every player also goes into
+-- a permission group that allows only looking around (decision 28). The
+-- daemon reaches the game over RCON, which no permission group limits.
+local SPECTATOR_GROUP = "factobot-spectators"
+local SPECTATOR_ACTIONS = {
+  "start_walking", -- moves the spectator camera
+  "remote_view_surface",
+  "remote_view_entity",
+  "spectator_change_surface",
+  "toggle_show_entity_info",
+  "open_production_gui",
+  "open_bonus_gui",
+  "open_achievements_gui",
+  "open_trains_gui",
+  "open_logistics_gui",
+  "open_global_electric_network_gui",
+}
+
+-- Creates the group, or resets an existing one to exactly the allow-list.
+local function spectator_group()
+  local group = game.permissions.get_group(SPECTATOR_GROUP)
+    or game.permissions.create_group(SPECTATOR_GROUP)
+  ---@cast group LuaPermissionGroup
+  for _, action in pairs(defines.input_action) do
+    group.set_allows_action(action, false)
+  end
+  for _, name in ipairs(SPECTATOR_ACTIONS) do
+    group.set_allows_action(defines.input_action[name], true)
+  end
+  return group
+end
+
 local function make_spectator(player)
   if not player then
     return
@@ -83,6 +117,8 @@ local function make_spectator(player)
   if body and body.valid then
     body.destroy()
   end
+  local group = game.permissions.get_group(SPECTATOR_GROUP) or spectator_group()
+  group.add_player(player)
 end
 
 script.on_event(defines.events.on_player_joined_game, function(event)
@@ -117,6 +153,7 @@ script.on_init(function()
   reveal_start()
   agent.ensure_body()
   milestones.init()
+  spectator_group()
 end)
 -- Runs when a save made with another mod version loads (bump info.json's
 -- version with any change to `storage`). A save from before the agent had a
@@ -131,6 +168,10 @@ script.on_configuration_changed(function()
     agent.migrate_crafts()
   end
   agent.ensure_body()
+  local group = spectator_group()
+  for _, player in pairs(game.players) do
+    group.add_player(player)
+  end
 end)
 -- Milestones look at the statistics before the agent credits the crafts
 -- that finished on the previous tick (milestones.lua says why).
