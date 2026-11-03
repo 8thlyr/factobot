@@ -54,6 +54,7 @@ Read opening.md for phases 1 to 4 and endgame.md before phase 8. Research one ba
 - **Batch work per command.** Full stacks into fuel slots (50 coal), `take` with no item to empty an output, one `craft --count N` per batch, `mine --count 200` on an ore tile next to a build site.
 - **Craft while walking and mining.** Queue the next batch of buildings before every walk; crafting runs alongside, first in first out, and crafts intermediates for you.
 - **A new `walk` or `mine` replaces the running one.** Start a long `mine` with no `--wait`, then do the in-reach `place`, `insert` and `take` work while it runs, and walk last. Use `--wait` when the next command needs the result, for example each rock.
+- **Keep each shell call under your shell tool's timeout.** `fac ... --wait` blocks up to 600 s, but a shell tool may cut a call at 300 s or less. Wait in steps of about 240 s, or give the shell call a longer timeout, and do useful work between steps instead of waiting at all.
 - **Verify builds with `inspect`.** After each cell, one `fac inspect` per drill, per bridging inserter, per boiler and on the far consumer of a pole chain (troubleshooting.md). A fix caught at build time is one command; caught later it is minutes of stalled production.
 - **Read rejections.** They name the limit and often the fix: an offshore pump rejection names the nearest spot and direction that fit; a locked recipe names the technology.
 - **Read the JSON directly.** Every command prints one JSON object; no shell pipes or scripts are needed.
