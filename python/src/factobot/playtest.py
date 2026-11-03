@@ -116,24 +116,31 @@ def run_playtest(
             agent = subprocess.Popen(
                 command, cwd=workspace, env=env, stdout=out, stderr=subprocess.STDOUT
             )
-            deadline = started + timeout
-            exit_code: int | None = None
-            while True:
-                try:
-                    exit_code = agent.wait(timeout=max(0.0, min(5.0, deadline - time.monotonic())))
-                    break
-                except subprocess.TimeoutExpired:
-                    pass
-                if until is not None:
-                    reached = _milestone_tick(world.milestones(), until)
-                if reached is not None or time.monotonic() >= deadline:
+            # Stop the agent however the loop ends, including when a harness call raises,
+            # so a dead daemon never leaves Claude running unattended.
+            try:
+                deadline = started + timeout
+                exit_code: int | None = None
+                while True:
+                    try:
+                        exit_code = agent.wait(
+                            timeout=max(0.0, min(5.0, deadline - time.monotonic()))
+                        )
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
+                    if until is not None:
+                        reached = _milestone_tick(world.milestones(), until)
+                    if reached is not None or time.monotonic() >= deadline:
+                        break
+            finally:
+                if agent.poll() is None:
                     agent.terminate()
                     try:
                         agent.wait(timeout=10)
                     except subprocess.TimeoutExpired:
                         agent.kill()
                         agent.wait()
-                    break
         milestones = world.milestones()
         agent_calls = [call for call in world.calls() if call["surface"] == "agent"]
     shutil.rmtree(workspace, ignore_errors=True)
