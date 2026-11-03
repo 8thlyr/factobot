@@ -22,7 +22,9 @@ network namespace hides the host's abstract Unix sockets (an X server's among
 them), and slirp4netns's `--disable-host-loopback` keeps the host's
 localhost services out of reach. Unreachable routes in that namespace keep
 out the host's other addresses and the private, tailnet and link-local
-ranges, where `--listen` puts a game port and other hosts run worlds.
+ranges, where `--listen` puts a game port and other hosts run worlds; the
+only exceptions are the address and TCP port pairs a harness needs, such as
+omp's auth broker, which nftables rules in the namespace hold to that port.
 """
 
 from __future__ import annotations
@@ -43,6 +45,9 @@ BWRAP = "/usr/bin/bwrap"
 SLIRP4NETNS = "/usr/bin/slirp4netns"
 NSENTER = "/usr/bin/nsenter"
 IP = "/usr/bin/ip"
+NFT = "/usr/bin/nft"
+# slirp4netns's gateway, through which the sandbox reaches everything outside.
+SLIRP_GATEWAY = "10.0.2.2"
 # Ranges the sandbox may not reach, besides the host's own addresses: private
 # LANs, the shared range Tailscale and carrier NAT use, and link-local. The
 # slirp4netns network 10.0.2.0/24 stays reachable through its more specific
@@ -199,13 +204,16 @@ def start(
     wrapper_dir: Path,
     binaries: dict[str, Path],
     expose: Sequence[Path] = (),
+    allow: Sequence[tuple[str, int]] = (),
 ) -> Iterator[subprocess.Popen[bytes]]:
     """Run `command` in the sandbox with a network of its own; yields the bwrap process.
 
     The sandbox gets its own network namespace, so the host's abstract Unix
     sockets and loopback stay out of reach; slirp4netns gives it outbound
     internet with `--disable-host-loopback`, and unreachable routes keep the
-    host's other addresses and the LAN and tailnet ranges out. The command
+    host's other addresses and the LAN and tailnet ranges out. `allow` lists
+    the exceptions, IPv4 addresses with the one TCP port the sandbox may reach
+    on each (omp's auth broker on the host's tailnet address). The command
     runs only once the network is up, and the bwrap process is killed if it
     is still running when the block exits.
     """
@@ -249,7 +257,7 @@ def start(
             # capabilities, so join the one that owns the network namespace.
             netns = pipes.add(os.open(f"/proc/{child}/ns/net", os.O_RDONLY))
             userns = pipes.add(fcntl.ioctl(netns, NS_GET_USERNS))
-            _block_local_networks(netns, userns)
+            _block_local_networks(netns, userns, {address for address, _ in allow})
             exit_r, exit_w = pipes.pipe()
             ready_r, ready_w = pipes.pipe()
             slirp = subprocess.Popen(
@@ -274,7 +282,7 @@ def start(
                 pass_fds=(exit_r, ready_w, netns, userns),
             )
             try:
-                for fd in (exit_r, ready_w, netns, userns):
+                for fd in (exit_r, ready_w):
                     pipes.close(fd)
                 if os.read(ready_r, 1) != b"1":
                     slirp.wait()
@@ -283,6 +291,9 @@ def start(
                         "slirp4netns could not give the sandbox a network: "
                         + log.read().decode(errors="replace").strip()
                     )
+                _allow_hosts(netns, userns, allow)
+                for fd in (netns, userns):
+                    pipes.close(fd)
                 os.write(block_w, b"1")
                 pipes.close(block_w)
                 yield process
@@ -300,9 +311,9 @@ def start(
             process.wait()
 
 
-def _block_local_networks(netns: int, userns: int) -> None:
+def _block_local_networks(netns: int, userns: int, allowed: set[str]) -> None:
     """Add unreachable routes in the sandbox's network namespace for the host's
-    own IPv4 addresses and `BLOCKED_RANGES`.
+    own IPv4 addresses (but those in `allowed`) and `BLOCKED_RANGES`.
 
     slirp4netns connects out from the host, so without these the sandbox
     could reach every service the host can: a game port on the tailnet
@@ -314,11 +325,47 @@ def _block_local_networks(netns: int, userns: int) -> None:
         f"{address['local']}/32"
         for interface in interfaces
         for address in interface.get("addr_info", [])
-        if not address["local"].startswith("127.")
+        if not address["local"].startswith("127.") and address["local"] not in allowed
     }
     routes = "".join(f"route add unreachable {dest}\n" for dest in (*BLOCKED_RANGES, *sorted(own)))
+    _in_netns(netns, userns, [IP, "-batch", "-"], routes)
+
+
+def _allow_hosts(netns: int, userns: int, allow: Sequence[tuple[str, int]]) -> None:
+    """Let the sandbox reach each address in `allow` on its TCP port and nothing else.
+
+    A route for the address itself, more specific than the unreachable ones,
+    sends it out through slirp4netns, whose network must be up for that.
+    Routes can't tell ports apart, so nftables rules in the namespace then
+    accept TCP to that port only and reject everything else to the address.
+    """
+    if not allow:
+        return
+    addresses = sorted({address for address, _ in allow})
+    routes = "".join(
+        f"route add {address}/32 via {SLIRP_GATEWAY} dev tap0\n" for address in addresses
+    )
+    accepts = "".join(
+        f"    ip daddr {address} tcp dport {port} accept\n" for address, port in allow
+    )
+    rejects = "".join(f"    ip daddr {address} reject\n" for address in addresses)
+    rules = (
+        "table ip factobot {\n"
+        "  chain output {\n"
+        "    type filter hook output priority filter; policy accept;\n"
+        f"{accepts}{rejects}"
+        "  }\n"
+        "}\n"
+    )
+    _in_netns(netns, userns, [NFT, "-f", "-"], rules)
+    _in_netns(netns, userns, [IP, "-batch", "-"], routes)
+
+
+def _in_netns(netns: int, userns: int, argv: list[str], script: str) -> None:
+    """Run `argv` with `script` on stdin in the sandbox's network namespace, with the
+    capabilities of its user namespace."""
     # --keep-caps carries the capabilities nsenter gains in the sandbox's user
-    # namespace over to `ip`, which runs as the unprivileged user.
+    # namespace over to the command, which runs as the unprivileged user.
     result = subprocess.run(
         [
             NSENTER,
@@ -326,11 +373,9 @@ def _block_local_networks(netns: int, userns: int) -> None:
             f"--net=/proc/self/fd/{netns}",
             "--preserve-credentials",
             "--keep-caps",
-            IP,
-            "-batch",
-            "-",
+            *argv,
         ],
-        input=routes.encode(),
+        input=script.encode(),
         capture_output=True,
         pass_fds=(netns, userns),
     )

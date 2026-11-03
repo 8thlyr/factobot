@@ -73,8 +73,9 @@ def fake_runs(out: Path) -> list[dict[str, Any]]:
     transcript = out / "transcript.jsonl"
     if not transcript.exists():
         return []
-    events = [json.loads(line) for line in transcript.read_text().splitlines() if line]
-    return [event for event in events if event.get("type") == "fake"]
+    # stderr lands in the transcript too, and is not JSON.
+    events = map(playtest._json_or_none, transcript.read_text().splitlines())
+    return [event for event in events if event and event.get("type") == "fake"]
 
 
 class RocketWorld:
@@ -150,7 +151,7 @@ def test_preset_with_a_skill_is_resumed_until_the_rocket_launches(
         json.dumps({"claudeAiOauth": {"accessToken": "a", "refreshToken": "r", "expiresAt": 1}})
     )
     monkeypatch.setenv("HOME", os.fspath(host_home))
-    monkeypatch.setenv("OMP_AUTH_BROKER_URL", "http://broker.invalid")
+    monkeypatch.setenv("OMP_AUTH_BROKER_URL", "http://192.0.2.1:8765")
     agent = fake_agent(tmp_path, preset)
     monkeypatch.setenv("PATH", f"{agent.parent}:{os.environ['PATH']}")
     skill = tmp_path / "skills" / "zebra"
@@ -238,6 +239,38 @@ def test_resumes_stop_at_the_cap(
         == prompts[2]
         == (prompts[0] + "\n\nThe rocket has not launched yet. Keep playing.")
     )
+
+
+def test_an_agent_that_fails_at_once_is_not_resumed_again_and_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rocket_world: Path
+) -> None:
+    out = rocket_world
+    monkeypatch.setattr(RocketWorld, "launch_at_run", None)
+    # As omp does when it cannot reach its auth broker.
+    agent = tmp_path / "broken"
+    agent.write_text(
+        '#!/bin/sh\necho \'{"type": "started"}\'\n'
+        "echo 'Auth broker at http://x is unreachable' >&2\nexit 1\n"
+    )
+    agent.chmod(0o755)
+
+    summary = playtest.run_playtest(
+        "Launch a rocket.",
+        out,
+        command=[os.fspath(agent), "{prompt}"],
+        seed=1,
+        camera=False,
+        timeout=120,
+        until="rocket",
+        max_resumes=100,
+    )
+
+    # One resume after the first failure, none after the second.
+    assert [resume["exit_code"] for resume in summary["resumes"]] == [1]
+    assert summary["exit_code"] == 1
+    assert summary["agent_failed"] == "Auth broker at http://x is unreachable"
+    assert summary["milestone_tick"] is None
+    assert (out / "transcript.jsonl").read_text().count('"started"') == 2
 
 
 def test_a_stop_ends_the_run_without_a_resume(

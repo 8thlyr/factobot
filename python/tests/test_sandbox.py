@@ -36,7 +36,9 @@ def world() -> Iterator[World]:
         shutil.rmtree(run_dir, ignore_errors=True)
 
 
-def in_sandbox(world: World, tmp_path: Path, script: str) -> str:
+def in_sandbox(
+    world: World, tmp_path: Path, script: str, allow: list[tuple[str, int]] | None = None
+) -> str:
     home = tmp_path / "home"
     (home / "work").mkdir(parents=True)
     sandbox.write_wrapper(tmp_path / "bin")
@@ -50,6 +52,7 @@ def in_sandbox(world: World, tmp_path: Path, script: str) -> str:
         fac=find_fac().absolute(),
         wrapper_dir=tmp_path / "bin",
         binaries={},
+        allow=allow or [],
     ) as process:
         stdout, stderr = process.communicate(timeout=60)
     assert process.returncode == 0, stderr.decode()
@@ -177,9 +180,7 @@ def test_host_sockets_and_localhost_are_unreachable(
     assert out.split() == ["refused"] * 3
 
 
-def test_host_lan_and_tailnet_addresses_are_unreachable(world: World, tmp_path: Path) -> None:
-    # `--listen` puts the game port on the host's tailnet address, and other
-    # hosts on the LAN or tailnet run worlds too.
+def host_addresses() -> list[str]:
     addresses = [
         address["local"]
         for interface in json.loads(subprocess.check_output(["ip", "-j", "-4", "addr", "show"]))
@@ -187,24 +188,59 @@ def test_host_lan_and_tailnet_addresses_are_unreachable(world: World, tmp_path: 
         if not address["local"].startswith("127.")
     ]
     assert addresses, "the host has no non-loopback IPv4 address to probe"
+    return addresses
+
+
+def probe(targets: list[tuple[str, int]]) -> str:
+    """A script that tries each target and prints `reached` or `refused` for it."""
+    code = (
+        "import socket\n"
+        f"for target in {targets!r}:\n"
+        "    try:\n"
+        "        socket.create_connection(target, 5)\n"
+        "        print('reached')\n"
+        "    except OSError:\n"
+        "        print('refused')\n"
+    )
+    return f"python3 -c {shlex.quote(code)}"
+
+
+def test_host_lan_and_tailnet_addresses_are_unreachable(world: World, tmp_path: Path) -> None:
+    # `--listen` puts the game port on the host's tailnet address, and other
+    # hosts on the LAN or tailnet run worlds too.
+    addresses = host_addresses()
     listener = socket.socket()
     listener.bind(("0.0.0.0", 0))
     listener.listen()
     port = listener.getsockname()[1]
-    probe = (
-        "import socket\n"
-        f"for host in {addresses!r}:\n"
-        "    try:\n"
-        f"        socket.create_connection((host, {port}), 5)\n"
-        "        print('reached', host)\n"
-        "    except OSError:\n"
-        "        print('refused')\n"
-    )
     try:
-        out = in_sandbox(world, tmp_path, f"python3 -c {shlex.quote(probe)}")
+        out = in_sandbox(world, tmp_path, probe([(host, port) for host in addresses]))
     finally:
         listener.close()
     assert out.split() == ["refused"] * len(addresses)
+
+
+def test_an_allowed_host_port_is_reachable_and_nothing_else_there(
+    world: World, tmp_path: Path
+) -> None:
+    # omp's auth broker listens on the host's tailnet address; a game port
+    # with --listen may sit on the same address.
+    addresses = host_addresses()
+    tailnet = [host for host in addresses if host.startswith("100.")]
+    allowed = (tailnet or addresses)[0]
+    broker, other = socket.socket(), socket.socket()
+    for listener in (broker, other):
+        listener.bind(("0.0.0.0", 0))
+        listener.listen()
+    broker_port, other_port = broker.getsockname()[1], other.getsockname()[1]
+    targets = [(allowed, broker_port), (allowed, other_port)]
+    targets += [(host, broker_port) for host in addresses if host != allowed]
+    try:
+        out = in_sandbox(world, tmp_path, probe(targets), allow=[(allowed, broker_port)])
+    finally:
+        broker.close()
+        other.close()
+    assert out.split() == ["reached"] + ["refused"] * (len(targets) - 1)
 
 
 def test_agent_reaches_the_internet(world: World, tmp_path: Path) -> None:

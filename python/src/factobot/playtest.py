@@ -21,12 +21,14 @@ import json
 import os
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -161,6 +163,12 @@ def _set_on_signals(stop: threading.Event, signums: tuple[signal.Signals, ...]) 
 # How many times an agent that quits before the --until milestone is resumed.
 DEFAULT_MAX_RESUMES = 10
 
+# An agent process that exits non-zero this soon after it started, with no
+# `fac` call, failed to start (a login or network error, say) rather than
+# quit; after QUICK_FAILURE_LIMIT of those in a row, resuming stops.
+QUICK_FAILURE_SECONDS = 30.0
+QUICK_FAILURE_LIMIT = 2
+
 # Autosaves rotate through this many files, so one cut short by a kill
 # leaves the others intact.
 AUTOSAVE_SLOTS = 3
@@ -189,6 +197,9 @@ class Harness:
     resume: Callable[[list[dict[str, Any]], str], list[str]]
     env: dict[str, str] = field(default_factory=dict)
     expose: list[Path] = field(default_factory=list)
+    # Host addresses and TCP ports the sandbox may reach although they are on
+    # the host or its LAN or tailnet (see `sandbox.start`).
+    allow: list[tuple[str, int]] = field(default_factory=list)
     # Runs after the agent stops, before its home is deleted.
     finish: Callable[[], None] = lambda: None
 
@@ -261,7 +272,22 @@ def omp_harness(prompt: str, model: str, home: Path, skills: Sequence[Path] = ()
         binaries={"omp": sandbox.resolve_binary("omp")},
         resume=resume,
         env={"OMP_AUTH_BROKER_URL": url},
+        allow=_broker_address(url),
     )
+
+
+def _broker_address(url: str) -> list[tuple[str, int]]:
+    """The IPv4 address and TCP port of the auth broker at `url`, which usually runs on
+    this host's tailnet address, where the sandbox may otherwise not connect."""
+    parts = urllib.parse.urlsplit(url)
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    if not parts.hostname:
+        raise SystemExit(f"OMP_AUTH_BROKER_URL has no host: {url}")
+    try:
+        found = socket.getaddrinfo(parts.hostname, port, socket.AF_INET, socket.SOCK_STREAM)
+    except socket.gaierror as err:
+        raise SystemExit(f"cannot resolve the auth broker's host {parts.hostname}: {err}") from err
+    return sorted({(str(info[4][0]), port) for info in found})
 
 
 def custom_harness(
@@ -438,6 +464,9 @@ def _run(
     # Set once a signal (`stop`) ends the run; no agent starts or resumes after it.
     stopped = False
     resumes: list[dict[str, Any]] = []
+    # Agent processes in a row that failed at once, and the last one's last line.
+    quick_failures = 0
+    agent_failed: str | None = None
     agent_calls: list[dict[str, Any]] = []
     try:
         with start_world(
@@ -482,6 +511,8 @@ def _run(
                         break
                     # Appends, so the transcript keeps growing across resumes and
                     # agentview follows on.
+                    began, offset = time.monotonic(), _size(transcript)
+                    calls_before = _agent_call_count(world)
                     with transcript.open("a") as out:
                         exit_code, reached = _supervise(
                             command,
@@ -504,11 +535,25 @@ def _run(
                     # The agent quit on its own, maybe right after reaching the milestone.
                     now = progress.poll()
                     reached = _milestone_tick(now, until)
-                    if (
-                        reached is not None
-                        or len(resumes) >= max_resumes
-                        or time.monotonic() >= deadline
-                    ):
+                    if reached is not None:
+                        break
+                    quick = (
+                        exit_code != 0
+                        and time.monotonic() - began < QUICK_FAILURE_SECONDS
+                        and _agent_call_count(world) == calls_before
+                    )
+                    quick_failures = quick_failures + 1 if quick else 0
+                    if quick_failures >= QUICK_FAILURE_LIMIT:
+                        agent_failed = _last_line(transcript, offset) or f"exit {exit_code}"
+                        print(
+                            f"the agent failed {quick_failures} times in a row within "
+                            f"{QUICK_FAILURE_SECONDS:.0f} s and no fac call (exit {exit_code}); "
+                            f"not resuming it: {agent_failed}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        break
+                    if len(resumes) >= max_resumes or time.monotonic() >= deadline:
                         break
                     resumes.append(
                         {
@@ -569,6 +614,7 @@ def _run(
             _milestone_tick(milestones, until) if until is not None and milestones else None
         ),
         "resumes": resumes,
+        "agent_failed": agent_failed,
         "research": progress.research if progress else [],
         "lab_use_by_minute": progress.lab_use if progress else [],
         "autosaves": autosaver.latest() if autosaver else [],
@@ -608,6 +654,7 @@ def _supervise(
         wrapper_dir=state / "bin",
         binaries=harness.binaries,
         expose=harness.expose,
+        allow=harness.allow,
     ) as agent:
         # Stop the agent however the loop ends, including when a harness call raises,
         # so a dead daemon never leaves an agent running unattended. bwrap's
@@ -723,6 +770,22 @@ class _Autosaver:
     def latest(self) -> list[dict[str, Any]]:
         """The saves still on disk, oldest first."""
         return self.saves[-AUTOSAVE_SLOTS:]
+
+
+def _size(path: Path) -> int:
+    return path.stat().st_size if path.exists() else 0
+
+
+def _last_line(path: Path, offset: int) -> str | None:
+    """The last non-empty line written to `path` after `offset`, if any."""
+    with path.open("rb") as file:
+        file.seek(offset)
+        lines = file.read().decode(errors="replace").splitlines()
+    return next((line.strip() for line in reversed(lines) if line.strip()), None)
+
+
+def _agent_call_count(world: World) -> int:
+    return sum(1 for call in world.calls() if call["surface"] == "agent")
 
 
 def _events(transcript: Path) -> list[dict[str, Any]]:
