@@ -365,6 +365,10 @@ def test_a_walk_ends_beside_a_route_end_it_cannot_stand_on(world: World) -> None
 
     assert done["state"] == "done"
     assert done["distance_walked"] < 40
+    # The route's end is more than `within` from the target (probed: 2.1
+    # tiles), so only settling on it ends the walk.
+    end = done["position"]
+    assert ((end["x"] - 40) ** 2 + (end["y"] + 33.63) ** 2) ** 0.5 > 2
     # It ends beside the rock, close enough to mine it.
     assert world.agent.call("mine", {"x": 40, "y": -33.63})["state"] == "running"
 
