@@ -19,7 +19,7 @@ Read this before building a cell. Positions are entity centers as `fac place` ta
 
 `fac rotate` turns a quarter turn clockwise; twice reverses an inserter or belt. Rotating a belt picks up the items on it.
 
-Drop points: a burner drill facing east at (x, y) drops into a 2x2 furnace at (x + 2, y); north (x, y - 2), south (x, y + 2), west (x - 2, y). An electric drill facing north at (x.5, y.5) drops at (x.5, y - 1.35), into a furnace at (x + 1, y - 2). A drill also drops straight into a chest, a belt, or a boiler's fuel slot.
+Drop points: a burner drill facing east at (x, y) drops into a 2x2 furnace at (x + 2, y); north (x, y - 2), south (x, y + 2), west (x - 2, y). An electric drill facing north at (x.5, y.5) drops at (x.5, y - 1.35), into a furnace at (x + 1, y - 2). A drill also drops straight into a chest, a belt, or a boiler's fuel slot. A drill or inserter that has no power or fuel yet, or hasn't moved an item yet, shows `drops_at` even when a building stands on that point; check that the point lies inside the target's tiles, and look for `drops_into` once it runs.
 
 Reach: build and interact reach are 10 tiles to the entity's edge, so pick one standing spot per cell and place everything from there. Small poles connect up to 7.5 tiles apart and power anything whose edge is within 2.5 tiles of the pole; medium 9 and 3.5; big 32 and 2.
 
@@ -67,7 +67,9 @@ Each cell burns coal it mines itself, so boilers never need fuel inserts. Cells 
 
 In each 1-tile gap between cells (x + 2): a pipe at (x + 2, y + 2) joining the two boilers' water ends, and small poles at (x + 2, y), (x + 2, y + 6), (x + 2, y + 11). Pipe water to the free water end of the first or last boiler, the tile 2 east or west of its center at y + 2. Start each boiler with 5 coal; the drill (0.5 coal/s) outruns a boiler at full load (0.45 coal/s). 1.8 MW per cell.
 
-## Electric drill, furnace, inserter, belt, chest (n cells)
+Build the block from outside it. Stand north of the drills, about (x, y - 2.5) of the middle cell, for the drills, boilers, pipes, the first engines and the poles at y and y + 6; then walk around the block and stand south of it, about (x, y + 15.5), for the second engines and the poles at y + 11 [standing spots from the reach rule, untested]. Never walk into a gap between engines: once the cell beside you is complete, `walk` finds no way out and you have to pick up a pole to leave (this cost a test run several turns).
+
+## Electric drill, furnace, inserter, belt (n cells)
 
 For cell k = 0 .. n - 1, along a patch edge:
 
@@ -79,7 +81,7 @@ For cell k = 0 .. n - 1, along a patch edge:
 | transport-belt | (x, -4.5) for x = 0.5 .. e | east |
 | small-electric-pole | (6j + 2.5, -2.5), one per 2 cells | |
 
-At the belt end: inserter (e + 1, -4.5) facing west into a wooden chest at (e + 2, -4.5), plus a pole near (e + 1, -2.5). About 6.5 placements per cell. One yellow inserter empties only about 2.7 stone-furnace cells; for more, use a fast inserter or end the belt in several inserter-chest pairs. Without the belt (drill, furnace, `take`), a cell is 2 placements. Furnace fuel: one 50-coal insert per furnace per 37 minutes; for long-running rows add a coal belt with a burner inserter into each furnace, or switch to electric furnaces after `advanced-material-processing-2`.
+At the belt end: inserters from the belt straight into the consumers, the gear assembler of a red cell or the first machines of the green block, or into a buffer chest beside them. About 6.5 placements per cell. One yellow inserter takes only about 0.86 items/s off a belt, about 2.7 stone-furnace cells' worth; give a long row several consumers or a fast inserter. Don't drop the belt and empty furnaces or chests by hand instead: in a test run, rows ending in chests meant 16,300 iron and 6,400 copper plates taken by hand and carried 90 to 100 tiles to the science block, with about a quarter of the hour spent on collect-and-carry turns. Furnace fuel: one 50-coal insert per furnace per 37 minutes; for long-running rows add a coal belt with a burner inserter into each furnace, or switch to electric furnaces after `advanced-material-processing-2`.
 
 ## Red science cell, no belts
 
@@ -97,6 +99,8 @@ At the belt end: inserter (e + 1, -4.5) facing west into a wooden chest at (e + 
 | small-electric-pole | (3.5, 1.5), (7.5, 1.5) | |
 
 11 placements, 2 `fac recipe`, 2 chest fills. 0.1 red/s. Add a second red assembler under the gear machine: inserter (1.5, 5.5) north, assembler at (1.5, 7.5), its copper chest and inserter on its west side.
+
+Past the milestone, replace the two chests with belt tiles: a belt carrying iron on one lane and copper on the other, running east along y = 0.5, feeds both input inserters, since an inserter takes only what its machine uses. The same mixed belt can run on past the green block's input inserters [untested].
 
 ## Lab chain
 

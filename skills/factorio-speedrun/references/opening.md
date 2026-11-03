@@ -2,7 +2,7 @@
 
 Read this at the start of a run. It is written for seed 1 (coordinates from seed-1.md); on another seed keep the order and the numbers and find your own positions. Source: `research/early-game.md` and `research/speedrun-routes.md`.
 
-The opening is bound by command count, not by resources: about 70 commands take 15 to 20 minutes at 15 s each, while the materials could be gathered in under 6. So every command must do a lot, and nothing waits for a command that could have been issued earlier.
+The opening is bound by turns and walking, not by resources. In a test run (claude-opus-5-5 through a shell) this sequence reached the red milestone at 10:49 game time in 49 turns and 348 `fac` calls, about 13 s per turn. So every turn must do a lot, and nothing waits for a command that could have been issued earlier.
 
 ## Numbers that drive the opening
 
@@ -28,11 +28,13 @@ Each line is one or a few commands. Queue crafts the moment their ingredients ex
 9. While `automation` runs (100 s): chop 3 trees near (48.69, 17.25) for 12 wood (24 poles), mine the huge rock at (57.56, 25.00), and take plates on a loop. Then craft `assembling-machine-1`, `inserter` and some `iron-gear-wheel`.
 10. The milestone cell: pole (45.5, -9.5), assembler (47.5, -11.5), `fac recipe 47.5,-11.5 automation-science-pack`, inserter (47.5, -9.5) facing north. Insert copper plates and gears into the assembler. The lab's next research unit uses a machine pack: that is the red milestone. Check with `fac inspect 47.5,-7.5` (status `working`) and `fac research` (progress moving).
 
-Coal balance: 11 burner pairs burn about 40 coal/min, 4 coal drills make about 51/min, and the rocks cover the start. If the coal chests run low, mine more huge rocks before hand-mining coal.
+Coal balance: 11 burner pairs burn about 40 coal/min, 4 coal drills make about 51/min, and the rocks cover the start. The coal chests are about 100 tiles from the iron, so every refuel is a round trip: take all the coal on each pass and give each burner 20 to 30 coal, not 5. If the chests run low, mine more huge rocks before hand-mining coal.
 
 ## Right after the milestone
 
 - Queue the next research before the current one ends; an idle lab is lost time.
-- Electric mining drills (25 red packs) come first: run the small pole line from the shore block west to the iron patch (about 13 poles), then place electric drills into furnaces along the iron edge and pick up the burner drills they replace.
+- Electric mining drills (25 red packs) come first: run the small pole line from the shore block west to the iron patch (about 13 poles), then place electric drills into furnaces along the iron edge and pick up the burner drills they replace, all of them, in one loop.
+- Stop building at the shore. The milestone cell is hand-fed and 90 tiles from the iron; feeding it and its lab by hand starved research for minutes at a time in a test run (about 500 hand-crafted gears inserted by hand, red output zero in 9 of the first 37 minutes). Build the red cells, the green block and every further lab at the base by the iron smelting (seed-1.md), feed them from the furnace rows by inserter or belt, and once the base labs run, pick up the shore lab and assembler (`fac mine` returns them with what they hold) and reuse them there.
+- Make the furnace rows end on a belt, not in chests (layouts.md), and run a copper belt from the copper rows to the base as soon as the copper drills go in.
 - Keep hand-crafted science to the 10 red packs: each extra hand-made pack delays its milestone by one machine pack.
 - Smelt 50 steel as soon as `steel-processing` is done (5 furnaces with 50 iron plates each): it fires the steel axe, which doubles hand-mining speed.
