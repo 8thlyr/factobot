@@ -147,11 +147,13 @@ class View:
 def newest_run(root: Path) -> Path:
     # A run directory exists from the moment the playtest starts, while the
     # world is still booting; its transcript appears only once the agent
-    # starts. Pick the newest directory, not the newest transcript, so a run
-    # that is still booting is not passed over for the previous one.
+    # starts. Pick by directory, not by transcript, so a run that is still
+    # booting is not passed over for the previous one. A run that is still
+    # going (no summary.json yet) beats any finished one: writing the summary
+    # bumps the finished run's directory mtime past a live run's.
     runs = sorted(
         (path for path in root.glob("*/") if path.is_dir()),
-        key=lambda path: path.stat().st_mtime,
+        key=lambda path: (not (path / "summary.json").exists(), path.stat().st_mtime),
     )
     if not runs:
         raise SystemExit(f"no playtest runs under {root}")

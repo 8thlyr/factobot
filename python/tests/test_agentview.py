@@ -20,3 +20,19 @@ def test_newest_run_picks_a_run_still_booting(tmp_path: Path) -> None:
     os.utime(new, (2_000, 2_000))
 
     assert newest_run(tmp_path) == new
+
+
+def test_newest_run_prefers_a_live_run_over_one_that_just_finished(tmp_path: Path) -> None:
+    # Two overlapping runs: the older one finishes, and writing its
+    # summary.json makes its directory the most recently modified.
+    older = tmp_path / "older-run"
+    (older / "world").mkdir(parents=True)
+    (older / "transcript.jsonl").write_text("{}\n")
+    live = tmp_path / "live-run"
+    (live / "world").mkdir(parents=True)
+    (live / "transcript.jsonl").write_text("{}\n")
+    os.utime(live, (2_000, 2_000))
+    (older / "summary.json").write_text("{}\n")
+    os.utime(older, (3_000, 3_000))
+
+    assert newest_run(tmp_path) == live
