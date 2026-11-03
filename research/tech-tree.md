@@ -243,18 +243,18 @@ These are production choices; I include them only because they decide which rese
 
 ## 8. Recommended research queue for the agent
 
-Batches hold at most 7 techs (queue cap, see §5). "When" names an observable game state. Order within each batch is the issue order, and it is a valid topological order given all earlier batches. Optional techs are marked (opt).
+Batches hold at most 7 techs (queue cap, see §5), but a batch can be issued while the one before it still has techs queued, so issue as many as fit (7 including the running one) and the rest as the queue drains. "When" names an observable game state. Order within each batch is the issue order, and it is a valid topological order given all earlier batches. Optional techs are marked (opt).
 
 | Batch | When to issue | Techs, in order | Calls | Lab-s | Packs |
 |---|---|---|---|---|---|
 | Q0 | No calls. Do these in the first minutes. | Smelt 10 copper plates → `electronics`. Smelt 50 iron plates → `steam-power`. Hand-craft 1 lab → `automation-science-pack`. | 0 | 0 | 0 |
 | Q1 | First lab placed and powered, 10 red packs hand-crafted | `automation`, `electric-mining-drill` (opt, practically required), `logistics`, `steel-processing`, `logistic-science-pack`, `radar`, `fast-inserter` (opt) | 7 | 1,925 | R 230 |
 | Q2 | Red packs come from assemblers and the first green packs are 2-3 minutes away | `automation-2`, `research-speed-1` (opt), `engine`, `fluid-handling`, `oil-gathering`, `advanced-material-processing`, `electric-energy-distribution-1` | 7 | 14,700 | R/G 585 |
-| Q3 | Q2 is down to 1-2 techs. Meanwhile walk to oil and place a powered pumpjack. | `research-speed-2` (opt), `toolbelt` (opt), `logistics-2`, `railway`, `concrete`, `solar-energy` | 6 | 32,250 | R/G 1,075 |
-| Q4 | Immediately after `oil-processing` fires (pumpjack has pumped) | `plastics`, `advanced-circuit`, `sulfur-processing`, `chemical-science-pack`, `battery`, `modules`, `productivity-module` | 7 | 23,250 | R/G 925 |
+| Q3 | Q2 is down to 1-2 techs; issue as many as fit (7 including the running one), the rest as it drains. Meanwhile walk to oil and place a powered pumpjack. | `research-speed-2` (opt), `toolbelt` (opt), `logistics-2`, `railway`, `concrete`, `solar-energy` | 6 | 32,250 | R/G 1,075 |
+| Q4 | Immediately after `oil-processing` fires (pumpjack has pumped); issue as many as fit (7 including the running one), the rest as it drains | `plastics`, `advanced-circuit`, `sulfur-processing`, `chemical-science-pack`, `battery`, `modules`, `productivity-module` | 7 | 23,250 | R/G 925 |
 | Q5 | Q4 down to 1-2 techs, while building refinery → red circuits → blue science | `speed-module`, `flammables`, `electric-energy-accumulators`, `mining-productivity-1` (opt) | 4 | 22,500 | R/G 500 |
-| Q6 | First blue packs reach the labs | `advanced-material-processing-2`, `production-science-pack`, `processing-unit`, `productivity-module-2`, `speed-module-2`, `advanced-oil-processing`, `lubricant` | 7 | 27,750 | R/G/B 925 |
-| Q7 | Q6 down to 1-2 techs; build purple science now | `electric-engine`, `robotics`, `low-density-structure`, `utility-science-pack`, `rocket-fuel` | 5 | 33,750 | R/G/B 825 |
+| Q6 | First blue packs reach the labs; issue as many as fit (7 including the running one), the rest as it drains | `advanced-material-processing-2`, `production-science-pack`, `processing-unit`, `productivity-module-2`, `speed-module-2`, `advanced-oil-processing`, `lubricant` | 7 | 27,750 | R/G/B 925 |
+| Q7 | Q6 down to 1-2 techs; build purple science now. Issue as many as fit (7 including the running one), the rest as it drains | `electric-engine`, `robotics`, `low-density-structure`, `utility-science-pack`, `rocket-fuel` | 5 | 33,750 | R/G/B 825 |
 | Q8 | First purple packs reach the labs (yellow still being built) | `productivity-module-3`, `speed-module-3` | 2 | 36,000 | R/G/B/P 600 |
 | Q9 | Yellow packs reach the labs. Can be issued early: it is accepted once its prerequisites are queued. | `rocket-silo` | 1 | 60,000 | 1,000 of each |
 | **Total** | | 40 required + 6 optional | **46** | **252,125** | R 6,665, G 6,435, B 3,350, P 1,600, Y 1,000 |

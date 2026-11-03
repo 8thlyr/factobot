@@ -13,7 +13,7 @@ Research date 2026-11-02. Game numbers are pinned to wube/factorio-data commit `
 | [speedrun-routes.md](speedrun-routes.md) | How 2.x record runners (Zaspar 1:59:01, JeHor, Krul87, seb351, Nefrums) play, their splits and build order, and a 17-step route adapted to this agent with target times |
 | [early-game.md](early-game.md) | The first hour: start inventory, character stats, hand-mining and rock yields (measured in game), burner economy, trigger techs, first power, an opening sequence with the math |
 | [production-chains.md](production-chains.md) | Every recipe on the rocket path, machine stats, oil and power, ratio tables per pack/s, total raw cost of the run, a staged minimal factory |
-| [tech-tree.md](tech-tree.md) | The 44 required techs in order, which optional techs pay off, lab-count formula, a batched research queue that fits the 7-tech queue cap |
+| [tech-tree.md](tech-tree.md) | The 44 required techs in order, which optional techs pay off, lab-count formula, a research queue in batches of at most 7, issued as slots free |
 | [layout-and-logistics.md](layout-and-logistics.md) | Belts, inserters, drills, poles, fluids and port positions in fac's direction convention, a mistakes checklist mapped to `inspect` fields, small ASCII layouts to place entity by entity |
 
 ## Player profile: the rules that save the most time
