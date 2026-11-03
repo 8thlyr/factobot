@@ -870,10 +870,10 @@ def test_a_finished_line_whose_walk_has_no_path_gives_no_line_advice(world: Worl
 
     assert done["state"] == "done", done
     assert done["placed"] == 5
-    assert done["stopped_short"].startswith(
-        "no path: the target is in assembling-machine-1 at 4.5, -1.5; "
+    assert done["stopped_short"] == (
+        "no path: the walk beside the line ends in assembling-machine-1 at 4.5, -1.5; "
+        "you are 4.7 tiles from the last one"
     ), done
-    assert "end the line short" not in done["stopped_short"]
 
 
 def test_a_line_whose_walk_has_no_path_says_how_to_change_the_line(world: World) -> None:

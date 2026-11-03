@@ -783,11 +783,13 @@ local function no_path_reason(character, target, line, unfinished)
       )
     end
   end
-  if inside and line and unfinished then
-    return string.format(
-      "no path: the walk beside the line ends in %s; clear it, or end the line short of it",
-      obstacle(inside, target)
-    )
+  if inside and line then
+    local reason =
+      string.format("no path: the walk beside the line ends in %s", obstacle(inside, target))
+    if unfinished then
+      reason = reason .. "; clear it, or end the line short of it"
+    end
+    return reason
   end
   if inside then
     return string.format(
