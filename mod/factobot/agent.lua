@@ -297,10 +297,11 @@ local function craft_progress(job)
   return ahead, game.tick + math.ceil(ticks) + 1
 end
 
--- Position of the line's tile at a 1-based index. The last one is the
--- line's far end, so a line with spacing ends where it was asked to.
+-- Position of the line's tile at a 1-based index. One past the far end is
+-- the far end itself, so a line with spacing ends where it was asked to.
 local function line_tile(job, index)
-  if index >= job.tiles then
+  local along = math.abs(job.step.x + job.step.y) * (index - 1)
+  if along >= math.abs(job.to.x - job.from.x) + math.abs(job.to.y - job.from.y) then
     return job.to
   end
   return {
@@ -1545,10 +1546,16 @@ local function place_line(params)
   local size = { x = box.right_bottom.x - box.left_top.x, y = box.right_bottom.y - box.left_top.y }
   local along_x = from.y == to.y
   -- Next to each other by default: one building's length along the line.
-  -- With a spacing that doesn't divide the length, the last gap is shorter.
-  local default_spacing = math.max(1, math.ceil(along_x and size.x or size.y))
-  local spacing = math.floor(number_param(params, "spacing", default_spacing, 1, LINE_MAX_SPACING))
-  local tiles = math.ceil(length / spacing) + 1
+  -- With a spacing that doesn't divide the length, the last gap is shorter,
+  -- so the line ends at `to`; when that gap is shorter than a building the
+  -- last one would overlap the one before, so the line ends a step early.
+  local length_along = math.max(1, math.ceil(along_x and size.x or size.y))
+  local spacing = math.floor(number_param(params, "spacing", length_along, 1, LINE_MAX_SPACING))
+  local tiles = math.floor(length / spacing) + 1
+  local rest = length - (tiles - 1) * spacing
+  if rest > 0 and rest >= length_along then
+    tiles = tiles + 1
+  end
   local backwards = (along_x and to.x < from.x) or (not along_x and to.y < from.y)
   local sign = backwards and -1 or 1
   local step = along_x and { x = sign * spacing, y = 0 } or { x = 0, y = sign * spacing }

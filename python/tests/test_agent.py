@@ -758,6 +758,24 @@ def test_poles_go_down_with_a_spacing_up_to_the_far_end(world: World) -> None:
     assert count(world, "small-electric-pole") == 3
 
 
+def test_a_line_of_furnaces_that_does_not_fit_its_length_stops_short(world: World) -> None:
+    give(world, "stone-furnace", 10)
+
+    job = world.agent.call(
+        "place_line", {"item": "stone-furnace", "x": 0, "y": 3, "to_x": 5, "to_y": 3}
+    )
+    done = run_until_done(world, job["id"], 900)
+
+    assert done["state"] == "done", done
+    assert (done["tiles"], done["placed"]) == (3, 3)
+    xs = world.lua(
+        "(function() local xs = {} for _, e in pairs(game.surfaces[1].find_entities_filtered"
+        "{name = 'stone-furnace'}) do xs[#xs + 1] = e.position.x end "
+        "table.sort(xs) return xs end)()"
+    )
+    assert xs == [0, 2, 4]
+
+
 def test_placing_a_building_overlapping_its_twin_is_blocked(world: World) -> None:
     give(world, "assembling-machine-1", 2)
     world.agent.call("place", {"item": "assembling-machine-1", "x": 4.5, "y": 0.5})
