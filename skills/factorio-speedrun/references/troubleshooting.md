@@ -1,6 +1,6 @@
 # Troubleshooting with `fac inspect`
 
-Read this when something stopped producing, or right after a build to check it. `fac inspect X,Y` works on anything within 32 tiles and returns `status`, `direction`, `drops_into` or `drops_at`, `burning`, `pipes_to`, `fluids`, `recipe` and `inventories` (named `fuel`, `crafter_input`, `crafter_output`, `chest`, `lab_input`, `lab_modules` and so on). `status` is the game's entity status, e.g. `working`, `no_fuel`, `no_power`.
+Read this when something stopped producing, or right after a build to check it. `fac inspect X,Y` works on anything within 32 tiles and returns `status`, `direction`, `drops_into` or `drops_at`, `burning`, `pipes_to`, `fluids`, `recipe` and `inventories` (named `fuel`, `crafter_input`, `crafter_output`, `chest`, `lab_input`, `lab_modules` and so on). `status` is the game's entity status, e.g. `working`, `no_fuel`, `no_power`, except that a machine connected to no generator shows `not_plugged_in_electric_network`.
 
 ## The check after each build
 
@@ -9,7 +9,7 @@ One `inspect` per key entity, not per entity:
 - every drill: `drops_into` names the furnace, chest, belt or boiler you meant;
 - every inserter that bridges two machines: `drops_into` names the target;
 - the boiler: `pipes_to` lists `offshore-pump` and `steam-engine`;
-- one consumer at the far end of each pole chain: `status` is `working`, not `no_power`;
+- one consumer at the far end of each pole chain: `status` is `working`, not `not_plugged_in_electric_network` or `no_power`;
 - every fluid machine after `fac recipe`: `status` is not `fluid_ingredient_shortage`, and `pipes_to` names the pipes you laid.
 
 ## Symptom to cause
@@ -23,8 +23,9 @@ One `inspect` per key entity, not per entity:
 | Furnace makes bricks or steel | `crafter_input` holds stone or plates | Only ore goes into iron and copper furnaces. Once `steel-processing` is done, iron plates in a furnace become steel. |
 | Furnace stuck on the old ore | `crafter_input` holds the other ore | One ore type per furnace. Take the input out. |
 | Inserter moves nothing or the wrong way | `drops_into` names the wrong entity, or `drops_at` | An inserter facing D picks up from the D side. `fac rotate` twice reverses it. |
-| Machine idle with power poles nearby | `no_power`, and no `power` field | No pole reaches it: no pole within 2.5 tiles of the machine's edge. One tile off is enough: a test run spent 2 minutes and about 10 turns on an inserter one tile outside a pole's area. |
-| Machine idle on a pole | `no_power`, and `power.capacity_kw` is 0 | The pole's network has no running generator: the pole chain breaks somewhere (small poles connect at most 7.5 tiles apart), or the engines are idle (next rows). |
+| Machine idle with power poles nearby | `not_plugged_in_electric_network`, and no `power` field | No pole reaches it: no pole within 2.5 tiles of the machine's edge. One tile off is enough: a test run spent 2 minutes and about 10 turns on an inserter one tile outside a pole's area. |
+| Machine idle on a pole, no generator | `not_plugged_in_electric_network`, and `power.capacity_kw` is 0 | The pole's network has no generator: the pole chain breaks somewhere (small poles connect at most 7.5 tiles apart). |
+| Machine idle on a pole, engines idle | `no_power`, and `power.capacity_kw` is 0 | The network reaches the engines but they make nothing: no steam (next rows). |
 | Everything slow | `low_power` or `no_power`, and `power.satisfaction` below 1 with `power.capacity_kw` above 0 in `fac inspect` on any pole | Grid overloaded or boilers short of coal. Add a boiler and 2 engines (1.8 MW) per 20 electric drills' worth of load (production.md), or fuel the boilers. |
 | Engines idle, lab `no_power` | boiler `pipes_to` lacks the pump or the engine; engine `fluids` has no steam | Pump, boiler and engines are off their port tiles. Use the tested power block (layouts.md). |
 | Power dies and never comes back | the inserter feeding the boiler is electric | Feed at least one boiler with a burner inserter, and give that inserter 1 coal. |
