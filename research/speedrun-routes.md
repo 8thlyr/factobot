@@ -438,7 +438,7 @@ Assumptions: `t_a` = 15 s per action; peaceful; one pre-scouted seed; no bluepri
 | 16 | **Silo.** While the rocket-silo tech runs (20 labs × 1.5 → 33 min), put the silo's materials in your inventory and the rocket inputs in chests where it will stand. The tech unlocks the silo recipe, so craft the silo the moment it finishes, place it, insert the 4 prod3, then feed 720 each of processing units, LDS and rocket fuel from chests by one fast inserter (or two basic) per ingredient (the silo holds at most 104, 54 and 24 at a time, so carried stock goes in over about 36 rocket fuel inserts), then the fish. No landing pad. | 15 | 6:50 | 3:55 | 13:00 |
 | 17 | **Launch.** 72 crafts × 7.5 s = 9 min, then launch. | 2 | **7:00** | 4:05 | 13:20 |
 
-Total about 750 actions. At 15 s that is about 3.1 h of pure action time inside a 7 h run. The rest is research floor, crafting and waiting `[INFERENCE]`.
+Total about 660 actions. At 15 s that is about 2.75 h of pure action time inside a 7 h run. The rest is research floor, crafting and waiting `[INFERENCE]`.
 
 Rules for every step:
 - **One action, maximum work.** Use `mine --count` up to 1000, `craft --count` for whole batches, and `insert` with the default count, which inserts everything. Fill fuel slots to 50.

@@ -33,7 +33,7 @@ Condensed from the five files; each links to the detail.
 11. **Steel early.** Steel axe is a free trigger (craft 50 steel) that doubles hand-mining speed, and steel dominates purple-pack cost ([tech-tree](tech-tree.md), [production-chains](production-chains.md)).
 12. **Build purple before yellow,** so the two module-3 techs research while yellow is being built ([tech-tree](tech-tree.md)).
 13. **Four productivity-3 modules in the silo:** 72 rocket-part crafts instead of 100, and the techs are mandatory anyway ([production-chains §1](production-chains.md)).
-14. **Size the factory to the action budget.** Runners place 2,000+ entities with bots; this agent cannot. A base of about 60 drills, 50 furnaces, 50 assemblers and 20 labs, roughly 750 commands, targets a rocket around 7 game hours at 15 s per command. That estimate is uncalibrated until playtests measure real command latency ([speedrun-routes §10-11](speedrun-routes.md), [production-chains §1 item 8](production-chains.md)).
+14. **Size the factory to the action budget.** Runners place 2,000+ entities with bots; this agent cannot. A base of about 60 drills, 50 furnaces, 50 assemblers and 20 labs, roughly 660 commands, targets a rocket around 7 game hours at 15 s per command. That estimate is uncalibrated until playtests measure real command latency ([speedrun-routes §10-11](speedrun-routes.md), [production-chains §1 item 8](production-chains.md)).
 15. **Launch with a fish, no landing pad.** Observed in a factobot test world below.
 
 ## Seeds 1 to 5 (the Inspect task's seeds)
