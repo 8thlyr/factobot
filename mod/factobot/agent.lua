@@ -649,7 +649,9 @@ local function water_touches(character, layers, from, free)
   return false
 end
 
-local function no_path_reason(character, target)
+-- `line` says the route is a place_line job's walk to beside the line's far
+-- end, a point the mod picked: the advice is about the line, not the walk.
+local function no_path_reason(character, target, line)
   local layers = {}
   for layer in pairs(character.prototype.collision_mask.layers) do
     layers[#layers + 1] = layer
@@ -692,6 +694,12 @@ local function no_path_reason(character, target)
       )
     end
   end
+  if inside and line then
+    return string.format(
+      "no path: the walk beside the line ends in %s; clear it, or end the line short of it",
+      obstacle(inside, target)
+    )
+  end
   if inside then
     return string.format(
       "no path: the target is in %s; walk to a point beside it, or walk with a larger within",
@@ -707,7 +715,8 @@ local function no_path_reason(character, target)
   closed, room, bounds = room_around(character, layers, target)
   if closed then
     return string.format(
-      "no path: the target is enclosed; nothing walkable reaches it, blocked by %s",
+      "no path: %s is enclosed; nothing walkable reaches it, blocked by %s",
+      line and "the end of the walk beside the line" or "the target",
       nearest_bound(bounds, here)
     )
   end
@@ -736,7 +745,7 @@ function M.on_path(event)
     return
   end
   if not event.path then
-    local reason = no_path_reason(character, job.target)
+    local reason = no_path_reason(character, job.target, job.kind == "place_line")
     if job.kind == "place_line" then
       reason = string.format("%s; %s", reason, line_progress(job))
     end
