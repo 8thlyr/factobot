@@ -334,7 +334,7 @@ B = burner-mining-drill at (2, 0) facing west  -> drops at (0.7, 0.35), inside A
 ```
 
 - 2 placements, plus 2 `insert` of a few coal each to start.
-- Net output is about 0.43 coal/s, which accumulates in the two fuel slots. They fill up (100 coal) in just under 3 minutes ([wiki Burner mining drill](https://wiki.factorio.com/Burner_mining_drill)), and then both stop.
+- Net output is about 0.43 coal/s, which accumulates in the two fuel slots. They fill up (100 coal) from empty in about 4 minutes (50 / 0.2125 = 235 s per drill; the [wiki](https://wiki.factorio.com/Burner_mining_drill)'s "just under 3 minutes" disagrees), and then both stop.
 - The agent collects with `take` item `coal` from each drill. `take` with an item name reads any inventory (`protocol.md`).
 - Agent note: useful as a coal pickup point visited every few minutes. For steady coal, point a coal drill into a wooden chest (800-coal buffer) and refuel the drill by hand every 22 min.
 
