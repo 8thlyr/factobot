@@ -383,9 +383,6 @@ def run_playtest(
         raise SystemExit(f"playtests run agents in bubblewrap; install it ({sandbox.BWRAP})")
     if command and skills:
         raise SystemExit("--skill installs skills for the claude and omp presets only")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    # agentview orders runs by this file's mtime: when the run started.
-    (out_dir / "started").touch()
     # The agent's home lives outside the run directory, which the agent must
     # not see, and is deleted afterwards because it holds a copy of the
     # harness's login.
@@ -405,6 +402,10 @@ def run_playtest(
             harness = omp_harness(prompt, model or DEFAULT_MODEL, home, skills)
         else:
             raise SystemExit(f"no agent preset named {agent!r}; give a command after -- instead")
+        # After the harness, so a missing login leaves no run directory behind.
+        out_dir.mkdir(parents=True, exist_ok=True)
+        # agentview orders runs by this file's mtime: when the run started.
+        (out_dir / "started").touch()
         summary = _run(
             harness,
             task,

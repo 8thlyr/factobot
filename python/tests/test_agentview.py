@@ -249,6 +249,14 @@ def test_a_directory_that_is_not_a_run_fails_instead_of_waiting(tmp_path: Path) 
         main([str(tmp_path)])
 
 
+def test_a_run_that_has_only_started_is_a_run(tmp_path: Path) -> None:
+    # Between `started` and world/ the run is still setting up, not an error.
+    (tmp_path / "started").touch()
+
+    with pytest.raises(SystemExit, match=r"has no transcript\.jsonl"):
+        main([str(tmp_path), "--no-follow"])
+
+
 def test_a_negative_result_lines_is_refused(tmp_path: Path) -> None:
     (tmp_path / "world").mkdir()
 
