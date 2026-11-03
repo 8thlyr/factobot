@@ -715,6 +715,35 @@ def test_a_drill_feeds_the_furnace_it_faces(world: World) -> None:
     assert "drops_into" not in turned
 
 
+def test_an_idle_drill_or_inserter_still_shows_where_it_drops(world: World) -> None:
+    for x in range(-5, 5):
+        for y in range(-5, 5):
+            put(world, "iron-ore", x + 0.5, y + 0.5, ", amount=1000")
+    # Unpowered and unfuelled: the engine has no drop target for any of them yet.
+    put(world, "electric-mining-drill", 0.5, 0.5, ", direction=defines.direction.east")
+    put(world, "wooden-chest", 2.5, 0.5)
+    put(world, "burner-mining-drill", 0, -3, ", direction=defines.direction.east")
+    put(world, "stone-furnace", 2, -3)
+    put(world, "inserter", -3.5, 3.5)
+    put(world, "transport-belt", -3.5, 4.5)
+    put(world, "burner-mining-drill", -3, -3, ", direction=defines.direction.west")
+    assert world.lua("game.surfaces[1].find_entity('inserter', {-3.5, 3.5}).drop_target") is None
+
+    def drops(x: float, y: float) -> dict[str, Any]:
+        view = world.agent.call("inspect", {"x": x, "y": y})
+        return {key: view[key] for key in ("drops_into", "drops_at") if key in view}
+
+    assert drops(0.5, 0.5) == {
+        "drops_into": {"name": "wooden-chest", "position": {"x": 2.5, "y": 0.5}}
+    }
+    assert drops(0, -3) == {"drops_into": {"name": "stone-furnace", "position": {"x": 2, "y": -3}}}
+    assert drops(-3.5, 3.5) == {
+        "drops_into": {"name": "transport-belt", "position": {"x": -3.5, "y": 4.5}}
+    }
+    # Nothing in front of it: the ore lands on the ground there.
+    assert list(drops(-3, -3)) == ["drops_at"]
+
+
 def test_an_inserter_picks_up_from_the_side_it_faces(world: World) -> None:
     give(world, "burner-inserter", 1)
     give(world, "wooden-chest", 2)

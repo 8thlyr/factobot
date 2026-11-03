@@ -1,4 +1,4 @@
--- The agent's body and its actions (decisions 30 to 37, 39 to 41 and 49 to 52).
+-- The agent's body and its actions (decisions 30 to 37, 39 to 41 and 49 to 54).
 --
 -- The agent is a `character` entity with no player attached. Its actions run
 -- as jobs in game time: `walk`, `mine` and `place_line` use the body, so a
@@ -936,6 +936,45 @@ local function underground_ends(entity)
     partner and { name = partner.name, position = point(partner.position) } or nil
 end
 
+-- Buildings an output can go onto without an inventory.
+local BELTS = {
+  ["transport-belt"] = true,
+  ["underground-belt"] = true,
+  splitter = true,
+  loader = true,
+  ["loader-1x1"] = true,
+  ["linked-belt"] = true,
+}
+
+-- Where a drill or inserter puts its output: the building its drop point
+-- is on, or nil when there is none and it would land on the ground. The
+-- engine only sets `drop_target` once the machine runs (probed on 2.1.24:
+-- nil for an unpowered or unfuelled one), and then it is the building
+-- whose selection box holds the drop point, so this looks for that.
+local function drop_target(entity)
+  local target = entity.drop_target
+  if target then
+    return target
+  end
+  local at = entity.drop_position
+  for _, other in pairs(entity.surface.find_entities_filtered({ position = at, radius = 2 })) do
+    local box = other.selection_box
+    if
+      other ~= entity
+      and other.force == entity.force
+      and other.type ~= "character"
+      and (BELTS[other.type] or other.get_max_inventory_index() > 0)
+      and at.x >= box.left_top.x
+      and at.x <= box.right_bottom.x
+      and at.y >= box.left_top.y
+      and at.y <= box.right_bottom.y
+    then
+      return other
+    end
+  end
+  return nil
+end
+
 -- What an entity looks like up close: what it holds, what it is doing and
 -- where its output goes.
 local function entity_view(entity)
@@ -980,7 +1019,7 @@ local function entity_view(entity)
     view.mining = entity.mining_target and entity.mining_target.name or nil
   end
   if entity.type == "mining-drill" or entity.type == "inserter" then
-    local target = entity.drop_target
+    local target = drop_target(entity)
     if target then
       view.drops_into = { name = target.name, position = point(target.position) }
     else
