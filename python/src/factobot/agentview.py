@@ -269,7 +269,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     view.line(BOLD, f"watching {run}")
     if not (run / "transcript.jsonl").exists():
-        view.line(DIM, "no transcript yet: the world is still booting, waiting for the agent")
+        view.line(
+            DIM,
+            "no transcript yet: the world is still booting, or the run failed before "
+            f"the agent started (see {run / 'world' / 'daemon.log'}); waiting for the agent",
+        )
     try:
         # What happened before we started has no tick to show: the transcript
         # carries no times, so print it bare, then tick each event seen live.
