@@ -8,6 +8,7 @@ A Factorio benchmark for AI agents, built for public release: agents play throug
 
 - `mise run check` before every push: format, lint, unit tests, then the live end-to-end tests. CI runs the same tasks.
 - `mise run test-live` boots real headless servers. It is the proof for any change to the daemon, the mod or the protocol; a change there is not done until it passes.
+- `mise run fmt` formats and `mise run lint` checks Rust, Python and Lua. To check a single file, run ruff and basedpyright through uv: `uv run --project python ruff check <path>`, `uv run --project python ruff format <path>`, `uv run --project python basedpyright --project python`. They live in the uv venv, not on PATH, and `mise exec -- ruff` fails too. StyLua is a mise tool, so a bare `stylua` works.
 
 ## Verifying game behavior
 
