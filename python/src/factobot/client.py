@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import itertools
 import json
 import os
@@ -58,6 +59,19 @@ class Client:
 
     def status(self) -> dict[str, Any]:
         return self.call("status")
+
+    def screenshot(
+        self, path: str | os.PathLike[str], *, zoom: float | None = None
+    ) -> dict[str, Any]:
+        """What the agent's screen shows (`screen`), written to `path` as a PNG.
+
+        Returns the result with `path` in place of the image data, as
+        `fac screenshot` prints it. Needs a world started with a camera.
+        """
+        result = self.call("screen", {"zoom": zoom})
+        Path(path).write_bytes(base64.b64decode(result.pop("png_base64")))
+        result["path"] = os.fspath(path)
+        return result
 
     def close(self) -> None:
         self._reader.close()

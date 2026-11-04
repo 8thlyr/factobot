@@ -1084,7 +1084,11 @@ def main(argv: list[str] | None = None) -> int:
         "with skills is assisted, not a benchmark score (decision 48)",
     )
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--camera", action="store_true", help="also start a camera client")
+    parser.add_argument(
+        "--camera",
+        action="store_true",
+        help="also start a camera client, which gives the agent `fac screenshot` (decision 65)",
+    )
     parser.add_argument(
         "--timeout",
         type=float,
