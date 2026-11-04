@@ -88,9 +88,11 @@ def assert_warning_icon_at(
     path: Path, machine: tuple[float, float], center: dict[str, float], zoom: float
 ) -> None:
     """The shot at `path`, centred on `center` at `zoom`, shows the warning
-    icon of the 3x3 machine at `machine` where its offset from the centre puts it."""
+    icon of the 3x3 machine at `machine` at that zoom's size, where its offset
+    from the centre puts it."""
     pixels = warning_yellow(path, machine, center, zoom)
-    assert len(pixels) > 150 * zoom**2
+    # About 420 pixels at zoom 1, a quarter of that at 0.5.
+    assert 150 * zoom**2 < len(pixels) < 600 * zoom**2
     # The icon's yellow is centred a quarter of a tile above the machine's
     # centre; a shot centred a tile off would put it a whole tile away.
     icon = (
@@ -166,6 +168,19 @@ def test_fac_screenshot_shows_the_agents_screen(tmp_path: Path) -> None:
         # puts it, to within a fraction of a tile.
         assert_warning_icon_at(png, machine, body, zoom=1)
 
+        # A player zooms out as far as the map the body has revealed: at 0.5
+        # the machine is half as far from the centre, and its icon half as wide.
+        far = world.agent.screenshot(tmp_path / "far.png", zoom=0.5)
+        assert far["area"]["right_bottom"]["x"] - far["area"]["left_top"]["x"] == pytest.approx(120)
+        assert Image.open(tmp_path / "far.png").size == SCREEN
+        assert_warning_icon_at(tmp_path / "far.png", machine, body, zoom=0.5)
+        # And in to 3, no further either way.
+        for zoom in (0.49, 3.01):
+            with pytest.raises(FactobotError) as refused:
+                world.agent.call("screen", {"zoom": zoom})
+            assert refused.value.code == "bad_request"
+            assert "0.5 to 3" in refused.value.message
+
         # Powered, the same machine shows no warning: the yellow was the icon.
         world.lua(
             "local s = game.surfaces[1]; "
@@ -179,16 +194,6 @@ def test_fac_screenshot_shows_the_agents_screen(tmp_path: Path) -> None:
         powered = world.agent.screenshot(tmp_path / "powered.png")
         assert powered["center"] == center
         assert len(warning_yellow(tmp_path / "powered.png", machine, body, zoom=1)) < 15
-
-        # A player zooms out as far as the map the body has revealed, and in to 3.
-        far = world.agent.screenshot(tmp_path / "far.png", zoom=0.5)
-        assert far["area"]["right_bottom"]["x"] - far["area"]["left_top"]["x"] == pytest.approx(120)
-        assert Image.open(tmp_path / "far.png").size == SCREEN
-        for zoom in (0.49, 3.01):
-            with pytest.raises(FactobotError) as refused:
-                world.agent.call("screen", {"zoom": zoom})
-            assert refused.value.code == "bad_request"
-            assert "0.5 to 3" in refused.value.message
 
         # The call log keeps the image's size, not megabytes of it.
         logged = [
