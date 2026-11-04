@@ -8,6 +8,8 @@ A Factorio benchmark for AI agents, built for public release: agents play throug
 
 - `mise run check` before every push: format, lint, unit tests, then the live end-to-end tests. CI runs the same tasks.
 - `mise run test-live` boots real headless servers. It is the proof for any change to the daemon, the mod or the protocol; a change there is not done until it passes.
+- `mise run fmt` formats and `mise run lint` checks Rust, Python and Lua. To check a single file, run ruff and basedpyright through uv: `uv run --project python ruff check <path>`, `uv run --project python ruff format <path>`, `uv run --project python basedpyright --project python`. They live in the uv venv, not on PATH, and `mise exec -- ruff` fails too. StyLua is a mise tool, so a bare `stylua` works.
+- Overnight runs are in `docs/development.md` (Playtests, Speedrun attempt, Seeing the game). `TIMEOUT=0 mise run speedrun` (like `--timeout 0`) stops the agent as soon as the world has booted, so it is not unlimited; a huge `TIMEOUT` such as `999999999` removes the time cap, and the run still ends at the rocket, after 100 resumes, or when stopped by hand. `mise run watch` and `mise run dev` on jcnuc need the Hyprland session's `DISPLAY=:0` and `WAYLAND_DISPLAY`, or the window cannot attach.
 
 ## Verifying game behavior
 

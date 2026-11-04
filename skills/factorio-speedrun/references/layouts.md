@@ -154,6 +154,8 @@ Basic oil: crude into input box 2, petroleum out of output box 3. Advanced oil: 
 
 ## Two basic refineries and a plastic plant
 
+On seed 1, build seed-1.md's "Oil: field, crude line, refineries by the lake" instead of this block. That site is the one the blue block's plastic and sulfur chests are measured against, and it includes the sulfur plant chemical science needs. This block is the port pattern for a map without those coordinates: plastic only, so add a sulfur plant on the same petroleum header (water on the other input; ports in the table above) before you build blue.
+
 | Entity | Position | Direction |
 |---|---|---|
 | oil-refinery (R1, R2) | (0.5, 0.5), (5.5, 0.5) | north, recipe `basic-oil-processing` |
