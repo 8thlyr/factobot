@@ -71,6 +71,7 @@ enum Command {
         #[arg(long)]
         camera: bool,
         /// Keep a spectator client open in a window on the current display.
+        /// On jcnuc that needs the Hyprland session's DISPLAY and WAYLAND_DISPLAY.
         #[arg(long)]
         viewer: bool,
         /// Extracted graphical Factorio build, for --camera and --viewer.
@@ -78,13 +79,19 @@ enum Command {
         client_dir: PathBuf,
     },
     /// Watch a daemon's game from another machine: open a spectator window
-    /// on this display joined to the server at HOST. The daemon must listen
-    /// on an address this machine reaches (`fac daemon --listen`), and this
-    /// checkout's mod must match the daemon's file for file. Returns when
-    /// the window closes. Harness use only.
+    /// on this display, joined to the server at HOST. DISPLAY must name a
+    /// display the X server accepts. On jcnuc that is the Hyprland session's
+    /// DISPLAY=:0, and WAYLAND_DISPLAY must be that session's socket, or the
+    /// window cannot attach. The daemon must listen on an address this
+    /// machine reaches (`fac daemon --listen`), and this checkout's mod must
+    /// match the daemon's file for file. HOST is `host` or `host:port` (port
+    /// 34197 when omitted). A playtest or speedrun prints the one to use on
+    /// stderr (`watch with: fac watch <address>:<port>`). `mise run watch`
+    /// reads it from HOST and otherwise uses anvil:34197. Returns when the
+    /// window closes. Harness use only.
     #[command(
         hide = true,
-        after_help = "Examples:\n  fac watch anvil\n  fac watch 100.89.40.47:34198\n  fac watch anvil --name factobot-watch-laptop"
+        after_help = "Examples:\n  fac watch anvil\n  fac watch 100.89.40.47:34198\n  HOST=100.89.40.47:34198 mise run watch\n  fac watch anvil --name factobot-watch-laptop\n\nRun this where DISPLAY is set, such as a terminal on jcnuc's desktop. On jcnuc also set WAYLAND_DISPLAY to the Hyprland socket, or the window cannot attach. A missing DISPLAY fails before Factorio starts."
     )]
     Watch {
         /// Server as HOST or HOST:PORT (port 34197 by default).
@@ -344,5 +351,17 @@ mod tests {
     fn long_help_holds_the_guidance() {
         let long_about = Cli::command().get_long_about().unwrap().to_string();
         assert!(long_about.contains(agent::GUIDANCE));
+    }
+
+    #[test]
+    fn watch_help_explains_display_and_host() {
+        let mut cmd = Cli::command();
+        let watch = cmd.find_subcommand_mut("watch").expect("watch subcommand");
+        let help = watch.render_long_help().to_string();
+        assert!(help.contains("DISPLAY"), "{help}");
+        assert!(help.contains("WAYLAND_DISPLAY"), "{help}");
+        assert!(help.contains("watch with:"), "{help}");
+        assert!(help.contains("anvil:34197"), "{help}");
+        assert!(help.contains("HOST=100.89.40.47:34198"), "{help}");
     }
 }
