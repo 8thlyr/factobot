@@ -43,9 +43,11 @@ pub enum Command {
     /// the generators can't run it. A machine short of ingredients shows
     /// `missing`: each ingredient it has less of than one craft takes.
     /// A straight belt run is one entry from its first tile to its last.
-    /// Belts, underground belts and splitters carry `items`: what lies on
-    /// them, per item, left out when there is none. A belt run's `fill` is
-    /// the items on it over the most it holds: 1 is packed full, 0 empty.
+    /// Belts, underground belts and splitters carry `lanes`: what lies on
+    /// each lane (left and right facing the way items travel), per item,
+    /// left out when there is nothing; two items on one lane mix. A belt
+    /// run's `fill` is the items on it over the most it holds: 1 is packed
+    /// full, 0 empty.
     ///
     /// With --problems, only your machines that aren't working (stalled,
     /// unpowered, unplugged, short of ingredients, output full, no recipe,
@@ -171,10 +173,14 @@ pub enum Command {
     /// If the building leaves you no walkable way out, the result says
     /// `enclosed` and what to mine to get out. A machine on a powered
     /// network shows the status it has once power reaches it. A drill or
-    /// inserter shows where its output goes (`drops_into`, or `drops_at` on
-    /// the ground) and an inserter where it takes from (`picks_from`, or
-    /// `picks_at` with nothing there); `warnings` says so when its output
-    /// would land on the ground or it has nothing to take from.
+    /// inserter shows where its output goes (`drops_into`, with the belt
+    /// `lane` it lands on, or `drops_at` on the ground) and an inserter
+    /// where it takes from (`picks_from`, with the `lane` it takes from
+    /// first, or `picks_at` with nothing there); `warnings` says so when
+    /// its output would land on the ground or on a belt lane that already
+    /// carries something else, or it has nothing to take from. A belt says
+    /// what it does to the belt it points into: `continues` it end on,
+    /// `sideloads` onto one `lane` of it, or `curves` it (see below).
     ///
     /// With --to, drag a straight line of them (belts, pipes, walls, poles
     /// with --spacing) from X,Y to the --to end, as a player does while
@@ -187,7 +193,7 @@ pub enum Command {
     /// of items, something in the way, the walk ending out of build reach of
     /// the next one) with how many it placed and where the next one goes.
     #[command(
-        after_help = "Examples:\n  fac place stone-furnace 3,4\n  fac place burner-mining-drill -70,-6 --direction south\n  fac place transport-belt 5.5,0.5 --direction east\n  fac place underground-belt 6.5,0.5 --direction east                     # entrance\n  fac place underground-belt 10.5,0.5 --direction east --belt-type output # exit\n  fac place transport-belt 0.5,0.5 --to 30.5,0.5 --wait   # 31 belts moving east\n  fac place pipe 2.5,-3.5 --to 2.5,-20.5                   # a job; follow it with fac job\n  fac place small-electric-pole 0.5,2.5 --to 40.5,2.5 --spacing 7\n\nUnderground belts: give the entrance and the exit the same --direction, the\nway items travel (both east above, for items moving east), and put the exit\nfurther along that way with at most 4 tiles between them (underground-belt;\nfast and express go further). The result shows `underground` (input or\noutput) and, once the pair joins, `paired_with`: the other end. Don't rotate\nan end to make an exit: rotating turns it into the other kind facing the\nopposite way, which doesn't join the entrance.\n\nA line's job shows `placed`, `already_there`, `tiles` (how many the line\nhas) and `next` (where the next one goes) as it runs. Starting a line stops a\nrunning walk or mine, and a new walk, mine or line stops it."
+        after_help = "Examples:\n  fac place stone-furnace 3,4\n  fac place burner-mining-drill -70,-6 --direction south\n  fac place transport-belt 5.5,0.5 --direction east\n  fac place underground-belt 6.5,0.5 --direction east                     # entrance\n  fac place underground-belt 10.5,0.5 --direction east --belt-type output # exit\n  fac place transport-belt 0.5,0.5 --to 30.5,0.5 --wait   # 31 belts moving east\n  fac place pipe 2.5,-3.5 --to 2.5,-20.5                   # a job; follow it with fac job\n  fac place small-electric-pole 0.5,2.5 --to 40.5,2.5 --spacing 7\n\nUnderground belts: give the entrance and the exit the same --direction, the\nway items travel (both east above, for items moving east), and put the exit\nfurther along that way with at most 4 tiles between them (underground-belt;\nfast and express go further). The result shows `underground` (input or\noutput) and, once the pair joins, `paired_with`: the other end. Don't rotate\nan end to make an exit: rotating turns it into the other kind facing the\nopposite way, which doesn't join the entrance.\n\nBelts, lanes and inserters: a belt has two lanes, `left` and `right` facing\nthe way items travel. Each lane holds 4 items a tile and a transport-belt\nmoves 7.5 items/s on each. Items on a lane move in single file: one that no\nmachine along the belt takes stops at its end, and the lane stops behind it\nuntil the item is taken off. So put one item on each lane, and two on one\nlane only on purpose.\n- An inserter drops onto the far lane of a belt crossing in front of it,\n  and onto the right lane of a belt running toward or away from it. It\n  takes from the near lane first (the left lane of a belt running toward\n  or away from it), then the other lane.\n- A mining drill drops onto the near lane of a belt crossing in front of\n  it, and onto the right lane of a belt running toward or away from it,\n  except that a burner drill drops onto the left lane of one running toward\n  it.\n- On a curve an inserter drops onto the lane farther from it, and a drill\n  beside the curve's outer side onto the outer lane.\n- A belt pointing into the side of another sideloads: both its lanes go onto\n  the near lane of the other belt. But when nothing feeds that tile from\n  behind, the tile turns into a curve instead (`curves`) and both lanes carry\n  on round it: add a belt behind that tile, or point the side belt at a tile\n  that has one.\n- Sideloading an underground belt's entrance or exit lets through only the\n  lane over the half of its tile that is belt (`blocked_lane` is the other):\n  a way to take one lane off a belt.\n- A belt pointing into another's back (`continues`) and a splitter keep each\n  lane on its side.\n`drops_into.lane` and `picks_from.lane` say which lane; `fac inspect` and\n`fac observe` show what is on each.\n\nA line's job shows `placed`, `already_there`, `tiles` (how many the line\nhas) and `next` (where the next one goes) as it runs. Starting a line stops a\nrunning walk or mine, and a new walk, mine or line stops it."
     )]
     Place {
         /// Item name, e.g. stone-furnace.
@@ -269,6 +275,8 @@ pub enum Command {
     /// belt turns around instead: an entrance becomes an exit facing the
     /// opposite way, and an exit an entrance. One end of a joined pair
     /// turns the other with it, so the pair carries items the other way.
+    /// A belt then says what it does to the belt it now points into, as
+    /// `fac place` does (`continues`, `sideloads` or `curves`).
     #[command(after_help = "Examples:\n  fac rotate 5.5,0.5")]
     Rotate {
         /// Position as X,Y.
@@ -281,15 +289,18 @@ pub enum Command {
     /// how much ore a tile has; a rocket silo's rocket parts, rocket status
     /// and payload; which end of an underground belt it is and its partner;
     /// the items on each lane of a belt, underground belt or splitter
-    /// (`lanes`, left and right facing the way items travel).
+    /// (`lanes`, left and right facing the way items travel), and `turns`
+    /// (left or right) for a belt that is a curve.
     /// A pole, or a machine on electric power, shows its network's `power`:
     /// `demand_kw`, `capacity_kw` and `satisfaction` (below 1 is
     /// `low_power`: add generators). A drill or inserter shows `drops_into`
-    /// the building its output goes into, or `drops_at` when nothing is
-    /// there and it would land on the ground; an inserter shows
-    /// `picks_from` the building it takes from, or `picks_at` when nothing
-    /// is there. A machine short of ingredients shows `missing`: each
-    /// ingredient it has less of than one craft takes (`have`, `need`).
+    /// the building its output goes into, with the `lane` of a belt it
+    /// lands on, or `drops_at` when nothing is there and it would land on
+    /// the ground; an inserter shows `picks_from` the building it takes
+    /// from, with the `lane` of a belt it takes from first, or `picks_at`
+    /// when nothing is there. `fac place --help` explains lanes. A machine
+    /// short of ingredients shows `missing`: each ingredient it has less
+    /// of than one craft takes (`have`, `need`).
     /// `rates` is what a machine goes through at full power, per second: a
     /// drill's ore, an assembler's or furnace's crafts, ingredients and
     /// products at its crafting speed. A belt shows `capacity_per_s`, the

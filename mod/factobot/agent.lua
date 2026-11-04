@@ -1262,6 +1262,14 @@ local LANED = {
   splitter = true,
 }
 
+-- One tile along each direction a belt can face.
+local STEPS = {
+  [defines.direction.north] = { x = 0, y = -1 },
+  [defines.direction.east] = { x = 1, y = 0 },
+  [defines.direction.south] = { x = 0, y = 1 },
+  [defines.direction.west] = { x = -1, y = 0 },
+}
+
 -- The transport lines on the left lane, facing the way items travel; the
 -- others are on the right. An underground belt has its belt lines and the
 -- lines going under; a splitter has a pair for each of its two belts, in
@@ -1291,13 +1299,15 @@ local function lane_contents(entity)
   return left, right
 end
 
--- What lies on a belt, underground belt or splitter, both lanes together.
-local function belt_items(entity)
+-- What lies on a belt, underground belt or splitter, per lane as sorted
+-- {name, count} lists, or nil when it carries nothing: what `observe`
+-- shows of it.
+local function belt_lanes(entity)
   local left, right = lane_contents(entity)
-  for _, entry in ipairs(right) do
-    left[#left + 1] = entry
+  if #left == 0 and #right == 0 then
+    return nil
   end
-  return left
+  return { left = item_list(left), right = item_list(right) }
 end
 
 -- Whether an entity has an inventory at all. `get_max_inventory_index` is
@@ -1350,6 +1360,171 @@ local function pickup_source(entity)
   return entity.pickup_target or building_at(entity, entity.pickup_position)
 end
 
+-- Lanes -------------------------------------------------------------------------
+--
+-- A belt has two lanes, `left` and `right` facing the way items travel.
+-- Where drills and inserters put items and where inserters take them was
+-- probed on 2.1.24 for every orientation of a burner and an electric
+-- drill and a burner inserter against a straight belt, a curve, both ends
+-- of an underground belt and both halves of a splitter (decision 71).
+
+-- The side of a belt facing `direction`, through `centre`, that a point
+-- lies on, or nil on its centre line.
+local function side_of(direction, centre, at)
+  local step = STEPS[direction]
+  local cross = step.x * (at.y - centre.y) - step.y * (at.x - centre.x)
+  if math.abs(cross) < 0.01 then
+    return nil
+  end
+  return cross > 0 and "right" or "left"
+end
+
+local function tile_centre(at)
+  return { x = math.floor(at.x) + 0.5, y = math.floor(at.y) + 0.5 }
+end
+
+local function other_lane(lane)
+  return lane == "left" and "right" or "left"
+end
+
+-- The inner lane of a curved transport belt (the side it turns to), or nil
+-- for a straight one or any other building.
+local function curve_inner(belt)
+  if belt.type == "transport-belt" and belt.belt_shape ~= "straight" then
+    return belt.belt_shape
+  end
+  return nil
+end
+
+-- Whether a machine beside a curve stands at the end it leads out of
+-- (the curve points at it) rather than beside one of its outer sides.
+local function at_curve_exit(belt, machine)
+  local step = STEPS[belt.direction]
+  local along = (machine.position.x - belt.position.x) * step.x
+    + (machine.position.y - belt.position.y) * step.y
+  return along > 0.5
+end
+
+-- The lane a drill's or inserter's output lands on. On a straight belt,
+-- an underground belt or a splitter it is the lane on the side of the
+-- belt's centre line that the drop point is on, the right lane when the
+-- point is on the line: an inserter's drop point lies 0.2 tiles past the
+-- tile's centre, so it fills the far lane, or the right lane of a belt
+-- running along its arm; an electric drill's lies 0.15 tiles short of it,
+-- so it fills the near lane, or the right lane; a burner drill's lies 0.2
+-- tiles short and 0.15 tiles to the right of its facing. On a curve an
+-- inserter fills the lane farther from it (the inner lane from an outer
+-- side, the outer lane from the end the curve leads to); a drill beside an
+-- outer side fills the outer lane, and at the end the curve leads to, the
+-- lane on the drop point's side, the inner lane when it is on the centre
+-- line.
+local function drop_lane(machine, target)
+  local at = machine.drop_position
+  local inner = curve_inner(target)
+  if not inner then
+    return side_of(target.direction, tile_centre(at), at) or "right"
+  end
+  local exit = at_curve_exit(target, machine)
+  if machine.type == "inserter" then
+    return exit and other_lane(inner) or inner
+  end
+  if not exit then
+    return other_lane(inner)
+  end
+  return side_of(target.direction, tile_centre(at), at) or inner
+end
+
+-- The lane an inserter takes from first; it takes from the other one when
+-- this one has nothing its target accepts. The near lane of a straight
+-- belt, underground belt or splitter, and the left lane of one running
+-- along its arm; on a curve the outer lane from an outer side, the inner
+-- lane from the end the curve leads to.
+local function pickup_lane(inserter, source)
+  local inner = curve_inner(source)
+  if inner then
+    return at_curve_exit(source, inserter) and inner or other_lane(inner)
+  end
+  return side_of(source.direction, tile_centre(inserter.pickup_position), inserter.position)
+    or "left"
+end
+
+-- What a transport belt or an underground belt's exit does to the belt it
+-- points into: `continues` one facing the same way (each lane stays on its
+-- side), `curves` a transport belt that has nothing behind it, which turns
+-- to carry both lanes on around the corner, or `sideloads` onto one side
+-- of it, where both lanes go onto the `lane` on that side. Sideloading an
+-- underground belt passes only the lane over the half of its tile that is
+-- belt; the lane over the tunnel half is `blocked_lane` (probed on 2.1.24).
+local function belt_link(entity)
+  if entity.type == "underground-belt" and entity.belt_to_ground_type ~= "output" then
+    return nil
+  end
+  local target = entity.belt_neighbours.outputs[1]
+  if not target or not LANED[target.type] then
+    return nil
+  end
+  local where = { name = target.name, position = point(target.position) }
+  if target.direction == entity.direction then
+    return { continues = where }
+  end
+  if curve_inner(target) then
+    return { curves = where }
+  end
+  where.lane = side_of(target.direction, target.position, entity.position)
+  if target.type == "underground-belt" then
+    local step = STEPS[target.direction]
+    local sign = target.belt_to_ground_type == "input" and 1 or -1
+    local tunnel = { x = entity.position.x + sign * step.x, y = entity.position.y + sign * step.y }
+    where.blocked_lane = side_of(entity.direction, entity.position, tunnel)
+  end
+  return { sideloads = where }
+end
+
+-- Whether items go from one belt onto the next with each lane on its side:
+-- end on, or around a curve the first one feeds. A sideload merges lanes
+-- and a splitter shares them out, so neither counts.
+local function keeps_lanes(from, to)
+  return LANED[to.type]
+    and to.type ~= "splitter"
+    and (to.direction == from.direction or curve_inner(to) ~= nil)
+end
+
+-- The belts joined to a belt with its lanes kept, up and down from it,
+-- through underground belts: one lane the length of the belt.
+local BELT_WALK_MAX = 200
+local function lane_belts(belt)
+  local found, seen = { belt }, { [belt.unit_number] = true }
+  local function walk(from, downstream)
+    for _ = 1, BELT_WALK_MAX do
+      local nextb
+      local pair = from.type == "underground-belt" and from.underground_belt_neighbour
+      if pair and (from.belt_to_ground_type == "input") == downstream then
+        nextb = pair
+      elseif downstream then
+        local out = from.belt_neighbours.outputs[1]
+        nextb = out and keeps_lanes(from, out) and out or nil
+      else
+        for _, input in pairs(from.belt_neighbours.inputs) do
+          if keeps_lanes(input, from) then
+            nextb = input
+          end
+        end
+      end
+      if not nextb or seen[nextb.unit_number] then
+        return
+      end
+      seen[nextb.unit_number] = true
+      found[#found + 1] = nextb
+      from = nextb
+    end
+  end
+  if belt.type ~= "splitter" then
+    walk(belt, true)
+    walk(belt, false)
+  end
+  return found
+end
+
 -- What the electric network an entity is on does, as hovering one of its
 -- poles shows: what its machines ask for and what its generators can give,
 -- in kW, and the share of the demand met (left out when nothing asks).
@@ -1381,6 +1556,45 @@ local function recipe_of(entity)
     return prototypes.recipe[type(previous.name) == "string" and previous.name or previous.name.name]
   end
   return nil
+end
+
+-- The items a drill or inserter will drop, where a player can tell before
+-- it runs: a drill's from the resources in its mining area, an inserter's
+-- from the products of the crafter it takes from or what lies in the chest
+-- it takes from. Nil when that can't be told.
+local function output_items(entity, source)
+  local names = {}
+  if entity.type == "mining-drill" then
+    local resources = entity.surface.find_entities_filtered({
+      area = entity.mining_area,
+      type = "resource",
+    })
+    for _, resource in pairs(resources) do
+      for _, product in pairs(resource.prototype.mineable_properties.products or {}) do
+        if product.type == "item" then
+          names[product.name] = true
+        end
+      end
+    end
+  elseif source and CRAFTERS[source.type] then
+    local recipe = recipe_of(source)
+    for _, product in pairs(recipe and recipe.products or {}) do
+      if product.type == "item" then
+        names[product.name] = true
+      end
+    end
+  elseif source and (source.type == "container" or source.type == "logistic-container") then
+    local chest = source.get_inventory(defines.inventory.chest)
+    for _, entry in pairs(chest and chest.get_contents() or {}) do
+      names[entry.name] = true
+    end
+  end
+  local list = {}
+  for name in pairs(names) do
+    list[#list + 1] = name
+  end
+  table.sort(list)
+  return #list > 0 and list or nil
 end
 
 -- Statuses of a crafting machine held up for want of an ingredient. An
@@ -1585,6 +1799,9 @@ local function entity_view(entity, status)
     local left, right = lane_contents(entity)
     view.lanes = { left = item_list(left), right = item_list(right) }
     view.capacity_per_s = belt_capacity_per_s(entity.prototype)
+    -- A belt something points into from one side, with nothing behind it,
+    -- is a curve, as its sprite shows.
+    view.turns = curve_inner(entity)
   end
   if entity.burner then
     -- The burning item, with its prototype under `name` (probed on 2.1).
@@ -1605,7 +1822,11 @@ local function entity_view(entity, status)
   if entity.type == "inserter" or (entity.type == "mining-drill" and not fluid_drill) then
     local target = drop_target(entity)
     if target then
-      view.drops_into = { name = target.name, position = point(target.position) }
+      view.drops_into = {
+        name = target.name,
+        position = point(target.position),
+        lane = LANED[target.type] and drop_lane(entity, target) or nil,
+      }
     else
       view.drops_at = point(entity.drop_position)
     end
@@ -1613,7 +1834,11 @@ local function entity_view(entity, status)
   if entity.type == "inserter" then
     local source = pickup_source(entity)
     if source then
-      view.picks_from = { name = source.name, position = point(source.position) }
+      view.picks_from = {
+        name = source.name,
+        position = point(source.position),
+        lane = LANED[source.type] and pickup_lane(entity, source) or nil,
+      }
     else
       view.picks_at = point(entity.pickup_position)
     end
@@ -1898,6 +2123,72 @@ local function check_build_reach(character, item_name, position, box)
   end
 end
 
+-- A belt's view with what it does to the belt it points into (`belt_link`),
+-- as a player sees from the arrows where the two meet.
+local function with_belt_link(view, entity)
+  if entity.type == "transport-belt" or entity.type == "underground-belt" then
+    local link = belt_link(entity)
+    if link then
+      view.continues, view.curves, view.sideloads = link.continues, link.curves, link.sideloads
+    end
+  end
+  return view
+end
+
+-- Why a drill's or inserter's output would share a belt lane with other
+-- items, where what it drops is known before it runs: a drill over two
+-- resources drops both, and a lane that already carries something else,
+-- anywhere along it, mixes. A lane moves in single file, so an item no
+-- machine along it takes stops at its end and holds up the rest.
+local function mixed_lane_warning(entity, view)
+  local lane = view.drops_into and view.drops_into.lane
+  if not lane then
+    return nil
+  end
+  local target = drop_target(entity)
+  ---@cast target LuaEntity
+  local drops = output_items(entity, entity.type == "inserter" and pickup_source(entity) or nil)
+  if not drops then
+    return nil
+  end
+  local at = view.drops_into.position
+  local where = string.format("the %s lane of the %s at %s, %s", lane, target.name, at.x, at.y)
+  local single_file = "a lane moves in single file, so an item that no machine along it takes "
+    .. "stops at the belt's end and holds up the lane behind it"
+  if #drops > 1 and entity.type == "mining-drill" then
+    return string.format(
+      "it mines %s here and drops them all onto %s: %s",
+      table.concat(drops, " and "),
+      where,
+      single_file
+    )
+  end
+  local dropped, others = {}, {}
+  for _, name in ipairs(drops) do
+    dropped[name] = true
+  end
+  for _, belt in ipairs(lane_belts(target)) do
+    local left, right = lane_contents(belt)
+    for _, entry in ipairs(lane == "left" and left or right) do
+      if not dropped[entry.name] then
+        dropped[entry.name] = true
+        others[#others + 1] = entry.name
+      end
+    end
+  end
+  if #others == 0 then
+    return nil
+  end
+  table.sort(others)
+  return string.format(
+    "it drops %s onto %s, which already carries %s: %s",
+    table.concat(drops, " and "),
+    where,
+    table.concat(others, " and "),
+    single_file
+  )
+end
+
 local function place(params)
   local character = body()
   local item_name, prototype = building_param(params)
@@ -1920,14 +2211,15 @@ local function place(params)
     reject(problem)
   end
   ---@cast entity LuaEntity
-  local view = entity_view(entity, settled_status(entity))
+  local view = with_belt_link(entity_view(entity, settled_status(entity)), entity)
   view.already_there = already or nil
   if not already then
     view.enclosed = enclosed_by(character, entity)
   end
   -- What a player sees at once from the arrows of the building's ghost: an
-  -- output that lands on the ground, an inserter with nothing to take from.
-  local warnings = {}
+  -- output that lands on the ground, an inserter with nothing to take from,
+  -- items that would share a belt lane with others.
+  local warnings = { mixed_lane_warning(entity, view) }
   if view.drops_at then
     warnings[#warnings + 1] = string.format(
       "its output lands on the ground at %s, %s: no belt or building is there to take it",
@@ -2352,7 +2644,7 @@ local function rotate(params)
   if not entity.supports_direction or not entity.rotate({}) then
     reject(entity.name .. " can't be rotated")
   end
-  return entity_view(entity)
+  return with_belt_link(entity_view(entity), entity)
 end
 
 -- Silo states between a finished rocket and one ready to launch: the doors
@@ -3095,20 +3387,14 @@ local MACHINES = {
   beacon = true,
   reactor = true,
 }
--- One tile along each direction a belt can face.
-local STEPS = {
-  [defines.direction.north] = { x = 0, y = -1 },
-  [defines.direction.east] = { x = 1, y = 0 },
-  [defines.direction.south] = { x = 0, y = 1 },
-  [defines.direction.west] = { x = -1, y = 0 },
-}
 
 -- Straight belt runs as one entry each: belts of one name facing one way,
 -- each feeding the next tile along that way. A single belt stays an
 -- ordinary entry; a run of two or more gives its first and last tile in
--- the direction items travel, and how many tiles it has. `items` adds up
--- what lies on the run's tiles, both lanes together, and `fill` is their
--- count over the most the run's tiles hold, 1 for a belt packed full.
+-- the direction items travel, and how many tiles it has. `lanes` adds up
+-- what lies on the run's tiles per lane (left out when there is nothing),
+-- and `fill` is their count over the most the run's tiles hold, 1 for a
+-- belt packed full.
 local function belt_runs(belts, here)
   local at = {}
   for _, belt in ipairs(belts) do
@@ -3130,13 +3416,15 @@ local function belt_runs(belts, here)
       run[#run + 1] = belt
       belt = next_of(belt, 1)
     end
-    local nearest, carried, count, room = math.huge, {}, 0, 0
+    local nearest, left, right, count, room = math.huge, {}, {}, 0, 0
     for _, tile in ipairs(run) do
       nearest = math.min(nearest, distance(here, tile.position))
       room = room + tile.room
-      for _, entry in ipairs(tile.items) do
-        carried[#carried + 1] = entry
-        count = count + entry.count
+      for _, pair in ipairs({ { tile.left, left }, { tile.right, right } }) do
+        for _, entry in ipairs(pair[1]) do
+          pair[2][#pair[2] + 1] = entry
+          count = count + entry.count
+        end
       end
     end
     local entry = {
@@ -3144,7 +3432,7 @@ local function belt_runs(belts, here)
       type = first.type,
       direction = DIRECTION_NAMES[first.direction],
       distance = nearest,
-      items = #carried > 0 and item_list(carried) or nil,
+      lanes = count > 0 and { left = item_list(left), right = item_list(right) } or nil,
       fill = round(count / room),
     }
     if #run == 1 then
@@ -3261,9 +3549,9 @@ local function observe(params)
         type = entity.type,
         position = entity.position,
         direction = entity.direction,
-        items = belt_items(entity),
         room = belt_room(entity),
       }
+      belts[#belts].left, belts[#belts].right = lane_contents(entity)
     elseif entity ~= character and not SCENERY[entity.type] then
       local status = MACHINES[entity.type] and status_name(entity) or nil
       local entry = {
@@ -3281,8 +3569,7 @@ local function observe(params)
         entry.underground, entry.paired_with = underground_ends(entity)
       end
       if LANED[entity.type] then
-        local carried = belt_items(entity)
-        entry.items = #carried > 0 and item_list(carried) or nil
+        entry.lanes = belt_lanes(entity)
       end
       entities[#entities + 1] = entry
     end

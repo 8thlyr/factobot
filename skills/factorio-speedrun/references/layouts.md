@@ -6,7 +6,7 @@ Read this before building a cell. Positions are entity centers as `fac place` ta
 
 | Entity | `--direction D` means |
 |---|---|
-| Transport belt | items flow toward D |
+| Transport belt | items flow toward D; which lane things land on is in belts.md |
 | Inserter (all kinds) | picks up from the D side, drops on the opposite side |
 | Burner or electric drill | output chute faces D |
 | Offshore pump | D points at the water; a rejection names the nearest spot and direction that fit |
@@ -81,7 +81,7 @@ For cell k = 0 .. n - 1, along a patch edge:
 | transport-belt | (x, -4.5) for x = 0.5 .. e | east |
 | small-electric-pole | (6j + 2.5, -2.5), one per 2 cells | |
 
-A second row mirrors the first on the belt's other side: drill (3k + 0.5, -9.5) facing south, furnace (3k + 1, -7), inserter (3k + 0.5, -5.5) facing north, small poles (6j + 2.5, -6.5). Both rows together fill both belt lanes. Place each row from spots 3 tiles beyond its drill centers (y -12.5 and y 3.5 here), one spot per 3 cells; the finished block can't be walked through, so going from one side to the other means walking around its end. seed-1.md has this block on the iron and the copper patch with coordinates and standing spots.
+A second row mirrors the first on the belt's other side: drill (3k + 0.5, -9.5) facing south, furnace (3k + 1, -7), inserter (3k + 0.5, -5.5) facing north, small poles (6j + 2.5, -6.5). Both rows together fill both belt lanes: each inserter drops onto the far lane, so the first row fills the left (north) lane and the second the right one (`drops_into.lane` on each inserter says so). With the rows on different ores the belt carries iron on one lane and copper on the other, which suits machines that use both (belts.md); never let a second item onto a lane that already has one. Place each row from spots 3 tiles beyond its drill centers (y -12.5 and y 3.5 here), one spot per 3 cells; the finished block can't be walked through, so going from one side to the other means walking around its end. seed-1.md has this block on the iron and the copper patch with coordinates and standing spots.
 
 At the belt end: inserters from the belt straight into the consumers, the gear assembler of a red cell or the first machines of the green block, or into a buffer chest beside them. About 6.5 placements per cell. One yellow inserter takes only about 0.86 items/s off a belt, about 2.7 stone-furnace cells' worth; give a long row several consumers or a fast inserter. Don't drop the belt and empty furnaces or chests by hand instead: in two test runs, rows ending in chests meant 11,000 to 16,000 iron plates taken by hand and carried to the science block, with about a quarter of the hour spent on collect-and-carry turns. Furnace fuel: one 50-coal insert per furnace per 37 minutes; for long-running rows add a coal belt with a burner inserter into each furnace, or switch to electric furnaces after `advanced-material-processing-2`.
 
@@ -169,5 +169,5 @@ Basic oil: crude into input box 2, petroleum out of output box 3. Advanced oil: 
 ## Inserter habits
 
 - An inserter takes only what its target uses and tops a machine up to about 2 crafts of input; chests fill completely. Extra input belongs in a chest.
-- An inserter puts items on the far lane of a belt it faces across, so a row of inserters fills one lane (7.5/s).
+- An inserter puts items on the far lane of a belt it faces across, so a row of inserters fills one lane (7.5/s). belts.md has every lane rule and tested patterns for sideloading, merging and splitting lanes.
 - At least one boiler feeder must be a burner inserter, or a blackout never recovers.
