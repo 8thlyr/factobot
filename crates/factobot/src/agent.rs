@@ -311,9 +311,11 @@ pub enum Command {
     /// current one included; if the technology and its missing prerequisites
     /// don't all fit, nothing is queued and the message gives the slots
     /// needed. Labs need power and science packs. Some early technologies
-    /// instead unlock when you craft or mine something; if the technology is
-    /// one, or a missing prerequisite is one, nothing is queued and the
-    /// message names what to craft or mine. Chemical science
+    /// instead unlock when you craft, make or mine something; if the
+    /// technology is one, or a missing prerequisite is one, nothing is queued
+    /// and the message names the action, such as `craft 1 lab`, `make 10
+    /// copper-plate in a machine (smelting)` or `extract crude-oil with a
+    /// pumpjack`. Chemical science
     /// (`chemical-science-pack`) needs `advanced-circuit` and
     /// `sulfur-processing`, which need oil. `oil-processing` unlocks when a
     /// pumpjack extracts crude oil, not in labs; until then queueing
