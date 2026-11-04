@@ -2393,10 +2393,10 @@ local function set_recipe(params)
   end
   -- The game takes a recipe the machine can't make without an error and
   -- leaves it with none (probed), so the mod checks the categories.
-  local machine_categories = entity.prototype.crafting_categories or {}
+  local entity_categories = entity.prototype.crafting_categories or {}
   local fits = false
   for _, category in pairs(prototype.categories) do
-    fits = fits or machine_categories[category] ~= nil
+    fits = fits or entity_categories[category] ~= nil
   end
   if not fits or prototype.hidden then
     reject(
