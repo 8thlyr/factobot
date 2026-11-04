@@ -1396,13 +1396,19 @@ local function curve_inner(belt)
   return nil
 end
 
--- Whether a machine beside a curve stands at the end it leads out of
--- (the curve points at it) rather than beside one of its outer sides.
-local function at_curve_exit(belt, machine)
+-- Whether a machine beside a curve stands at one of its ends: the end it
+-- leads out of (the curve points at it) or the end it comes in from (on
+-- the inner side, where only a long-handed inserter reaching over the
+-- feeding belt can stand), rather than beside one of its outer sides.
+local function at_curve_end(belt, machine)
   local step = STEPS[belt.direction]
-  local along = (machine.position.x - belt.position.x) * step.x
-    + (machine.position.y - belt.position.y) * step.y
-  return along > 0.5
+  local dx = machine.position.x - belt.position.x
+  local dy = machine.position.y - belt.position.y
+  local along = dx * step.x + dy * step.y
+  -- Positive on the belt's right, as in side_of.
+  local across = step.x * dy - step.y * dx
+  local inward = belt.belt_shape == "right" and across or -across
+  return along > 0.5 or inward > 0.5
 end
 
 -- The lane a drill's or inserter's output lands on. On a straight belt,
@@ -1414,7 +1420,7 @@ end
 -- so it fills the near lane, or the right lane; a burner drill's lies 0.2
 -- tiles short and 0.15 tiles to the right of its facing. On a curve an
 -- inserter fills the lane farther from it (the inner lane from an outer
--- side, the outer lane from the end the curve leads to); a drill beside an
+-- side, the outer lane from either end of the curve); a drill beside an
 -- outer side fills the outer lane, and at the end the curve leads to, the
 -- lane on the drop point's side, the inner lane when it is on the centre
 -- line.
@@ -1424,11 +1430,11 @@ local function drop_lane(machine, target)
   if not inner then
     return side_of(target.direction, tile_centre(at), at) or "right"
   end
-  local exit = at_curve_exit(target, machine)
+  local at_end = at_curve_end(target, machine)
   if machine.type == "inserter" then
-    return exit and other_lane(inner) or inner
+    return at_end and other_lane(inner) or inner
   end
-  if not exit then
+  if not at_end then
     return other_lane(inner)
   end
   return side_of(target.direction, tile_centre(at), at) or inner
@@ -1438,11 +1444,11 @@ end
 -- this one has nothing its target accepts. The near lane of a straight
 -- belt, underground belt or splitter, and the left lane of one running
 -- along its arm; on a curve the outer lane from an outer side, the inner
--- lane from the end the curve leads to.
+-- lane from either end of the curve.
 local function pickup_lane(inserter, source)
   local inner = curve_inner(source)
   if inner then
-    return at_curve_exit(source, inserter) and inner or other_lane(inner)
+    return at_curve_end(source, inserter) and inner or other_lane(inner)
   end
   return side_of(source.direction, tile_centre(inserter.pickup_position), inserter.position)
     or "left"

@@ -1318,6 +1318,49 @@ def test_an_inserter_on_a_curve_drops_onto_the_far_lane_and_takes_from_the_near_
         assert inventory(chest, "chest") == [{"name": first, "count": 1}]
 
 
+def test_a_long_handed_inserter_over_a_curves_feeder_works_it_as_an_end(world: World) -> None:
+    # Reaching over the belt that feeds a left turn from the north, a
+    # long-handed inserter stands at the end the curve comes in from: it
+    # drops onto the outer lane and takes the inner lane first, as from the
+    # end the curve leads to.
+    put(world, "electric-energy-interface", 5, -4)
+    put(world, "medium-electric-pole", 5.5, -1.5)
+    world.lua("storage.agent.character.teleport{5.5, -7}")
+    give(world, "long-handed-inserter", 2)
+    curve(world, 3.5, 0.5)
+    put(world, "wooden-chest", 3.5, -3.5)
+    world.lua(
+        "game.surfaces[1].find_entity('wooden-chest', {3.5, -3.5})"
+        ".insert{name='iron-plate', count=2}"
+    )
+    placed = world.agent.call(
+        "place", {"item": "long-handed-inserter", "x": 3.5, "y": -1.5, "direction": "north"}
+    )
+    assert placed["drops_into"] == {
+        "name": "transport-belt",
+        "position": {"x": 3.5, "y": 0.5},
+        "lane": "right",
+    }
+
+    curve(world, 7.5, 0.5)
+    on_lane(world, "transport-belt", 7.5, 0.5, 1, "iron-plate", 2)
+    on_lane(world, "transport-belt", 7.5, 0.5, 2, "copper-plate", 2)
+    put(world, "wooden-chest", 7.5, -3.5)
+    picking = world.agent.call(
+        "place", {"item": "long-handed-inserter", "x": 7.5, "y": -1.5, "direction": "south"}
+    )
+    assert picking["picks_from"]["lane"] == "left"
+
+    for _ in range(60):
+        world.run_ticks(5)
+        if items_in(world, "wooden-chest", 7.5, -3.5, "chest"):
+            break
+    chest = world.agent.call("inspect", {"x": 7.5, "y": -3.5})
+    assert inventory(chest, "chest") == [{"name": "iron-plate", "count": 1}]
+    world.run_ticks(300)
+    assert lanes_at(world, 3.5, 0.5) == {"left": [], "right": [{"name": "iron-plate", "count": 2}]}
+
+
 def test_a_drill_on_a_curve_fills_the_outer_lane_from_its_side(world: World) -> None:
     for x in range(-8, 10):
         for y in range(-8, -1):
