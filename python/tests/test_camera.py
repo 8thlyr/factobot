@@ -6,6 +6,7 @@ import contextlib
 import json
 import math
 import os
+import signal
 import struct
 import subprocess
 import time
@@ -226,6 +227,40 @@ def test_fac_screenshot_needs_a_camera(tmp_path: Path) -> None:
     error = json.loads(ran.stdout)["error"]
     assert error["code"] == "unavailable"
     assert "started with a camera" in error["message"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_fac_screenshot_fails_once_the_camera_has_left(tmp_path: Path) -> None:
+    with start_world(seed=5, camera=True) as world:
+        # The camera client dies after joining: the world has a camera, but
+        # not in the game.
+        config = os.fspath(world.run_dir / "factobot-camera" / "config.ini").encode()
+        camera: list[int] = []
+        for proc in Path("/proc").glob("[0-9]*"):
+            with contextlib.suppress(OSError):
+                if config in (proc / "cmdline").read_bytes().split(b"\0"):
+                    camera.append(int(proc.name))
+        assert len(camera) == 1
+        os.kill(camera[0], signal.SIGKILL)
+        deadline = time.monotonic() + 120
+        while world.lua('game.get_player("factobot-camera").connected'):
+            assert time.monotonic() < deadline, "the server still has the killed camera"
+            time.sleep(0.5)
+
+        ran = subprocess.run(
+            [find_agent_fac(), "screenshot"],
+            cwd=tmp_path,
+            env={**os.environ, "FACTOBOT_SOCKET": os.fspath(world.agent_socket)},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        # Only the screenshot is lost: the agent plays on.
+        assert "position" in world.agent.call("observe", {"radius": 1})
+    assert ran.returncode != 0
+    error = json.loads(ran.stdout)["error"]
+    assert error["code"] == "unavailable"
+    assert error["message"] == "the camera is not connected"
     assert list(tmp_path.iterdir()) == []
 
 
