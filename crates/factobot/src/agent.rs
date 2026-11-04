@@ -17,7 +17,7 @@ pub const ABOUT: &str = "Play Factorio from the command line. Every command prin
 
 /// How play works, for the long `fac --help` in both binaries: the harness's
 /// `fac` is what Inspect agents run, so it needs this as much as `fac-agent`.
-pub const GUIDANCE: &str = "The game runs in real time and does not wait for you. Positions are map tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`, `craft` and `place --to` start a job and return at once; follow it with `fac job ID`, or pass `--wait` to block until it ends. `place`, `insert`, `take`, `rotate`, `recipe`, `research` and `launch` happen at once.";
+pub const GUIDANCE: &str = "The game runs in real time and does not wait for you. Positions are map tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`, `craft` and `place --to` start a job and return at once; follow it with `fac job ID`, or pass `--wait` to block until it ends (default 60 seconds, up to 600; if the time runs out the job is still `running` and keeps going). `place`, `insert`, `take`, `rotate`, `recipe`, `research` and `launch` happen at once.";
 
 #[derive(Parser)]
 #[command(name = "fac", version, about = ABOUT, long_about = format!("{ABOUT}\n\n{GUIDANCE}"))]
@@ -136,18 +136,24 @@ pub enum Command {
         #[command(flatten)]
         wait: WaitArg,
     },
-    /// Hand-craft items. Ingredients leave the inventory at once; missing
-    /// intermediates are crafted first, and carried ones (gears, circuits)
-    /// are used before any are crafted: the job's `used` lists what it
-    /// took. The job's `eta_tick` says when it should be done. Crafting runs
-    /// alongside walking and mining, so you can walk and build while it
-    /// runs instead of waiting for it.
+    /// Hand-craft items. Ingredients leave the inventory at once. If you are
+    /// short of an intermediate (gears, circuits) but have what it is made
+    /// from, that intermediate is crafted first, and any you already carry
+    /// are used before more are crafted: the job's `used` lists what it
+    /// took. You need enough for the whole count now (1 to 1000), or the
+    /// craft is refused. A recipe that needs a machine is refused too.
+    /// The job's `eta_tick` says when it should be done. Crafting runs
+    /// alongside walking and mining and can't be cancelled, so queue it
+    /// and keep working. `--wait` with no number stops after 60 seconds
+    /// (up to 600). When that time runs out the job comes back still
+    /// `running` and the craft continues.
     #[command(
-        after_help = "Examples:\n  fac craft iron-gear-wheel --count 4\n  fac craft stone-furnace --wait"
+        after_help = "Examples:\n  fac craft iron-gear-wheel --count 4\n  fac craft electronic-circuit --count 20 --wait 180\n\nA bare `--wait` stops after 60 seconds and the job may still be `running`. Pass a larger number, up to 600, for a long craft, or read `eta_tick` and check it with `fac job ID` while you walk and build."
     )]
     Craft {
         /// Recipe name, e.g. iron-gear-wheel.
         recipe: String,
+        /// How many to queue (1 to 1000).
         #[arg(long, default_value_t = 1)]
         count: u32,
         #[command(flatten)]
@@ -163,7 +169,7 @@ pub enum Command {
     /// List running jobs.
     #[command(after_help = "Examples:\n  fac jobs")]
     Jobs,
-    /// Stop a running walk, mine or line job.
+    /// Stop a running walk, mine or line job. A craft can't be cancelled.
     #[command(after_help = "Examples:\n  fac cancel 3")]
     Cancel { id: u64 },
     /// Place a building from your inventory, within build reach. It snaps to
@@ -220,7 +226,8 @@ pub enum Command {
         #[arg(long, requires = "to")]
         spacing: Option<u32>,
         /// With --to, block until the line is done, at most this many
-        /// seconds of real time (default 60, up to 600).
+        /// seconds of real time (default 60, up to 600). If the time runs
+        /// out first, you get the job still `running` and it keeps going.
         #[arg(long, requires = "to", num_args = 0..=1, default_missing_value = "60", value_parser = parse_finite)]
         wait: Option<f64>,
     },
@@ -396,7 +403,9 @@ pub enum Command {
 #[derive(clap::Args)]
 pub struct WaitArg {
     /// Block until the job ends, at most this many seconds of real time
-    /// (default 60, up to 600). The game keeps running while you wait.
+    /// (default 60, up to 600). If the time runs out first, you get the job
+    /// still `running` and it keeps going. The game keeps running while you
+    /// wait.
     #[arg(long, num_args = 0..=1, default_missing_value = "60", value_parser = parse_finite)]
     pub wait: Option<f64>,
 }
@@ -683,5 +692,18 @@ mod tests {
     fn long_help_holds_the_guidance() {
         let long_about = Cli::command().get_long_about().unwrap().to_string();
         assert!(long_about.contains(GUIDANCE));
+        assert!(long_about.contains("still `running`"));
+    }
+
+    #[test]
+    fn craft_help_shows_the_wait_limit() {
+        let mut craft = Cli::command();
+        let craft = craft.find_subcommand_mut("craft").unwrap();
+        let about = craft.get_about().unwrap().to_string();
+        assert!(about.contains("1 to 1000"));
+        assert!(about.contains("still `running`"));
+        let after = craft.get_after_help().unwrap().to_string();
+        assert!(after.contains("fac craft electronic-circuit --count 20 --wait 180"));
+        assert!(after.contains("stops after 60 seconds"));
     }
 }

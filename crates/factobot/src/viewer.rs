@@ -3,10 +3,15 @@
 //! - The **camera** renders under its own Xvfb display (Mesa llvmpipe, no
 //!   GPU) and takes screenshots for `fac dev screenshot` and the agent's
 //!   `fac screenshot`.
-//! - The **viewer** opens a normal window on the caller's display so a person
-//!   can watch the game live.
+//! - The **viewer** opens a normal window on the caller's display so a
+//!   person can watch the game live.
 //! - **`fac watch`** opens the same window on another machine, joining a
 //!   daemon started with `--listen` (`watch`).
+//!
+//! Windowed clients keep `WAYLAND_DISPLAY`, so a Hyprland session can
+//! attach, and they exit before Factorio starts when `DISPLAY` is unset or
+//! the X server does not accept a connection. The camera sets its own Xvfb
+//! `DISPLAY` and removes `WAYLAND_DISPLAY`.
 //!
 //! All need the graphical build (`scripts/fetch-factorio --client`). The mod
 //! turns every player into a spectator without a character, so watching
@@ -18,7 +23,7 @@
 //! with it a client starts in about 5 s.
 
 use std::fs;
-use std::net::SocketAddr;
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -78,6 +83,13 @@ impl Viewer {
         // or sessions), so it competes with those at normal weight.
         // Screenshots just take longer under load.
         let nice = (kind == Kind::Camera).then_some(15);
+        // A window needs the caller's X11 display. Check before starting
+        // anything else, so a headless `--viewer` says why instead of dying
+        // inside Factorio.
+        let window = match kind {
+            Kind::Viewer => Some(require_window_display().await?),
+            Kind::Camera => None,
+        };
         let xvfb = match kind {
             Kind::Camera => Some(start_xvfb(&dir).await?),
             Kind::Viewer => None,
@@ -95,11 +107,12 @@ impl Viewer {
             |command| {
                 command.arg("--disable-audio");
                 if let Some(display) = &display {
-                    command
-                        .arg("--window-size")
-                        .arg("1280x720")
-                        .env("DISPLAY", display)
-                        .env_remove("WAYLAND_DISPLAY");
+                    command.arg("--window-size").arg("1280x720");
+                    force_x11(command, display);
+                } else if let Some(display) = &window {
+                    // Leave WAYLAND_DISPLAY set. On jcnuc the Hyprland
+                    // session attaches only when both variables are present.
+                    command.env("DISPLAY", display);
                 }
             },
         )
@@ -138,9 +151,12 @@ impl Viewer {
 }
 
 /// Join the server at `server` (`HOST:PORT`) in a window on this display as
-/// the spectator `name`, and return once the window closes. The client
-/// loads the factobot mod from `mod_dir`, which must match the server's copy
-/// file for file, or Factorio refuses the join.
+/// the spectator `name`, and return once the window closes. `DISPLAY` is
+/// passed through and `WAYLAND_DISPLAY` is left set, so a Hyprland session
+/// can attach. This fails before Factorio starts when `DISPLAY` is unset or
+/// the X server does not accept a connection, or when `server` does not
+/// resolve. The client loads the factobot mod from `mod_dir`, which must
+/// match the server's copy file for file, or Factorio refuses the join.
 pub async fn watch(
     client_dir: &Path,
     mod_dir: &Path,
@@ -148,6 +164,8 @@ pub async fn watch(
     server: &str,
     name: &str,
 ) -> Result<()> {
+    let display = require_window_display().await?;
+    resolve_watch_server(server).await?;
     let mod_dir = mod_dir
         .canonicalize()
         .with_context(|| format!("mod directory {}", mod_dir.display()))?;
@@ -163,15 +181,19 @@ pub async fn watch(
         name,
         server,
         None,
-        |_| {},
+        |command| {
+            command.env("DISPLAY", &display);
+        },
     )
     .await?;
     let status = client.wait().await?;
     // The window closed. A client that got as far as joining wrote its whole
     // atlas; share it with the next one.
-    let log = fs::read(dir.join("client.log")).unwrap_or_default();
+    let log_path = dir.join("client.log");
+    let log = fs::read(&log_path).unwrap_or_default();
+    let log_text = String::from_utf8_lossy(&log);
     if atlas == Atlas::Build
-        && String::from_utf8_lossy(&log).contains("Factorio initialised")
+        && log_text.contains("Factorio initialised")
         && let Err(err) =
             tokio::task::spawn_blocking(move || publish_atlas(&write_dir, &shared)).await?
     {
@@ -179,11 +201,258 @@ pub async fn watch(
     }
     if !status.success() {
         bail!(
-            "Factorio exited with {status}; see {}",
-            dir.join("client.log").display()
+            "{}",
+            watch_exit_message(server, &log_path, &status, &log_text)
         );
     }
     Ok(())
+}
+
+/// What to do when a windowed client has no X11 display.
+const WINDOW_DISPLAY_HINT: &str = concat!(
+    "Open the window on a desktop host (jcnuc), from a terminal on that desktop, ",
+    "or set DISPLAY to that session's display. On jcnuc that is DISPLAY=:0, ",
+    "and WAYLAND_DISPLAY must be the Hyprland socket (often wayland-1), or the client cannot attach. ",
+    "A shell that did not inherit the desktop has to export both."
+);
+
+/// Where a playtest or speedrun prints the address `fac watch` should use.
+const SERVER_HINT: &str = concat!(
+    "Use the address and port the run printed on stderr ",
+    "(`watch with: fac watch <address>:<port>`). `mise run watch` reads HOST and ",
+    "defaults to anvil, port 34197, which is not the port a playtest or speedrun picked."
+);
+
+fn missing_display_message(wayland_set: bool) -> String {
+    let lead = if wayland_set {
+        "DISPLAY is unset. WAYLAND_DISPLAY is set, and that is not enough."
+    } else {
+        "DISPLAY is unset."
+    };
+    format!("{lead} {WINDOW_DISPLAY_HINT}")
+}
+
+fn unusable_display_message(display: &str, problem: &str) -> String {
+    format!("DISPLAY={display} is not a usable X11 display ({problem}). {WINDOW_DISPLAY_HINT}")
+}
+
+/// `Some` when `server` is not `HOST:PORT` with a numeric port.
+fn server_spec_error(server: &str) -> Option<&'static str> {
+    let Some((host, port)) = server.rsplit_once(':') else {
+        return Some("expected HOST:PORT");
+    };
+    if host.is_empty() || port.parse::<u16>().is_err() {
+        return Some("expected HOST:PORT with a numeric port");
+    }
+    None
+}
+
+async fn resolve_watch_server(server: &str) -> Result<()> {
+    if let Some(problem) = server_spec_error(server) {
+        bail!("{problem} ({server}). {SERVER_HINT}");
+    }
+    match tokio::net::lookup_host(server).await {
+        Ok(mut addrs) => {
+            if addrs.next().is_none() {
+                bail!("cannot resolve {server}. {SERVER_HINT}");
+            }
+        }
+        Err(err) => bail!("cannot resolve {server} ({err}). {SERVER_HINT}"),
+    }
+    Ok(())
+}
+
+fn watch_exit_message(
+    server: &str,
+    log_path: &Path,
+    status: &std::process::ExitStatus,
+    log: &str,
+) -> String {
+    let said = factorio_error_line(log)
+        .map(|line| format!(" Factorio said: {line}."))
+        .unwrap_or_default();
+    let join = if log_join_failed(log) {
+        format!(" The client did not join {server}. {SERVER_HINT}")
+    } else {
+        String::new()
+    };
+    let display = if log_display_failed(log) {
+        format!(" {WINDOW_DISPLAY_HINT}")
+    } else {
+        String::new()
+    };
+    format!(
+        "Factorio exited with {status}; see {}{said}{join}{display}",
+        log_path.display()
+    )
+}
+
+/// The last Factorio `Error` line, trimmed. The log prefixes each one with
+/// the time and `Error`.
+fn factorio_error_line(log: &str) -> Option<&str> {
+    log.lines().rev().find_map(|line| {
+        let trimmed = line.trim();
+        trimmed.contains(" Error ").then_some(trimmed)
+    })
+}
+
+fn log_join_failed(log: &str) -> bool {
+    [
+        "MultiplayerManager failed",
+        "Could not establish network communication",
+        "not-received-connection-accept-reply",
+        "Connection refused",
+    ]
+    .iter()
+    .any(|marker| log.contains(marker))
+}
+
+fn log_display_failed(log: &str) -> bool {
+    let lower = log.to_ascii_lowercase();
+    [
+        "no available video device",
+        "sdl_error",
+        "wayland not available",
+        "could not initialize graphics",
+        "could not create display",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
+/// Point the camera at its Xvfb display and keep it off Wayland.
+/// Factorio's SDL backend prefers Wayland when `WAYLAND_DISPLAY` is set,
+/// which would hide the Xvfb display. Windowed clients leave
+/// `WAYLAND_DISPLAY` set so a Hyprland session can attach.
+fn force_x11(command: &mut Command, display: &str) {
+    command
+        .env("DISPLAY", display)
+        .env_remove("WAYLAND_DISPLAY");
+}
+
+fn read_window_display() -> Result<String> {
+    let display = std::env::var("DISPLAY").unwrap_or_default();
+    let display = display.trim().to_owned();
+    let wayland_set = std::env::var("WAYLAND_DISPLAY")
+        .ok()
+        .is_some_and(|value| !value.trim().is_empty());
+    if display.is_empty() {
+        bail!("{}", missing_display_message(wayland_set));
+    }
+    if let Err(problem) = open_x_display(&display) {
+        bail!("{}", unusable_display_message(&display, &problem));
+    }
+    Ok(display)
+}
+
+async fn require_window_display() -> Result<String> {
+    tokio::task::spawn_blocking(read_window_display).await?
+}
+
+#[derive(Debug)]
+enum XTarget {
+    Local(u16),
+    Tcp { host: String, port: u16 },
+}
+
+/// `DISPLAY` as an X server to connect to. A local display (`:0`, `unix:0`)
+/// is the socket `/tmp/.X11-unix/XN`. A display with a host is TCP on port
+/// `6000 + N`, which is how an SSH X11 forward is reached.
+fn x_target(display: &str) -> Result<XTarget, String> {
+    let display = display.trim();
+    let (host, rest) = if let Some(rest) = display.strip_prefix('[') {
+        rest.split_once("]:")
+            .map(|(host, rest)| (host.to_owned(), rest))
+            .ok_or_else(|| format!("expected [host]:number, got {display:?}"))?
+    } else {
+        display
+            .rsplit_once(':')
+            .map(|(host, rest)| (host.to_owned(), rest))
+            .ok_or_else(|| format!("expected [host]:number, got {display:?}"))?
+    };
+    let number = rest.split(['.', '/']).next().unwrap_or("");
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(format!("display number in {display:?} is not a number"));
+    }
+    let number: u16 = number
+        .parse()
+        .map_err(|_| format!("display number in {display:?} is out of range"))?;
+    let (protocol, host) = match host.split_once('/') {
+        Some((protocol, host)) => (protocol, host.to_owned()),
+        None => ("", host),
+    };
+    let local = protocol == "unix"
+        || protocol == "local"
+        || host.is_empty()
+        || host == "unix"
+        || host == "local";
+    if local {
+        return Ok(XTarget::Local(number));
+    }
+    let port = u16::try_from(6000u32 + u32::from(number))
+        .map_err(|_| format!("display number in {display:?} is out of range"))?;
+    Ok(XTarget::Tcp { host, port })
+}
+
+/// Whether anything accepts connections for `display`. A refused or missing
+/// socket is unusable; authorization is left to Factorio, which reads the
+/// same `XAUTHORITY` this process has.
+fn open_x_display(display: &str) -> Result<(), String> {
+    match x_target(display)? {
+        XTarget::Local(number) => {
+            let path = PathBuf::from(format!("/tmp/.X11-unix/X{number}"));
+            // On Linux, libxcb tries the abstract socket `@/tmp/.X11-unix/XN`
+            // before the file, so a server is reachable even where `/tmp` is
+            // private (a sandbox, a container sharing the host's network).
+            if connect_abstract(&path) {
+                return Ok(());
+            }
+            if !path.exists() {
+                return Err(format!(
+                    "no X11 socket at {} or its abstract name",
+                    path.display()
+                ));
+            }
+            std::os::unix::net::UnixStream::connect(&path)
+                .map(|_| ())
+                .map_err(|err| format!("could not connect to {} ({err})", path.display()))
+        }
+        XTarget::Tcp { host, port } => {
+            let formatted = if host.contains(':') {
+                format!("[{host}]:{port}")
+            } else {
+                format!("{host}:{port}")
+            };
+            let addrs = formatted
+                .to_socket_addrs()
+                .map_err(|err| format!("could not resolve {formatted} ({err})"))?;
+            let mut failure = None;
+            for addr in addrs {
+                match std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3)) {
+                    Ok(_) => return Ok(()),
+                    Err(err) => failure = Some(err),
+                }
+            }
+            Err(match failure {
+                Some(err) => format!("could not connect to {formatted} ({err})"),
+                None => format!("could not resolve {formatted}"),
+            })
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn connect_abstract(path: &Path) -> bool {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixStream};
+    SocketAddr::from_abstract_name(path.as_os_str().as_encoded_bytes())
+        .and_then(|addr| UnixStream::connect_addr(&addr))
+        .is_ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn connect_abstract(_path: &Path) -> bool {
+    false
 }
 
 /// How a client uses the shared sprite atlas cache.
@@ -467,4 +736,187 @@ async fn start_xvfb(dir: &Path) -> Result<(Child, String)> {
         );
     }
     Ok((child, format!(":{number}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    use super::{
+        XTarget, missing_display_message, open_x_display, server_spec_error,
+        unusable_display_message, watch_exit_message, x_target,
+    };
+
+    fn exit_code(code: i32) -> ExitStatus {
+        ExitStatus::from_raw(code << 8)
+    }
+
+    #[test]
+    fn x_display_targets() {
+        assert!(matches!(x_target(":0").unwrap(), XTarget::Local(0)));
+        assert!(matches!(x_target(":0.0").unwrap(), XTarget::Local(0)));
+        assert!(matches!(x_target("unix:1").unwrap(), XTarget::Local(1)));
+        assert!(matches!(
+            x_target("unix/localhost:2").unwrap(),
+            XTarget::Local(2)
+        ));
+        match x_target("localhost:10.0").unwrap() {
+            XTarget::Tcp { host, port } => {
+                assert_eq!(host, "localhost");
+                assert_eq!(port, 6010);
+            }
+            other => panic!("expected a TCP display, got {other:?}"),
+        }
+        match x_target("[::1]:0").unwrap() {
+            XTarget::Tcp { host, port } => {
+                assert_eq!(host, "::1");
+                assert_eq!(port, 6000);
+            }
+            other => panic!("expected a TCP display, got {other:?}"),
+        }
+        assert!(x_target("not-a-display").is_err());
+    }
+
+    #[test]
+    fn missing_local_display_names_the_socket() {
+        let number = (200..400)
+            .rev()
+            .find(|number| !std::path::Path::new(&format!("/tmp/.X11-unix/X{number}")).exists());
+        let number = number.expect("a free X display number");
+        let err = open_x_display(&format!(":{number}")).unwrap_err();
+        assert!(err.contains(&format!("/tmp/.X11-unix/X{number}")), "{err}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn abstract_only_local_display_is_usable() {
+        use std::os::linux::net::SocketAddrExt;
+        use std::os::unix::net::{SocketAddr, UnixListener};
+        let Some((number, listener)) = (400..600).rev().find_map(|number: u16| {
+            let path = format!("/tmp/.X11-unix/X{number}");
+            if std::path::Path::new(&path).exists() {
+                return None;
+            }
+            let addr = SocketAddr::from_abstract_name(path.as_bytes()).ok()?;
+            UnixListener::bind_addr(&addr)
+                .ok()
+                .map(|listener| (number, listener))
+        }) else {
+            panic!("no free abstract X socket name");
+        };
+        let result = open_x_display(&format!(":{number}"));
+        drop(listener);
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn open_tcp_display_is_usable() {
+        let Some((number, listener)) = (200..240).find_map(|number| {
+            let port = 6000 + number;
+            std::net::TcpListener::bind(("127.0.0.1", port))
+                .ok()
+                .map(|listener| (number, listener))
+        }) else {
+            return;
+        };
+        let result = open_x_display(&format!("127.0.0.1:{number}"));
+        drop(listener);
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn closed_tcp_display_is_unusable() {
+        let Some(number) = (240..280)
+            .find(|number| std::net::TcpListener::bind(("127.0.0.1", 6000 + number)).is_ok())
+        else {
+            return;
+        };
+        let err = open_x_display(&format!("127.0.0.1:{number}")).unwrap_err();
+        assert!(
+            err.contains("could not connect") || err.contains("Connection refused"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn missing_display_explains_wayland() {
+        let plain = missing_display_message(false);
+        assert!(plain.contains("DISPLAY is unset"), "{plain}");
+        assert!(plain.contains("desktop host"), "{plain}");
+        assert!(plain.contains("DISPLAY=:0"), "{plain}");
+        assert!(plain.contains("cannot attach"), "{plain}");
+        let wayland = missing_display_message(true);
+        assert!(wayland.contains("WAYLAND_DISPLAY is set"), "{wayland}");
+        assert!(wayland.contains("not enough"), "{wayland}");
+    }
+
+    #[test]
+    fn unusable_display_names_the_value() {
+        let msg = unusable_display_message(":99", "no X11 socket at /tmp/.X11-unix/X99");
+        assert!(msg.contains("DISPLAY=:99"), "{msg}");
+        assert!(msg.contains("not a usable X11 display"), "{msg}");
+        assert!(msg.contains("no X11 socket"), "{msg}");
+        assert!(msg.contains("cannot attach"), "{msg}");
+    }
+
+    #[test]
+    fn server_spec_requires_a_numeric_port() {
+        assert!(server_spec_error("anvil").is_some());
+        assert!(server_spec_error("anvil:abc").is_some());
+        assert!(server_spec_error(":34197").is_some());
+        assert!(server_spec_error("anvil:34197").is_none());
+        assert!(server_spec_error("[::1]:34197").is_none());
+        assert!(server_spec_error("100.89.40.47:34198").is_none());
+    }
+
+    #[test]
+    fn failed_join_points_at_the_printed_address() {
+        let log = "\
+  10.000 Joining game
+  20.000 Error ClientMultiplayerManager.cpp:85: MultiplayerManager failed: \"Could not establish network communication with server.\"
+";
+        let msg = watch_exit_message(
+            "anvil:34197",
+            std::path::Path::new("/tmp/client.log"),
+            &exit_code(1),
+            log,
+        );
+        assert!(msg.contains("anvil:34197"), "{msg}");
+        assert!(msg.contains("watch with: fac watch"), "{msg}");
+        assert!(msg.contains("Factorio said:"), "{msg}");
+        assert!(
+            msg.contains("Could not establish network communication"),
+            "{msg}"
+        );
+        assert!(msg.contains("The client did not join"), "{msg}");
+    }
+
+    #[test]
+    fn display_failure_in_the_log_repeats_the_hint() {
+        let log = "0.001 Error SDL: No available video device\n";
+        let msg = watch_exit_message(
+            "anvil:34197",
+            std::path::Path::new("client.log"),
+            &exit_code(1),
+            log,
+        );
+        assert!(msg.contains("cannot attach"), "{msg}");
+        assert!(msg.contains("WAYLAND_DISPLAY"), "{msg}");
+        assert!(!msg.contains("did not join"), "{msg}");
+    }
+
+    #[test]
+    fn other_exit_keeps_the_log_path() {
+        let msg = watch_exit_message(
+            "anvil:34197",
+            std::path::Path::new("/tmp/w/client.log"),
+            &exit_code(1),
+            "loading\n",
+        );
+        assert!(msg.contains("exited with"), "{msg}");
+        assert!(msg.contains("/tmp/w/client.log"), "{msg}");
+        assert!(!msg.contains("watch with:"), "{msg}");
+        assert!(!msg.contains("WAYLAND_DISPLAY"), "{msg}");
+    }
 }
