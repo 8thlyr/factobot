@@ -2488,7 +2488,7 @@ def test_a_rocket_launches_only_when_built_ready_and_loaded(world: World) -> Non
         world.lua("game.speed = 1")
 
 
-# Factory diagnostics (decisions 66 to 70): what the factory makes, which
+# Factory diagnostics (decisions 67 to 71): what the factory makes, which
 # ingredient is short, what a new building will do, rates and belt fill, and
 # the machines that aren't working.
 

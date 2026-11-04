@@ -457,7 +457,7 @@ async fn restart(state: &State, snapshot: Option<&Path>) -> Result<(), ErrorBody
     })
 }
 
-/// What the agent's screen shows (decision 65): 1920x1080, the most common
+/// What the agent's screen shows (decision 66): 1920x1080, the most common
 /// player screen.
 const SCREEN_WIDTH: u32 = 1920;
 const SCREEN_HEIGHT: u32 = 1080;

@@ -111,7 +111,7 @@ local function body()
   return character
 end
 
--- Where the body stands: the centre of the agent's screenshots (decision 65).
+-- Where the body stands: the centre of the agent's screenshots (decision 66).
 function M.body_position()
   return body().position
 end
@@ -1366,7 +1366,7 @@ end
 -- Where drills and inserters put items and where inserters take them was
 -- probed on 2.1.24 for every orientation of a burner and an electric
 -- drill and a burner inserter against a straight belt, a curve, both ends
--- of an underground belt and both halves of a splitter (decision 71).
+-- of an underground belt and both halves of a splitter (decision 72).
 
 -- The side of a belt facing `direction`, through `centre`, that a point
 -- lies on, or nil on its centre line.
