@@ -118,9 +118,7 @@ pub enum Command {
     /// craft is refused. A recipe that needs a machine is refused too.
     /// The job's `eta_tick` says when it should be done. Crafting runs
     /// alongside walking and mining and can't be cancelled, so queue it
-    /// and keep working. `--wait` with no number stops after 60 seconds
-    /// (up to 600). When that time runs out the job comes back still
-    /// `running` and the craft continues. A locked recipe's error names the
+    /// and keep working. A locked recipe's error names the
     /// technology that unlocks it (`fac research TECH` queues it,
     /// `fac research TECH --show` looks it up). Refineries, chemical plants,
     /// plastic bars, sulfur, advanced circuits and chemical science packs
@@ -129,7 +127,7 @@ pub enum Command {
     /// `basic-oil-processing`, is not researched in labs: it unlocks when a
     /// pumpjack extracts crude oil.
     #[command(
-        after_help = "Examples:\n  fac craft iron-gear-wheel --count 4\n  fac craft electronic-circuit --count 20 --wait 180\n  fac craft pumpjack                         # locked until oil-gathering\n  fac craft advanced-circuit --count 2       # locked until advanced-circuit\n  fac craft chemical-science-pack --count 2  # needs oil products; the error names the technology\n\nA bare `--wait` stops after 60 seconds and the job may still be `running`. Pass a larger number, up to 600, for a long craft, or read `eta_tick` and check it with `fac job ID` while you walk and build."
+        after_help = "Examples:\n  fac craft iron-gear-wheel --count 4\n  fac craft electronic-circuit --count 20 --wait 180\n  fac craft pumpjack                         # locked until oil-gathering\n  fac craft advanced-circuit --count 2       # locked until advanced-circuit\n  fac craft chemical-science-pack --count 2  # needs oil products; the error names the technology\n\nFor a long craft, read `eta_tick` and check it with `fac job ID` while you walk and build."
     )]
     Craft {
         /// Recipe name, e.g. iron-gear-wheel.
@@ -494,6 +492,11 @@ async fn job_call(socket: &Path, method: &str, params: Value, wait: Option<f64>)
     let Some(timeout) = wait else {
         return agent_call(socket, method, params).await;
     };
+    // Refuse an out-of-range wait before the job starts: a craft takes its
+    // ingredients the moment it is queued.
+    if let Some(error) = protocol::wait_timeout_error(timeout) {
+        return print_response(Ok(protocol::Response::err(1, error.code, error.message)));
+    }
     let started = client::call(socket, method, params).await;
     let id = match &started {
         Ok(response) if response.ok => response.result.as_ref().and_then(|job| job["id"].as_u64()),
@@ -553,18 +556,6 @@ mod tests {
         let long_about = Cli::command().get_long_about().unwrap().to_string();
         assert!(long_about.contains(GUIDANCE));
         assert!(long_about.contains("still `running`"));
-    }
-
-    #[test]
-    fn craft_help_shows_the_wait_limit() {
-        let mut craft = Cli::command();
-        let craft = craft.find_subcommand_mut("craft").unwrap();
-        let about = craft.get_about().unwrap().to_string();
-        assert!(about.contains("1 to 1000"));
-        assert!(about.contains("still `running`"));
-        let after = craft.get_after_help().unwrap().to_string();
-        assert!(after.contains("fac craft electronic-circuit --count 20 --wait 180"));
-        assert!(after.contains("stops after 60 seconds"));
     }
 
     #[test]

@@ -96,8 +96,10 @@ def instructions() -> str:
 
 def goal(stage: Stage, throughput: float | None = None) -> str:
     text = (
-        f"{stage.goal} Packs you craft by hand don't count; the clock stops the moment "
-        "a lab starts using a pack an assembler made."
+        f"{stage.goal} Packs you craft by hand don't count: the clock stops once labs "
+        f"have used more {stage.pack} than you have ever crafted by hand. You cannot see "
+        "that total. A lab that is `working` may still be using packs you crafted by hand, "
+        "so keep the assemblers feeding the labs."
     )
     if throughput is not None:
         text += (
