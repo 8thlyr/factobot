@@ -1353,47 +1353,60 @@ def test_an_inserter_on_a_curve_drops_onto_the_far_lane_and_takes_from_the_near_
         assert {item["name"] for item in inventory(chest, "chest")} == {first}
 
 
-def test_a_long_handed_inserter_over_a_curves_feeder_works_it_as_an_end(world: World) -> None:
-    # Reaching over the belt that feeds a left turn from the north, a
-    # long-handed inserter stands at the end the curve comes in from: it
-    # drops onto the outer lane and takes the inner lane first, as from the
-    # end the curve leads to.
-    put(world, "electric-energy-interface", 5, -4)
-    put(world, "medium-electric-pole", 5.5, -1.5)
-    world.lua("storage.agent.character.teleport{5.5, -7}")
+@pytest.mark.parametrize("turns", ["left", "right"])
+def test_a_long_handed_inserter_over_a_curves_feeder_works_it_as_an_end(
+    world: World, turns: str
+) -> None:
+    # Reaching over the belt that feeds a turn, from the north for a left
+    # turn and from the south for a right one, a long-handed inserter stands
+    # at the end the curve comes in from: it drops onto the outer lane and
+    # takes the inner lane first, as from the end the curve leads to. The
+    # right turn's layout is the left one's mirrored across y 0.5.
+    def y(north: float) -> float:
+        return north if turns == "left" else 1 - north
+
+    drop_facing, pick_facing = ("north", "south") if turns == "left" else ("south", "north")
+    inner, outer = turns, "right" if turns == "left" else "left"
+    put(world, "electric-energy-interface", 5, y(-4))
+    put(world, "medium-electric-pole", 5.5, y(-1.5))
+    world.lua(f"storage.agent.character.teleport{{5.5, {y(-7)}}}")
     give(world, "long-handed-inserter", 2)
-    curve(world, 3.5, 0.5)
-    put(world, "wooden-chest", 3.5, -3.5)
+    curve(world, 3.5, 0.5, turns)
+    put(world, "wooden-chest", 3.5, y(-3.5))
     world.lua(
-        "game.surfaces[1].find_entity('wooden-chest', {3.5, -3.5})"
+        f"game.surfaces[1].find_entity('wooden-chest', {{3.5, {y(-3.5)}}})"
         ".insert{name='iron-plate', count=2}"
     )
     placed = world.agent.call(
-        "place", {"item": "long-handed-inserter", "x": 3.5, "y": -1.5, "direction": "north"}
+        "place",
+        {"item": "long-handed-inserter", "x": 3.5, "y": y(-1.5), "direction": drop_facing},
     )
     assert placed["drops_into"] == {
         "name": "transport-belt",
         "position": {"x": 3.5, "y": 0.5},
-        "lane": "right",
+        "lane": outer,
     }
 
-    curve(world, 7.5, 0.5)
+    # Iron on the left lane, copper on the right.
+    curve(world, 7.5, 0.5, turns)
     on_lane(world, "transport-belt", 7.5, 0.5, 1, "iron-plate", 2)
     on_lane(world, "transport-belt", 7.5, 0.5, 2, "copper-plate", 2)
-    put(world, "wooden-chest", 7.5, -3.5)
+    put(world, "wooden-chest", 7.5, y(-3.5))
     picking = world.agent.call(
-        "place", {"item": "long-handed-inserter", "x": 7.5, "y": -1.5, "direction": "south"}
+        "place",
+        {"item": "long-handed-inserter", "x": 7.5, "y": y(-1.5), "direction": pick_facing},
     )
-    assert picking["picks_from"]["lane"] == "left"
+    assert picking["picks_from"]["lane"] == inner
 
     for _ in range(60):
         world.run_ticks(5)
-        if items_in(world, "wooden-chest", 7.5, -3.5, "chest"):
+        if items_in(world, "wooden-chest", 7.5, y(-3.5), "chest"):
             break
-    chest = world.agent.call("inspect", {"x": 7.5, "y": -3.5})
-    assert inventory(chest, "chest") == [{"name": "iron-plate", "count": 1}]
+    chest = world.agent.call("inspect", {"x": 7.5, "y": y(-3.5)})
+    first = "iron-plate" if inner == "left" else "copper-plate"
+    assert inventory(chest, "chest") == [{"name": first, "count": 1}]
     world.run_ticks(300)
-    assert lanes_at(world, 3.5, 0.5) == {"left": [], "right": [{"name": "iron-plate", "count": 2}]}
+    assert lanes_at(world, 3.5, 0.5) == {outer: [{"name": "iron-plate", "count": 2}], inner: []}
 
 
 def test_a_drill_on_a_curve_fills_the_outer_lane_from_its_side(world: World) -> None:
