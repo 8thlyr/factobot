@@ -2,14 +2,15 @@
 //!
 //! - The **camera** renders under its own Xvfb display (Mesa llvmpipe, no
 //!   GPU) and takes screenshots for `fac dev screenshot`.
-//! - The **viewer** opens a normal window on the caller's X11 display so a
+//! - The **viewer** opens a normal window on the caller's display so a
 //!   person can watch the game live.
 //! - **`fac watch`** opens the same window on another machine, joining a
 //!   daemon started with `--listen` (`watch`).
 //!
-//! Windowed clients set `DISPLAY` and remove `WAYLAND_DISPLAY`, so Factorio
-//! uses X11. A Wayland-only session cannot open the window. The camera does
-//! the same with the Xvfb display it started.
+//! Windowed clients keep `WAYLAND_DISPLAY`, so a Hyprland session can
+//! attach, and they exit before Factorio starts when `DISPLAY` is unset or
+//! the X server does not accept a connection. The camera sets its own Xvfb
+//! `DISPLAY` and removes `WAYLAND_DISPLAY`.
 //!
 //! All need the graphical build (`scripts/fetch-factorio --client`). The mod
 //! turns every player into a spectator without a character, so watching
@@ -108,7 +109,9 @@ impl Viewer {
                     command.arg("--window-size").arg("1280x720");
                     force_x11(command, display);
                 } else if let Some(display) = &window {
-                    force_x11(command, display);
+                    // Leave WAYLAND_DISPLAY set. On jcnuc the Hyprland
+                    // session attaches only when both variables are present.
+                    command.env("DISPLAY", display);
                 }
             },
         )
@@ -146,13 +149,13 @@ impl Viewer {
     }
 }
 
-/// Join the server at `server` (`HOST:PORT`) in a window on this X11 display
-/// as the spectator `name`, and return once the window closes. The client
-/// is started with `DISPLAY` set and `WAYLAND_DISPLAY` removed. This fails
-/// before Factorio starts when `DISPLAY` is unset or the X server does not
-/// accept a connection, or when `server` does not resolve. The client loads
-/// the factobot mod from `mod_dir`, which must match the server's copy file
-/// for file, or Factorio refuses the join.
+/// Join the server at `server` (`HOST:PORT`) in a window on this display as
+/// the spectator `name`, and return once the window closes. `DISPLAY` is
+/// passed through and `WAYLAND_DISPLAY` is left set, so a Hyprland session
+/// can attach. This fails before Factorio starts when `DISPLAY` is unset or
+/// the X server does not accept a connection, or when `server` does not
+/// resolve. The client loads the factobot mod from `mod_dir`, which must
+/// match the server's copy file for file, or Factorio refuses the join.
 pub async fn watch(
     client_dir: &Path,
     mod_dir: &Path,
@@ -177,7 +180,9 @@ pub async fn watch(
         name,
         server,
         None,
-        |command| force_x11(command, &display),
+        |command| {
+            command.env("DISPLAY", &display);
+        },
     )
     .await?;
     let status = client.wait().await?;
@@ -205,9 +210,9 @@ pub async fn watch(
 /// What to do when a windowed client has no X11 display.
 const WINDOW_DISPLAY_HINT: &str = concat!(
     "Open the window on a desktop host (jcnuc), from a terminal on that desktop, ",
-    "or set DISPLAY to a real X11 display. XWayland is enough, because it sets DISPLAY. ",
-    "A Wayland-only session is not: WAYLAND_DISPLAY is removed so Factorio uses X11 ",
-    "and never a native Wayland display."
+    "or set DISPLAY to that session's display. On jcnuc that is DISPLAY=:0, ",
+    "and WAYLAND_DISPLAY must be the Hyprland socket (often wayland-1), or the client cannot attach. ",
+    "A shell that did not inherit the desktop has to export both."
 );
 
 /// Where a playtest or speedrun prints the address `fac watch` should use.
@@ -314,10 +319,10 @@ fn log_display_failed(log: &str) -> bool {
     .any(|marker| lower.contains(marker))
 }
 
-/// Point a graphical client at an X11 display and keep it off Wayland.
+/// Point the camera at its Xvfb display and keep it off Wayland.
 /// Factorio's SDL backend prefers Wayland when `WAYLAND_DISPLAY` is set,
-/// which would hide the camera's Xvfb display and leave a windowed client
-/// with no window on a Wayland-only session.
+/// which would hide the Xvfb display. Windowed clients leave
+/// `WAYLAND_DISPLAY` set so a Hyprland session can attach.
 fn force_x11(command: &mut Command, display: &str) {
     command
         .env("DISPLAY", display)
@@ -788,8 +793,8 @@ mod tests {
         let plain = missing_display_message(false);
         assert!(plain.contains("DISPLAY is unset"), "{plain}");
         assert!(plain.contains("desktop host"), "{plain}");
-        assert!(plain.contains("WAYLAND_DISPLAY is removed"), "{plain}");
-        assert!(plain.contains("XWayland"), "{plain}");
+        assert!(plain.contains("DISPLAY=:0"), "{plain}");
+        assert!(plain.contains("cannot attach"), "{plain}");
         let wayland = missing_display_message(true);
         assert!(wayland.contains("WAYLAND_DISPLAY is set"), "{wayland}");
         assert!(wayland.contains("not enough"), "{wayland}");
@@ -801,7 +806,7 @@ mod tests {
         assert!(msg.contains("DISPLAY=:99"), "{msg}");
         assert!(msg.contains("not a usable X11 display"), "{msg}");
         assert!(msg.contains("no X11 socket"), "{msg}");
-        assert!(msg.contains("WAYLAND_DISPLAY is removed"), "{msg}");
+        assert!(msg.contains("cannot attach"), "{msg}");
     }
 
     #[test]
@@ -845,7 +850,8 @@ mod tests {
             &exit_code(1),
             log,
         );
-        assert!(msg.contains("WAYLAND_DISPLAY is removed"), "{msg}");
+        assert!(msg.contains("cannot attach"), "{msg}");
+        assert!(msg.contains("WAYLAND_DISPLAY"), "{msg}");
         assert!(!msg.contains("did not join"), "{msg}");
     }
 

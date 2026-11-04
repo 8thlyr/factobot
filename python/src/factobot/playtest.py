@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import shutil
 import signal
@@ -1013,6 +1014,25 @@ def _json_or_none(line: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def timeout_seconds(text: str) -> float:
+    """Parse `--timeout`. 0 is a real duration that ends the run at once, not unlimited.
+
+    NaN and infinity never compare as already past, so a deadline of either would
+    not fire and the run would have no cap. A negative value is already past.
+    """
+    try:
+        seconds = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid float value: {text!r}") from None
+    if not math.isfinite(seconds) or seconds < 0:
+        raise argparse.ArgumentTypeError(
+            "must be a finite number of seconds, 0 or more; "
+            "0 ends the run at once and is not unlimited, so a long run needs a "
+            f"large count such as 999999999, not {text}"
+        )
+    return seconds
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     # Everything after `--` is a custom agent command, kept out of argparse.
@@ -1087,9 +1107,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--camera", action="store_true", help="also start a camera client")
     parser.add_argument(
         "--timeout",
-        type=float,
+        type=timeout_seconds,
         default=1800,
-        help="seconds the agent may run before it is stopped, not counting world boot",
+        metavar="SECONDS",
+        help="seconds the agent may run before it is stopped, not counting world boot. "
+        "0 ends the run at once and is not unlimited; there is no unlimited value, so a "
+        "run that should keep going uses a large count such as 999999999 [default: 1800]",
     )
     parser.add_argument(
         "--out",

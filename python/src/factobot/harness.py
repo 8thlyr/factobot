@@ -194,10 +194,9 @@ def start_world(
     `seed` generates a new map; `save` starts from a copy of a save instead.
     `speed` sets `game.speed`; `setup` is Lua run once the world is up.
     `camera` adds a spectator client on a private Xvfb for `World.screenshot`;
-    `viewer` opens a spectator window on `$DISPLAY` (X11; Wayland is ignored).
-    Both need the graphical build and add up to a minute of startup. `listen`
-    sets the address the game port listens on (localhost by default), for
-    `fac watch`.
+    `viewer` opens a spectator window on the current display. Both need the
+    graphical build and add up to a minute of startup. `listen` sets the
+    address the game port listens on (localhost by default), for `fac watch`.
     A temporary run directory is deleted afterwards unless the daemon failed.
     """
     fac_path = Path(fac) if fac else find_fac()

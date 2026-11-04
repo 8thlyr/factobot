@@ -710,6 +710,38 @@ def test_a_login_the_host_refreshed_meanwhile_is_kept(
     assert "kept the host's" in capsys.readouterr().err
 
 
+def test_timeout_zero_is_a_duration_and_a_large_count_is_too() -> None:
+    # 0 is a real duration: the deadline is now, so the run stops at once.
+    # It is not an uncapped run. A long run passes a large finite count.
+    assert playtest.timeout_seconds("0") == 0.0
+    assert playtest.timeout_seconds("999999999") == 999999999.0
+
+
+@pytest.mark.parametrize("text", ["-1", "-0.01", "nan", "inf", "1e400"])
+def test_a_timeout_that_is_not_a_finite_duration_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str
+) -> None:
+    # NaN and infinity never compare as past, so they would leave the run uncapped.
+    # A negative deadline is already past. Refuse them before any world starts.
+    missing = tmp_path / "missing.md"
+
+    with pytest.raises(SystemExit) as raised:
+        playtest.main([os.fspath(missing), "--timeout", text])
+
+    assert raised.value.code == 2
+    assert "not unlimited" in capsys.readouterr().err
+
+
+def test_timeout_help_says_zero_is_not_unlimited(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as raised:
+        playtest.main(["--help"])
+
+    assert raised.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "0 ends the run at once and is not unlimited" in help_text
+    assert "999999999" in help_text
+
+
 def test_resumed_claude_session_cost_is_not_counted_twice() -> None:
     # Claude Code's total_cost_usd after --resume includes the session's
     # earlier spend; num_turns counts the resumed process only.
