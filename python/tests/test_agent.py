@@ -2394,9 +2394,11 @@ def test_a_placed_drill_or_inserter_says_where_its_output_goes(world: World) -> 
         ("electric-mining-drill", 1),
         ("stone-furnace", 1),
         ("small-electric-pole", 1),
-        ("inserter", 2),
+        ("inserter", 3),
         ("wooden-chest", 1),
         ("transport-belt", 1),
+        ("assembling-machine-1", 1),
+        ("pumpjack", 1),
     ]:
         give(world, item, n)
 
@@ -2430,6 +2432,20 @@ def test_a_placed_drill_or_inserter_says_where_its_output_goes(world: World) -> 
     assert linked["picks_from"] == {"name": "wooden-chest", "position": {"x": 3.5, "y": 4.5}}
     assert linked["drops_into"] == {"name": "transport-belt", "position": {"x": 3.5, "y": 6.5}}
     assert "warnings" not in linked
+
+    # An assembler without a recipe has no slots yet, but the engine still
+    # feeds it once a recipe is set.
+    place("assembling-machine-1", -6.5, 9.5)
+    feeding = place("inserter", -6.5, 7.5)
+    assert feeding["drops_into"] == {
+        "name": "assembling-machine-1",
+        "position": {"x": -6.5, "y": 9.5},
+    }
+    # A pumpjack's oil leaves through its pipes, never onto the ground.
+    put(world, "crude-oil", 7.5, -6.5, ", amount=300000")
+    pumpjack = place("pumpjack", 7.5, -6.5)
+    assert "drops_at" not in pumpjack
+    assert "warnings" not in pumpjack
 
 
 def items_in(world: World, entity: str, x: float, y: float, inventory: str) -> int:

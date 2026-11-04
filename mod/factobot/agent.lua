@@ -1312,8 +1312,9 @@ local function has_inventory(entity)
   return false
 end
 
--- A belt, or a building with an inventory, of the entity's force whose
--- selection box holds a point, other than the entity itself.
+-- A belt, a crafter (whose slots appear only once it has a recipe), or a
+-- building with an inventory, of the entity's force whose selection box
+-- holds a point, other than the entity itself.
 local function building_at(entity, at)
   for _, other in pairs(entity.surface.find_entities_filtered({ position = at, radius = 2 })) do
     local box = other.selection_box
@@ -1321,7 +1322,7 @@ local function building_at(entity, at)
       other ~= entity
       and other.force == entity.force
       and other.type ~= "character"
-      and (BELTS[other.type] or has_inventory(other))
+      and (BELTS[other.type] or CRAFTERS[other.type] or has_inventory(other))
       and at.x >= box.left_top.x
       and at.x <= box.right_bottom.x
       and at.y >= box.left_top.y
@@ -1597,7 +1598,11 @@ local function entity_view(entity, status)
   if entity.type == "electric-pole" or entity.prototype.electric_energy_source_prototype then
     view.power = network_power(entity)
   end
-  if entity.type == "mining-drill" or entity.type == "inserter" then
+  -- A pumpjack mines `basic-fluid` (crude oil) and its output leaves
+  -- through its pipes; its `vector_to_place_result` is {0, 0} (probed).
+  local fluid_drill = entity.type == "mining-drill"
+    and entity.prototype.resource_categories["basic-fluid"]
+  if entity.type == "inserter" or (entity.type == "mining-drill" and not fluid_drill) then
     local target = drop_target(entity)
     if target then
       view.drops_into = { name = target.name, position = point(target.position) }
