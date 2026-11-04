@@ -13,6 +13,19 @@ pub const PROTOCOL_VERSION: u32 = 3;
 /// data. The daemon's call log keeps its length in place of the data.
 pub const PNG_FIELD: &str = "png_base64";
 
+/// Longest `timeout`, in seconds, that the `wait` method accepts.
+pub const WAIT_MAX_S: f64 = 600.0;
+
+/// The `bad_request` error for a `wait` timeout outside 0 to `WAIT_MAX_S`
+/// seconds. `fac` checks it before starting a job it would wait on, so an
+/// over-long `--wait` is refused before the job takes anything.
+pub fn wait_timeout_error(timeout: f64) -> Option<ErrorBody> {
+    (!(0.0..=WAIT_MAX_S).contains(&timeout)).then(|| ErrorBody {
+        code: ErrorCode::BadRequest,
+        message: format!("timeout must be 0 to {WAIT_MAX_S} seconds"),
+    })
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Request {
     pub v: u32,
