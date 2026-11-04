@@ -2964,7 +2964,7 @@ def test_a_placed_drill_or_inserter_says_where_its_output_goes(world: World) -> 
             put(world, "iron-ore", x + 0.5, y + 0.5, ", amount=1000")
     for item, n in [
         ("burner-mining-drill", 2),
-        ("electric-mining-drill", 1),
+        ("electric-mining-drill", 3),
         ("stone-furnace", 1),
         ("small-electric-pole", 1),
         ("inserter", 3),
@@ -2993,6 +2993,18 @@ def test_a_placed_drill_or_inserter_says_where_its_output_goes(world: World) -> 
     assert "drops_into" not in beside_pole
     assert "lands on the ground" in beside_pole["warnings"][0]
     assert beside_pole["rates"] == {"products": [{"name": "iron-ore", "per_s": 0.5}]}
+    # A drill's module slots take no ore: a drill facing another one gets the
+    # warning, not a drop target.
+    for x in range(5, 10):
+        for y in range(-1, 2):
+            put(world, "iron-ore", x + 0.5, y + 0.5, ", amount=1000")
+    place("electric-mining-drill", 7.5, 0.5, "east")
+    facing_drill = place("electric-mining-drill", 4.5, 0.5, "east")
+    assert "drops_into" not in facing_drill
+    assert "lands on the ground" in facing_drill["warnings"][0]
+    inspected = world.agent.call("inspect", {"x": 4.5, "y": 0.5})
+    assert "drops_into" not in inspected
+    assert "drops_at" in inspected
 
     lone = place("inserter", -3.5, 5.5)
     assert lone["picks_at"] == {"x": -3.5, "y": 4.5}

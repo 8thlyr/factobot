@@ -1332,12 +1332,16 @@ local function belt_lanes(entity)
   return { left = item_list(left), right = item_list(right) }
 end
 
--- Whether an entity has an inventory at all. `get_max_inventory_index` is
--- 8 for an electric pole, which has none (probed on 2.1.24).
+-- Whether an entity has an inventory that takes items, module slots aside:
+-- a drill's or beacon's modules take no ore, so one facing it drops on the
+-- ground. `get_max_inventory_index` is 8 for an electric pole, which has
+-- none (probed on 2.1.24).
 local function has_inventory(entity)
+  local modules = entity.get_module_inventory()
+  local module_index = modules and modules.index
   for index = 1, entity.get_max_inventory_index() do
     local inventory = entity.get_inventory(index --[[@as defines.inventory]])
-    if inventory and #inventory > 0 then
+    if inventory and #inventory > 0 and inventory.index ~= module_index then
       return true
     end
   end
