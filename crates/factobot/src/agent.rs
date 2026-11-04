@@ -52,7 +52,9 @@ pub enum Command {
     /// With --problems, only your machines that aren't working (stalled,
     /// unpowered, unplugged, short of ingredients, output full, no recipe,
     /// ...) within 32 tiles, nearest first, and how many machines it looked
-    /// at: walk along a big block with it to find what holds it up.
+    /// at: walk along a big block with it to find what holds it up. An
+    /// inserter waiting for items or room doesn't count: the machine it
+    /// waits on shows the problem.
     #[command(
         after_help = "Examples:\n  fac observe\n  fac observe --radius 24\n  fac observe --problems              # stalled machines within 32 tiles\n  fac observe --problems --radius 12\n\nFor just your items, `fac inventory` is shorter."
     )]

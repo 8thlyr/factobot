@@ -3478,8 +3478,13 @@ for name in pairs(MACHINES) do
 end
 table.sort(MACHINE_TYPES)
 
--- Statuses of a machine doing what it is there for.
+-- Statuses of a machine doing what it is there for. An inserter also
+-- waits between swings in a block that works, for the machine it takes
+-- from to finish or the one it feeds to use up what it holds; when the
+-- block is held up, that machine shows it.
 local FINE = { working = true, normal = true }
+local INSERTER_WAITING =
+  { waiting_for_source_items = true, waiting_for_space_in_destination = true }
 
 -- Only the agent's machines within the radius that aren't working, nearest
 -- first, so stalled machines in a big block aren't cut off behind the
@@ -3496,7 +3501,7 @@ local function problems(character, radius)
   local stalled = {}
   for _, entity in pairs(found) do
     local status = status_name(entity)
-    if not FINE[status] then
+    if not FINE[status] and not (entity.type == "inserter" and INSERTER_WAITING[status]) then
       stalled[#stalled + 1] = {
         name = entity.name,
         type = entity.type,

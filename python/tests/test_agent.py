@@ -3064,6 +3064,27 @@ def test_observe_problems_finds_stalled_machines_past_the_nearest_50(world: Worl
     assert world.agent.call("observe", {"problems": True, "radius": 12})["entities"] == []
     assert cli(world, "observe", "--problems")["result"]["entities"] == [stalled]
 
+    # Inserters waiting between swings in a working block are not problems:
+    # one with nothing to take, one whose chest is full. The machines at
+    # either end show what holds the block up.
+    for x, plates in ((-8.5, 0), (-10.5, 1600)):
+        put(world, "wooden-chest", x, -9.5)
+        put(world, "wooden-chest", x, -7.5)
+        put(world, "burner-inserter", x, -8.5)
+        fuel(world, "burner-inserter", x, -8.5)
+        if plates:
+            world.lua(
+                "local s = game.surfaces[1] "
+                f"for _, y in pairs({{-9.5, -7.5}}) do s.find_entity('wooden-chest', {{{x}, y}})"
+                f".insert{{name = 'iron-plate', count = {plates}}} end"
+            )
+    world.run_ticks(60)
+    statuses = {world.agent.call("inspect", {"x": x, "y": -8.5})["status"] for x in (-8.5, -10.5)}
+    assert statuses == {"waiting_for_source_items", "waiting_for_space_in_destination"}
+    waiting = world.agent.call("observe", {"problems": True})
+    assert waiting["machines"] == 4
+    assert waiting["entities"] == [stalled]
+
     # 55 unpowered inserters nearer still: the nearest 50 problems show.
     for x in range(-5, 6):
         for y in range(10, 15):
