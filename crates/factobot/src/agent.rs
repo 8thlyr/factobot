@@ -287,10 +287,11 @@ pub enum Command {
     /// if it is full. A locked recipe's error names the technology, as
     /// `fac craft` does. If this machine can't make the recipe, the error
     /// names the crafting category (`chemistry` for plastic and sulfur,
-    /// `oil-processing` for basic and advanced oil processing). Then
-    /// `fac inspect`: `fluid_ingredient_shortage` means a pipe is missing
-    /// from that recipe's fluid port, and `pipes_to` lists the pipes that
-    /// did join.
+    /// `oil-processing` for basic and advanced oil processing). After the
+    /// recipe is set, `fac inspect` the machine: `fluid_ingredient_shortage`
+    /// means no fluid reaches an input, because a pipe is missing from that
+    /// recipe's fluid port or nothing flows through it, and `pipes_to` lists
+    /// the pipes that did join.
     #[command(
         after_help = "Examples:\n  fac recipe 10.5,4.5 iron-gear-wheel\n  fac recipe 0.5,0.5 basic-oil-processing   # an oil refinery\n  fac recipe 4.5,-6.5 plastic-bar           # a chemical plant\n  fac recipe 8.5,4.5 advanced-circuit       # an assembling machine\n  fac recipe 8.5,6.5 chemical-science-pack"
     )]
@@ -310,9 +311,11 @@ pub enum Command {
     /// current one included; if the technology and its missing prerequisites
     /// don't all fit, nothing is queued and the message gives the slots
     /// needed. Labs need power and science packs. Some early technologies
-    /// instead unlock when you craft or mine something; if the technology is
-    /// one, or a missing prerequisite is one, nothing is queued and the
-    /// message names what to craft or mine. Chemical science
+    /// instead unlock when you craft, make or mine something; if the
+    /// technology is one, or a missing prerequisite is one, nothing is queued
+    /// and the message names the action, such as `craft 1 lab`, `make 10
+    /// copper-plate in a machine (smelting)` or `extract crude-oil with a
+    /// pumpjack`. Chemical science
     /// (`chemical-science-pack`) needs `advanced-circuit` and
     /// `sulfur-processing`, which need oil. `oil-processing` unlocks when a
     /// pumpjack extracts crude oil, not in labs; until then queueing
