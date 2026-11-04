@@ -604,6 +604,20 @@ def test_crafts_the_rules_forbid_are_rejected(world: World, recipe: str, reason:
     assert world.agent.call("jobs")["running"] == []
 
 
+def test_a_locked_recipe_does_not_name_a_technology_turned_off_at_runtime(world: World) -> None:
+    assert "research plastics" in rejected(world, "craft", {"recipe": "plastic-bar"})
+    world.lua('game.forces.player.technologies["plastics"].enabled = false')
+
+    assert rejected(world, "craft", {"recipe": "plastic-bar"}) == (
+        "rejected: plastic-bar is not unlocked yet"
+    )
+
+
+def test_a_locked_recipe_no_technology_unlocks_names_none(world: World) -> None:
+    # No technology unlocks the hidden loader recipe.
+    assert rejected(world, "craft", {"recipe": "loader"}) == "rejected: loader is not unlocked yet"
+
+
 def test_water_shows_on_the_map_and_up_close(world: World) -> None:
     world.lua(
         "local t = {} for x = 6, 9 do for y = 0, 3 do "
@@ -2232,6 +2246,18 @@ def test_research_blocks_on_a_prerequisite_unlocked_by_a_trigger(world: World) -
 
     assert "plastics needs oil-processing, which is not researched in labs" in message
     assert "unlocks when you extract crude-oil with a pumpjack" in message
+    assert world.agent.call("research")["queue"] == []
+
+
+def test_a_trigger_on_ore_the_character_cannot_mine_names_the_drill(world: World) -> None:
+    # Uranium ore needs sulfuric acid, so a hand cannot mine it; only a
+    # drill with a fluid input can.
+    message = rejected(world, "research", {"tech": "uranium-processing"})
+
+    assert message == (
+        "rejected: uranium-processing is not researched in labs; "
+        "it unlocks when you extract uranium-ore with an electric-mining-drill"
+    )
     assert world.agent.call("research")["queue"] == []
 
 

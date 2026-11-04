@@ -2862,24 +2862,24 @@ local function trigger_text(trigger)
   return trigger.type
 end
 
--- Technologies that unlock each recipe, from prototype effects. Built once:
--- prototypes don't change during a game. Enabled technologies only, so a
--- technology the scenario turns off is not named (decision 66).
+-- Technologies whose effects unlock each recipe, from prototypes. Built once:
+-- prototypes don't change during a game.
 local recipe_technologies
-local function technologies_unlocking(recipe_name)
+-- The technologies that unlock a recipe for a force. Enabled ones only, read
+-- from the force each call, so a technology the scenario turns off at runtime
+-- is not named (decision 66).
+local function technologies_unlocking(force, recipe_name)
   if not recipe_technologies then
     recipe_technologies = {}
     for _, tech in pairs(prototypes.technology) do
-      if tech.enabled then
-        for _, effect in pairs(tech.effects) do
-          if effect.type == "unlock-recipe" and effect.recipe then
-            local list = recipe_technologies[effect.recipe]
-            if not list then
-              list = {}
-              recipe_technologies[effect.recipe] = list
-            end
-            list[#list + 1] = tech.name
+      for _, effect in pairs(tech.effects) do
+        if effect.type == "unlock-recipe" and effect.recipe then
+          local list = recipe_technologies[effect.recipe]
+          if not list then
+            list = {}
+            recipe_technologies[effect.recipe] = list
           end
+          list[#list + 1] = tech.name
         end
       end
     end
@@ -2887,13 +2887,19 @@ local function technologies_unlocking(recipe_name)
       table.sort(list)
     end
   end
-  return recipe_technologies[recipe_name] or {}
+  local enabled = {}
+  for _, name in ipairs(recipe_technologies[recipe_name] or {}) do
+    if force.technologies[name].enabled then
+      enabled[#enabled + 1] = name
+    end
+  end
+  return enabled
 end
 
 -- A locked recipe names the technology a player would see on it, and a
 -- trigger technology's action (oil-processing when a pumpjack extracts crude).
-local function locked_recipe_message(recipe_name)
-  local techs = technologies_unlocking(recipe_name)
+local function locked_recipe_message(force, recipe_name)
+  local techs = technologies_unlocking(force, recipe_name)
   if #techs == 0 then
     return recipe_name .. " is not unlocked yet"
   end
@@ -2934,14 +2940,14 @@ local function set_recipe(params)
   end
   ---@cast prototype LuaRecipePrototype
   if not character.force.recipes[name].enabled then
-    reject(locked_recipe_message(name))
+    reject(locked_recipe_message(character.force, name))
   end
   -- The game takes a recipe the machine can't make without an error and
   -- leaves it with none (probed), so the mod checks the categories.
-  local machine_categories = entity.prototype.crafting_categories or {}
+  local entity_categories = entity.prototype.crafting_categories or {}
   local fits = false
   for _, category in pairs(prototype.categories) do
-    fits = fits or machine_categories[category] ~= nil
+    fits = fits or entity_categories[category] ~= nil
   end
   if not fits or prototype.hidden then
     reject(
@@ -3335,7 +3341,7 @@ local function craft(params)
   ---@cast prototype LuaRecipePrototype
   local recipe = character.force.recipes[params.recipe]
   if not recipe.enabled then
-    reject(locked_recipe_message(params.recipe))
+    reject(locked_recipe_message(character.force, params.recipe))
   end
   local by_hand = false
   for _, category in pairs(prototype.categories) do
