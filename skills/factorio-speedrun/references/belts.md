@@ -147,14 +147,12 @@ Mine it and put it on the south side. Such a belt serves a row of machines that 
 A belt pointing into the side of an underground entrance lets through only the lane over the half of the entrance's tile that is belt; the lane over the tunnel half stays on the feeder (`blocked_lane`). So a splitter's two outputs, each sideloaded into an entrance from opposite sides, give one belt of each lane's item. Here a belt with copper on its left lane and iron on its right is split into a copper belt (north) and an iron belt (south).
 
 ```
-              [U>]  .  .  [U>] > > >     copper only, y -1.5
-               ^                         (iron backs up here)
-               ^   north output turns north, y 0.5
-  > > > [S] <
-  > > > [S] <
-               v   south output turns south, y 1.5
-               v                         (copper backs up here)
-              [U>]  .  .  [U>] > > >     iron only, y 3.5
+                        [U>] .   .  [U>] >   >   >   >    y -1.5: copper only
+                         ^                                y -0.5: sideloads the entrance (iron backs up here)
+ >   >   >   >   >  [S]  ^                                y 0.5: north output turns north
+                    [S]  v                                y 1.5: south output turns south
+                         v                                y 2.5: sideloads the entrance (copper backs up here)
+                        [U>] .   .  [U>] >   >   >   >    y 3.5: iron only
 ```
 
 ```sh
