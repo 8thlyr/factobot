@@ -577,14 +577,17 @@ def test_crafts_lost_with_the_body_end_and_later_crafts_still_finish(
         ("iron-plate", "needs a machine"),
         ("iron-gear-wheel", "can hand-craft 0"),
         ("pumpjack", "research oil-gathering"),
-        ("oil-refinery", "oil-processing unlocks it when you mine crude-oil"),
-        ("chemical-plant", "oil-processing unlocks it when you mine crude-oil"),
+        ("oil-refinery", "oil-processing unlocks it when you extract crude-oil with a pumpjack"),
+        ("chemical-plant", "oil-processing unlocks it when you extract crude-oil with a pumpjack"),
         ("plastic-bar", "research plastics"),
         ("sulfur", "research sulfur-processing"),
         ("advanced-circuit", "research advanced-circuit"),
         ("engine-unit", "research engine"),
         ("chemical-science-pack", "research chemical-science-pack"),
-        ("basic-oil-processing", "oil-processing unlocks it when you mine crude-oil"),
+        (
+            "basic-oil-processing",
+            "oil-processing unlocks it when you extract crude-oil with a pumpjack",
+        ),
     ],
 )
 def test_crafts_the_rules_forbid_are_rejected(world: World, recipe: str, reason: str) -> None:
@@ -1774,7 +1777,7 @@ def test_research_blocks_on_a_prerequisite_unlocked_by_a_trigger(world: World) -
     message = rejected(world, "research", {"tech": "plastics"})
 
     assert "plastics needs oil-processing, which is not researched in labs" in message
-    assert "unlocks when you mine crude-oil" in message
+    assert "unlocks when you extract crude-oil with a pumpjack" in message
     assert world.agent.call("research")["queue"] == []
 
 
@@ -1824,7 +1827,7 @@ def test_oil_machines_take_oil_recipes_and_fluids_are_not_items(world: World) ->
     def at(entity: dict[str, Any]) -> dict[str, float]:
         return {"x": entity["position"]["x"], "y": entity["position"]["y"]}
 
-    assert "oil-processing unlocks it when you mine crude-oil" in rejected(
+    assert "oil-processing unlocks it when you extract crude-oil with a pumpjack" in rejected(
         world, "set_recipe", {**at(refinery), "recipe": "basic-oil-processing"}
     )
     assert "research plastics" in rejected(

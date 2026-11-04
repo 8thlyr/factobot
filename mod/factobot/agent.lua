@@ -2217,7 +2217,34 @@ local function inspect(params)
   return view
 end
 
--- What unlocks a technology that labs don't research, in words.
+-- The drills that extract a resource the character can't mine by hand
+-- (crude-oil: pumpjack), or nil when a player mines it by hand.
+local function extracting_drills(resource_name)
+  local resource = prototypes.entity[resource_name]
+  if not resource or resource.type ~= "resource" then
+    return nil
+  end
+  local category = resource.resource_category
+  local fluid = resource.mineable_properties.required_fluid
+  local hand = prototypes.entity["character"].resource_categories or {}
+  if hand[category] and not fluid then
+    return nil
+  end
+  local drills = {}
+  for name, drill in
+    pairs(prototypes.get_entity_filtered({ { filter = "type", type = "mining-drill" } }))
+  do
+    if drill.resource_categories[category] and (not fluid or #drill.fluidbox_prototypes > 0) then
+      drills[#drills + 1] = name
+    end
+  end
+  table.sort(drills)
+  return drills
+end
+
+-- What unlocks a technology that labs don't research, in words. A resource
+-- the character can't mine by hand names the drill instead (decision 65:
+-- oil-processing fires when a pumpjack extracts crude).
 local function trigger_text(trigger)
   if trigger.type == "craft-item" then
     local item = trigger.item
@@ -2227,7 +2254,20 @@ local function trigger_text(trigger)
       type(item) == "table" and item.name or item
     )
   elseif trigger.type == "mine-entity" then
-    return "mine " .. table.concat(trigger.entities or {}, " or ")
+    local actions = {}
+    for _, entity in ipairs(trigger.entities or {}) do
+      local drills = extracting_drills(entity)
+      if drills and #drills > 0 then
+        local named = {}
+        for i, drill in ipairs(drills) do
+          named[i] = (drill:match("^[aeiou]") and "an " or "a ") .. drill
+        end
+        actions[#actions + 1] = "extract " .. entity .. " with " .. table.concat(named, " or ")
+      else
+        actions[#actions + 1] = "mine " .. entity
+      end
+    end
+    return table.concat(actions, " or ")
   end
   return trigger.type
 end
