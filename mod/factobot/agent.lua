@@ -111,6 +111,11 @@ local function body()
   return character
 end
 
+-- Where the body stands: the centre of the agent's screenshots (decision 65).
+function M.body_position()
+  return body().position
+end
+
 -- Mark chunks between two chunk positions as explored: the agent's map
 -- queries see them. The headless server builds no chart of its own when no
 -- client is connected (probed: `force.chart` leaves `is_chunk_charted`

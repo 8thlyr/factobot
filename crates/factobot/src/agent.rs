@@ -5,6 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use anyhow::Context as _;
+use base64::Engine as _;
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 
@@ -352,6 +354,32 @@ pub enum Command {
         #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
         at: (f64, f64),
     },
+    /// Take a screenshot of what your screen shows: the game view centred
+    /// on you, 1920x1080 pixels, with alt-mode info on, lit as the game is
+    /// at that moment (darker at night). Over a machine it shows the
+    /// warning a player sees: a yellow plug when it is in no pole's supply
+    /// area or its poles have no generator, a red lightning bolt when its
+    /// network has too little power, a red fuel icon when it has no fuel;
+    /// and in alt mode the recipe an assembler makes, the items on belts,
+    /// and where pipes and belts end or fail to join. It writes a PNG and
+    /// prints its `path`; look at it with your own image viewer or file
+    /// reading tool. The result also gives the `tick`, the `zoom`, the
+    /// `center` (where you stand) and the `area` of map tiles it covers
+    /// (`left_top`, `right_bottom`). Needs a world started with a camera;
+    /// without one it fails as `unavailable`.
+    #[command(
+        after_help = "Examples:\n  fac screenshot                     # screenshot-<tick>.png in this directory\n  fac screenshot -o base.png         # replaces base.png\n  fac screenshot --zoom 0.5          # zoomed out: 120x68 tiles\n  fac screenshot --zoom 2            # zoomed in: 30x17 tiles\n\nZoom 1 shows 60x34 tiles around you. You can zoom from 0.5 (furthest) to 3\n(closest)."
+    )]
+    Screenshot {
+        /// Where to write the PNG [default: a new screenshot-<tick>.png in the
+        /// current directory].
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Zoom, from 0.5 (furthest out) to 3 (closest in); 1 is the game's
+        /// default.
+        #[arg(long, value_parser = parse_finite)]
+        zoom: Option<f64>,
+    },
 }
 
 #[derive(clap::Args)]
@@ -484,6 +512,7 @@ pub async fn run(cli: Cli) -> ExitCode {
         Command::Launch { at: (x, y) } => {
             agent_call(&cli.socket, "launch", json!({ "x": x, "y": y })).await
         }
+        Command::Screenshot { output, zoom } => screenshot(&cli.socket, output, zoom).await,
     }
 }
 
@@ -513,6 +542,87 @@ async fn job_call(socket: &Path, method: &str, params: Value, wait: Option<f64>)
         Some(id) => agent_call(socket, "wait", json!({ "id": id, "timeout": timeout })).await,
         None => print_response(started),
     }
+}
+
+/// Ask the daemon for what the agent's screen shows and write the PNG it
+/// sends back: to `output`, else to a new `screenshot-<tick>.png` in the
+/// current directory. Prints the result with the file's `path` in place of
+/// the image data.
+async fn screenshot(socket: &Path, output: Option<PathBuf>, zoom: Option<f64>) -> ExitCode {
+    let response = match client::call(socket, "screen", json!({ "zoom": zoom })).await {
+        Ok(response) => response,
+        failed @ Err(_) => return print_response(failed),
+    };
+    let id = response.id;
+    let mut result = match response.result {
+        Some(Value::Object(result)) if response.ok => result,
+        _ => return print_response(Ok(response)),
+    };
+    let failure =
+        |code, message: String| print_response(Ok(protocol::Response::err(id, code, message)));
+    let png = match result
+        .remove(protocol::PNG_FIELD)
+        .as_ref()
+        .and_then(Value::as_str)
+        .map(|data| base64::engine::general_purpose::STANDARD.decode(data))
+    {
+        Some(Ok(png)) => png,
+        _ => {
+            return failure(
+                protocol::ErrorCode::GameError,
+                "the daemon sent no PNG data".into(),
+            );
+        }
+    };
+    let tick = result.get("tick").and_then(Value::as_u64).unwrap_or(0);
+    match write_png(output, tick, &png) {
+        Ok(path) => {
+            result.insert("path".into(), json!(path));
+            print_response(Ok(protocol::Response::ok(id, Value::Object(result))))
+        }
+        Err(err) => failure(protocol::ErrorCode::BadRequest, format!("{err:#}")),
+    }
+}
+
+/// Write `png` to `output`, replacing it, or to the first of
+/// `screenshot-<tick>.png`, `screenshot-<tick>-2.png`, ... that doesn't
+/// exist yet. Returns the absolute path.
+fn write_png(output: Option<PathBuf>, tick: u64, png: &[u8]) -> anyhow::Result<PathBuf> {
+    use std::io::Write as _;
+
+    let path = match output {
+        Some(path) => {
+            std::fs::write(&path, png).with_context(|| format!("writing {}", path.display()))?;
+            path
+        }
+        None => {
+            let mut n = 1;
+            loop {
+                let path = PathBuf::from(if n == 1 {
+                    format!("screenshot-{tick}.png")
+                } else {
+                    format!("screenshot-{tick}-{n}.png")
+                });
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                {
+                    Ok(mut file) => {
+                        file.write_all(png)
+                            .with_context(|| format!("writing {}", path.display()))?;
+                        break path;
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+                    Err(err) => {
+                        return Err(anyhow::Error::from(err)
+                            .context(format!("creating {}", path.display())));
+                    }
+                }
+            }
+        }
+    };
+    Ok(std::path::absolute(&path).unwrap_or(path))
 }
 
 pub async fn agent_call(socket: &Path, method: &str, params: Value) -> ExitCode {

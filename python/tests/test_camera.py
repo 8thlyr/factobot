@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import json
+import math
 import os
 import struct
 import subprocess
@@ -10,8 +12,11 @@ import time
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
-from factobot.harness import World, start_world
+from factobot import sandbox
+from factobot.client import FactobotError
+from factobot.harness import World, find_agent_fac, start_world
 
 pytestmark = pytest.mark.live
 
@@ -44,6 +49,142 @@ def test_camera_renders_the_map_without_joining_it(tmp_path: Path) -> None:
         # A real render is mostly varied terrain and sprites, never a blank
         # frame: the compressed image of a flat colour is a few hundred bytes.
         assert shot.stat().st_size > 50_000
+
+
+SCREEN = (1920, 1080)
+TILE_PX = 32  # at zoom 1
+
+
+def warning_yellow(image: Image.Image, box: tuple[float, float, float, float]) -> int:
+    """Pixels in `box` of the yellow of a warning icon (the unplugged plug),
+    whatever the daylight: no blue, green about 0.78 of red."""
+    left, top, right, bottom = (round(edge) for edge in box)
+    data = image.crop((left, top, right, bottom)).convert("RGB").tobytes()
+    return sum(
+        1
+        for r, g, b in zip(data[0::3], data[1::3], data[2::3], strict=True)
+        if b < 25 and r > 120 and abs(g - 0.78 * r) < 0.1 * r
+    )
+
+
+def fac_in_sandbox(world: World, home: Path, script: str) -> list[dict[str, object]]:
+    """Run `fac` commands as a playtest agent does, in its sandbox; one result per line."""
+    (home / "work").mkdir(parents=True, exist_ok=True)
+    with sandbox.start(
+        ["/bin/sh", "-c", script],
+        env=sandbox.base_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        home=home,
+        socket_dir=world.agent_socket.parent,
+        fac=find_agent_fac(),
+        binaries={},
+    ) as process:
+        stdout, stderr = process.communicate(timeout=180)
+    assert process.returncode == 0, stdout.decode() + stderr.decode()
+    return [json.loads(line) for line in stdout.decode().splitlines()]
+
+
+def test_fac_screenshot_shows_the_agents_screen(tmp_path: Path) -> None:
+    with start_world(seed=5, camera=True) as world:
+        world.pause()
+        here = world.agent.call("observe", {"radius": 1})["position"]
+        world.lua(f"storage.agent.character.teleport{{{here['x'] + 0.3}, {here['y'] - 0.6}}}")
+        body = world.lua("storage.agent.character.position")
+        # An assembler in no pole's supply area, up and to the left of the agent.
+        machine = (math.floor(body["x"]) - 19.5, math.floor(body["y"]) - 9.5)
+        world.lua(
+            'local a = game.surfaces[1].create_entity{name="assembling-machine-1", '
+            f'position={{{machine[0]}, {machine[1]}}}, force="player"}}; '
+            'a.set_recipe("iron-gear-wheel")'
+        )
+        tick = world.run_ticks(2)
+
+        # As a playtest agent runs it: the agent's `fac` in the sandbox,
+        # writing into its working directory.
+        home = tmp_path / "home"
+        first, second = fac_in_sandbox(world, home, "fac screenshot && fac screenshot")
+        shot = first["result"]
+        assert isinstance(shot, dict)
+        assert shot["path"] == f"/home/agent/work/screenshot-{tick}.png"
+        # A second shot on the same tick goes to a new file.
+        assert second["result"] == {**shot, "path": f"/home/agent/work/screenshot-{tick}-2.png"}
+        assert (shot["tick"], shot["width"], shot["height"], shot["zoom"]) == (tick, *SCREEN, 1)
+        center = {"x": round(body["x"], 2), "y": round(body["y"], 2)}
+        assert shot["center"] == center
+        half = (SCREEN[0] / TILE_PX / 2, SCREEN[1] / TILE_PX / 2)  # 30 x 16.875 tiles
+        assert shot["area"] == {
+            "left_top": {
+                "x": pytest.approx(body["x"] - half[0], abs=0.01),
+                "y": pytest.approx(body["y"] - half[1], abs=0.01),
+            },
+            "right_bottom": {
+                "x": pytest.approx(body["x"] + half[0], abs=0.01),
+                "y": pytest.approx(body["y"] + half[1], abs=0.01),
+            },
+        }
+        image = Image.open(home / "work" / f"screenshot-{tick}.png")
+        assert image.size == SCREEN
+
+        # The image is centred on the body: the machine's 3x3 tiles are where
+        # its offset from the body puts them, with the plug icon a player sees
+        # over an unplugged machine.
+        x = SCREEN[0] / 2 + (machine[0] - body["x"]) * TILE_PX
+        y = SCREEN[1] / 2 + (machine[1] - body["y"]) * TILE_PX
+        box = (x - 1.5 * TILE_PX, y - 1.5 * TILE_PX, x + 1.5 * TILE_PX, y + 1.5 * TILE_PX)
+        assert warning_yellow(image, box) > 150
+
+        # Powered, the same machine shows no warning: the yellow was the icon.
+        world.lua(
+            "local s = game.surfaces[1]; "
+            f's.create_entity{{name="small-electric-pole", position={{{machine[0] + 2}, '
+            f'{machine[1] + 2}}}, force="player"}}; '
+            f'local e = s.create_entity{{name="electric-energy-interface", position={{'
+            f'{machine[0] + 4.5}, {machine[1] + 2.5}}}, force="player"}}; '
+            "e.power_production = 1e6; e.electric_buffer_size = 1e7"
+        )
+        world.run_ticks(60)
+        powered = world.agent.screenshot(tmp_path / "powered.png")
+        assert powered["center"] == center
+        assert warning_yellow(Image.open(tmp_path / "powered.png"), box) < 15
+
+        # A player zooms out as far as the map the body has revealed, and in to 3.
+        far = world.agent.screenshot(tmp_path / "far.png", zoom=0.5)
+        assert far["area"]["right_bottom"]["x"] - far["area"]["left_top"]["x"] == pytest.approx(120)
+        assert Image.open(tmp_path / "far.png").size == SCREEN
+        for zoom in (0.49, 3.01):
+            with pytest.raises(FactobotError) as refused:
+                world.agent.call("screen", {"zoom": zoom})
+            assert refused.value.code == "bad_request"
+            assert "0.5 to 3" in refused.value.message
+
+        # The call log keeps the image's size, not megabytes of it.
+        logged = [
+            call["response"]["result"]
+            for call in world.calls()
+            if call["method"] == "screen" and call["response"]["ok"]
+        ]
+        assert len(logged) == 4
+        for result in logged:
+            assert "png_base64" not in result
+            assert result["png_base64_bytes"] > 1_000_000
+
+
+def test_fac_screenshot_needs_a_camera(tmp_path: Path) -> None:
+    with start_world(seed=5) as world:
+        ran = subprocess.run(
+            [find_agent_fac(), "screenshot"],
+            cwd=tmp_path,
+            env={**os.environ, "FACTOBOT_SOCKET": os.fspath(world.agent_socket)},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    assert ran.returncode != 0
+    error = json.loads(ran.stdout)["error"]
+    assert error["code"] == "unavailable"
+    assert "started with a camera" in error["message"]
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_spectators_do_not_change_the_world() -> None:

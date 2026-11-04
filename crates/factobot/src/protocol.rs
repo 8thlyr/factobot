@@ -9,6 +9,10 @@ use serde_json::Value;
 
 pub const PROTOCOL_VERSION: u32 = 2;
 
+/// The field of a `screen` result that holds the screenshot as base64 PNG
+/// data. The daemon's call log keeps its length in place of the data.
+pub const PNG_FIELD: &str = "png_base64";
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Request {
     pub v: u32,
