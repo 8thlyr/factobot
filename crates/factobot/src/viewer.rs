@@ -395,8 +395,17 @@ fn open_x_display(display: &str) -> Result<(), String> {
     match x_target(display)? {
         XTarget::Local(number) => {
             let path = PathBuf::from(format!("/tmp/.X11-unix/X{number}"));
+            // On Linux, libxcb tries the abstract socket `@/tmp/.X11-unix/XN`
+            // before the file, so a server is reachable even where `/tmp` is
+            // private (a sandbox, a container sharing the host's network).
+            if connect_abstract(&path) {
+                return Ok(());
+            }
             if !path.exists() {
-                return Err(format!("no X11 socket at {}", path.display()));
+                return Err(format!(
+                    "no X11 socket at {} or its abstract name",
+                    path.display()
+                ));
             }
             std::os::unix::net::UnixStream::connect(&path)
                 .map(|_| ())
@@ -424,6 +433,20 @@ fn open_x_display(display: &str) -> Result<(), String> {
             })
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn connect_abstract(path: &Path) -> bool {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixStream};
+    SocketAddr::from_abstract_name(path.as_os_str().as_encoded_bytes())
+        .and_then(|addr| UnixStream::connect_addr(&addr))
+        .is_ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn connect_abstract(_path: &Path) -> bool {
+    false
 }
 
 /// How a client uses the shared sprite atlas cache.
@@ -752,6 +775,28 @@ mod tests {
         let number = number.expect("a free X display number");
         let err = open_x_display(&format!(":{number}")).unwrap_err();
         assert!(err.contains(&format!("/tmp/.X11-unix/X{number}")), "{err}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn abstract_only_local_display_is_usable() {
+        use std::os::linux::net::SocketAddrExt;
+        use std::os::unix::net::{SocketAddr, UnixListener};
+        let Some((number, listener)) = (400..600).rev().find_map(|number: u16| {
+            let path = format!("/tmp/.X11-unix/X{number}");
+            if std::path::Path::new(&path).exists() {
+                return None;
+            }
+            let addr = SocketAddr::from_abstract_name(path.as_bytes()).ok()?;
+            UnixListener::bind_addr(&addr)
+                .ok()
+                .map(|listener| (number, listener))
+        }) else {
+            panic!("no free abstract X socket name");
+        };
+        let result = open_x_display(&format!(":{number}"));
+        drop(listener);
+        assert!(result.is_ok(), "{result:?}");
     }
 
     #[test]
