@@ -79,22 +79,22 @@ enum Command {
         client_dir: PathBuf,
     },
     /// Watch a daemon's game from another machine: open a spectator window
-    /// on this display, joined to the server at HOST. DISPLAY must name a
-    /// display the X server accepts. On jcnuc that is the Hyprland session's
-    /// DISPLAY=:0, and WAYLAND_DISPLAY must be that session's socket, or the
-    /// window cannot attach. The daemon must listen on an address this
-    /// machine reaches (`fac daemon --listen`), and this checkout's mod must
-    /// match the daemon's file for file. HOST is `host` or `host:port` (port
+    /// on this display, joined to SERVER. DISPLAY must name a display the X
+    /// server accepts. On jcnuc that is the Hyprland session's DISPLAY=:0,
+    /// and WAYLAND_DISPLAY must be that session's socket, or the window
+    /// cannot attach. The daemon must listen on an address this machine
+    /// reaches (`fac daemon --listen`), and this checkout's mod must match
+    /// the daemon's file for file. SERVER is `host` or `host:port` (port
     /// 34197 when omitted). A playtest or speedrun prints the one to use on
     /// stderr (`watch with: fac watch <address>:<port>`). `mise run watch`
-    /// reads it from HOST and otherwise uses anvil:34197. Returns when the
-    /// window closes. Harness use only.
+    /// passes its HOST environment variable as SERVER, default anvil.
+    /// Returns when the window closes. Harness use only.
     #[command(
         hide = true,
         after_help = "Examples:\n  fac watch anvil\n  fac watch 100.89.40.47:34198\n  HOST=100.89.40.47:34198 mise run watch\n  fac watch anvil --name factobot-watch-laptop\n\nRun this where DISPLAY is set, such as a terminal on jcnuc's desktop. On jcnuc also set WAYLAND_DISPLAY to the Hyprland socket, or the window cannot attach. A missing DISPLAY fails before Factorio starts."
     )]
     Watch {
-        /// Server as HOST or HOST:PORT (port 34197 by default).
+        /// Server as `host` or `host:port` (port 34197 by default).
         server: String,
         /// Player name; must be unique on the server. It also names this
         /// client's state directory, so it cannot contain a path separator.
