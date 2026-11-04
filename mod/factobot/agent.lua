@@ -1371,7 +1371,7 @@ local function building_at(entity, at)
 end
 
 -- Where a drill or inserter puts its output: the building its drop point
--- is on, or nil when there is none and it would land on the ground. The
+-- is on, or nil when there is none to take it (see `drop_blocker`). The
 -- engine only sets `drop_target` once the machine runs (probed on 2.1.24:
 -- nil for an unpowered or unfuelled one), and then it is the building
 -- whose selection box holds the drop point, so this looks for that.
@@ -1384,6 +1384,33 @@ end
 -- nil until the inserter runs (probed on 2.1.24).
 local function pickup_source(entity)
   return entity.pickup_target or building_at(entity, entity.pickup_position)
+end
+
+-- What keeps a drill's or inserter's output off the ground at a drop point
+-- no building takes it from: a building whose collision box overlaps
+-- where the item would lie, or nil when the ground there is clear. With
+-- one there the engine drops nothing: a powered drill mines once and stops
+-- at `waiting_for_space_in_destination`, and an inserter picks nothing up
+-- (probed on 2.1.24 with a small and a medium pole, a drill, a pipe, a
+-- wall, an inserter and a lamp; on clear ground one item lands, then the
+-- drill or inserter stops with the next).
+local function drop_blocker(entity)
+  local at = entity.drop_position
+  local box = prototypes.entity["item-on-ground"].collision_box
+  for _, other in
+    pairs(entity.surface.find_entities_filtered({
+      area = {
+        { at.x + box.left_top.x, at.y + box.left_top.y },
+        { at.x + box.right_bottom.x, at.y + box.right_bottom.y },
+      },
+      collision_mask = "item",
+    }))
+  do
+    if other ~= entity and other.type ~= "item-entity" then
+      return other
+    end
+  end
+  return nil
 end
 
 -- Lanes -------------------------------------------------------------------------
@@ -2299,15 +2326,26 @@ local function place(params)
     view.enclosed = enclosed_by(character, entity)
   end
   -- What a player sees at once from the arrows of the building's ghost: an
-  -- output that lands on the ground, an inserter with nothing to take from,
-  -- items that would share a belt lane with others.
+  -- output that lands on the ground or has nowhere to go, an inserter with
+  -- nothing to take from, items that would share a belt lane with others.
   local warnings = { mixed_lane_warning(entity, view, character) }
   if view.drops_at then
-    warnings[#warnings + 1] = string.format(
-      "its output lands on the ground at %s, %s: no belt or building is there to take it",
-      view.drops_at.x,
-      view.drops_at.y
-    )
+    local blocker = drop_blocker(entity)
+    if blocker then
+      warnings[#warnings + 1] = string.format(
+        "its output has nowhere to go at %s, %s: the %s there takes no items and leaves no room "
+          .. "on the ground, so it stops without dropping any",
+        view.drops_at.x,
+        view.drops_at.y,
+        blocker.name
+      )
+    else
+      warnings[#warnings + 1] = string.format(
+        "its output lands on the ground at %s, %s: no belt or building is there to take it",
+        view.drops_at.x,
+        view.drops_at.y
+      )
+    end
   end
   if view.picks_at then
     warnings[#warnings + 1] = string.format(

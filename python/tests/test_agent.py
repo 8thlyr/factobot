@@ -3211,24 +3211,52 @@ def test_a_placed_drill_or_inserter_says_where_its_output_goes(world: World) -> 
     fed = place("burner-mining-drill", 0, -3, "east")
     assert fed["drops_into"] == {"name": "stone-furnace", "position": {"x": 2, "y": -3}}
     assert "warnings" not in fed
-    # A pole at the drop point has no inventory: the ore lands on the ground.
+    # A pole at the drop point takes no ore and leaves no room on the
+    # ground: the drill stops without dropping any.
     place("small-electric-pole", 2.5, 2.5)
     beside_pole = place("electric-mining-drill", 0.5, 2.5, "east")
     assert "drops_into" not in beside_pole
-    assert "lands on the ground" in beside_pole["warnings"][0]
+    assert beside_pole["warnings"] == [
+        "its output has nowhere to go at 2.35, 2.5: the small-electric-pole there takes no items"
+        " and leaves no room on the ground, so it stops without dropping any"
+    ]
     assert beside_pole["rates"] == {"products": [{"name": "iron-ore", "per_s": 0.5}]}
     # A drill's module slots take no ore: a drill facing another one gets the
-    # warning, not a drop target.
+    # same warning, not a drop target.
     for x in range(5, 10):
         for y in range(-1, 2):
             put(world, "iron-ore", x + 0.5, y + 0.5, ", amount=1000")
     place("electric-mining-drill", 7.5, 0.5, "east")
     facing_drill = place("electric-mining-drill", 4.5, 0.5, "east")
     assert "drops_into" not in facing_drill
-    assert "lands on the ground" in facing_drill["warnings"][0]
+    assert facing_drill["warnings"] == [
+        "its output has nowhere to go at 6.35, 0.5: the electric-mining-drill there takes no items"
+        " and leaves no room on the ground, so it stops without dropping any"
+    ]
     inspected = world.agent.call("inspect", {"x": 4.5, "y": 0.5})
     assert "drops_into" not in inspected
     assert "drops_at" in inspected
+
+    # Running, the drill facing open ground drops its ore there; the ones
+    # facing the pole and the drill drop none and stop.
+    fuel(world, "burner-mining-drill", -3, -3)
+    put(world, "electric-energy-interface", 5, 4)
+    put(world, "medium-electric-pole", 2.5, 0.5)
+    world.run_ticks(600)
+
+    def ore_on_ground(at: dict[str, float]) -> int:
+        return world.lua(
+            "return #game.surfaces[1].find_entities_filtered{type = 'item-entity', "
+            f"position = {{{at['x']}, {at['y']}}}, radius = 0.5}}"
+        )
+
+    assert ore_on_ground(ground["drops_at"]) == 1
+    for drill in (beside_pole, facing_drill):
+        assert ore_on_ground(drill["drops_at"]) == 0
+        assert (
+            world.agent.call("inspect", drill["position"])["status"]
+            == "waiting_for_space_in_destination"
+        )
 
     lone = place("inserter", -3.5, 5.5)
     assert lone["picks_at"] == {"x": -3.5, "y": 4.5}
