@@ -140,7 +140,7 @@ fac place inserter 5.5,-0.5 --direction north
 # which already carries iron-plate: a lane moves in single file, ...
 ```
 
-Mine it and put it on the south side. Such a belt serves a row of machines that each use both items (copper cable and green circuits, red packs): each inserter takes what its machine needs from either lane. The warning knows what a drill's resources, a chest's contents and a crafter's recipe give, and what lies on the lane now; a furnace that has never smelted and an empty belt tell it nothing, so inspect the lanes again once the line runs.
+Mine it and put it on the south side. Such a belt serves a row of machines that together use both items (copper cable machines feeding green circuits, gear machines feeding red packs): each inserter takes what its machine needs from either lane. The warning knows what a drill's resources, a chest's contents and a crafter's recipe give, and what lies on the lane now; a furnace that has never smelted and an empty belt tell it nothing, so inspect the lanes again once the line runs.
 
 ## Splitting the lanes of a belt (tested)
 
