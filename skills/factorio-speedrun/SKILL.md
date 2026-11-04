@@ -67,6 +67,13 @@ Read opening.md for phases 1 to 4 and endgame.md before phase 8. Research one ba
 - **Check progress** with `fac research` (current technology, progress, queue, what is available and what each leads to) and `fac inspect` on a lab or the silo. `fac research TECH --show` looks a technology up without queueing it, including everything it still `needs` in queueable order.
 - **Re-running is safe.** Placing a building where the same one already stands, facing the same way, answers `already_there` and costs nothing, so after a context reset you can replay a build list.
 
+## Finding stalls and bottlenecks
+
+- **`fac stats` is the production window.** It gives what the factory made and used per minute over the last 1 and 10 minutes. A product at `made_1m: 0` never started or has stopped: blue science sat at 0 for 18 minutes in a test run while its assemblers waited for sulfur. `used_1m` above `made_1m` means something is used faster than it is made, so build more of what makes it. `fac stats chemical-science-pack sulfur plastic-bar` checks one line.
+- **`fac observe --problems` in every big block.** It lists only your machines that aren't working, within 32 tiles, nearest first, so stalled machines aren't cut off behind the 50 nearest things a plain observe shows. A pole fixes `not_plugged_in_electric_network`; generators or boiler fuel fix `no_power`. `missing` on an assembler or furnace names each ingredient it is short of (`have`, `need` for one craft): follow that ingredient's line back to the machine that should make it.
+- **Size lines from rates.** `fac inspect` gives a drill's `rates` (an electric drill mines 0.5 ore/s), an assembler's or furnace's crafts, ingredients and products per second, and a belt's `capacity_per_s` (15 items/s for a yellow belt). One electric drill feeds 1.6 stone furnaces. Each belt run in `fac observe` has a `fill`: near 1 the belt is full and the line needs a second or faster belt; near 0 the machines feeding it fall short.
+- **Read what `place` says.** A machine placed on a powered network shows the status it will have, so a `no_power` there is real: the generators give nothing. `warnings` says when a drill's or inserter's output would land on the ground, or an inserter has nothing to take from; fix it before you walk away.
+
 ## Silo, fish and underground-belt commands
 
 - Fish: `fac mine X,Y --wait` on an entity of type `fish` from `fac observe`, standing within 10 tiles; one fish gives 5 raw fish.

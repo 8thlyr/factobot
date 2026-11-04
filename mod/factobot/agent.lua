@@ -1295,24 +1295,28 @@ local function belt_items(entity)
   return left
 end
 
--- Where a drill or inserter puts its output: the building its drop point
--- is on, or nil when there is none and it would land on the ground. The
--- engine only sets `drop_target` once the machine runs (probed on 2.1.24:
--- nil for an unpowered or unfuelled one), and then it is the building
--- whose selection box holds the drop point, so this looks for that.
-local function drop_target(entity)
-  local target = entity.drop_target
-  if target then
-    return target
+-- Whether an entity has an inventory at all. `get_max_inventory_index` is
+-- 8 for an electric pole, which has none (probed on 2.1.24).
+local function has_inventory(entity)
+  for index = 1, entity.get_max_inventory_index() do
+    local inventory = entity.get_inventory(index --[[@as defines.inventory]])
+    if inventory and #inventory > 0 then
+      return true
+    end
   end
-  local at = entity.drop_position
+  return false
+end
+
+-- A belt, or a building with an inventory, of the entity's force whose
+-- selection box holds a point, other than the entity itself.
+local function building_at(entity, at)
   for _, other in pairs(entity.surface.find_entities_filtered({ position = at, radius = 2 })) do
     local box = other.selection_box
     if
       other ~= entity
       and other.force == entity.force
       and other.type ~= "character"
-      and (BELTS[other.type] or other.get_max_inventory_index() > 0)
+      and (BELTS[other.type] or has_inventory(other))
       and at.x >= box.left_top.x
       and at.x <= box.right_bottom.x
       and at.y >= box.left_top.y
@@ -1322,6 +1326,22 @@ local function drop_target(entity)
     end
   end
   return nil
+end
+
+-- Where a drill or inserter puts its output: the building its drop point
+-- is on, or nil when there is none and it would land on the ground. The
+-- engine only sets `drop_target` once the machine runs (probed on 2.1.24:
+-- nil for an unpowered or unfuelled one), and then it is the building
+-- whose selection box holds the drop point, so this looks for that.
+local function drop_target(entity)
+  return entity.drop_target or building_at(entity, entity.drop_position)
+end
+
+-- Where an inserter takes from: the building its pickup point is on, or nil
+-- when there is none. Like `drop_target`, the engine leaves `pickup_target`
+-- nil until the inserter runs (probed on 2.1.24).
+local function pickup_source(entity)
+  return entity.pickup_target or building_at(entity, entity.pickup_position)
 end
 
 -- What the electric network an entity is on does, as hovering one of its
@@ -1342,26 +1362,204 @@ local function network_power(entity)
   }
 end
 
--- What an entity looks like up close: what it holds, what it is doing and
--- where its output goes.
-local function entity_view(entity)
+-- The recipe a crafting machine works to, as its window shows it: the one
+-- set, or for an idle furnace the one it last smelted; nil without one.
+---@return LuaRecipePrototype?
+local function recipe_of(entity)
+  local recipe = entity.get_recipe()
+  if recipe then
+    return recipe.prototype
+  end
+  local previous = entity.type == "furnace" and entity.previous_recipe
+  if previous then
+    return prototypes.recipe[type(previous.name) == "string" and previous.name or previous.name.name]
+  end
+  return nil
+end
+
+-- Statuses of a crafting machine held up for want of an ingredient. An
+-- assembler that has none of several shows item_ingredient_shortage
+-- (probed on 2.1.24), so the status alone doesn't say what is short.
+local SHORT = {
+  no_ingredients = true,
+  item_ingredient_shortage = true,
+  fluid_ingredient_shortage = true,
+}
+
+-- For a crafting machine held up for ingredients, the ones it has less of
+-- than one craft takes, as the empty slots in its window show: `{name,
+-- have, need}`. Nil for any other machine or status.
+local function missing_ingredients_of(entity, status)
+  if not (SHORT[status] and CRAFTERS[entity.type]) then
+    return nil
+  end
+  local recipe = recipe_of(entity)
+  if not recipe then
+    return nil
+  end
+  local input = entity.get_inventory(defines.inventory.crafter_input)
+  local missing = {}
+  for _, ingredient in pairs(recipe.ingredients) do
+    local have
+    if ingredient.type == "fluid" then
+      have = entity.get_fluid_count(ingredient.name)
+    else
+      have = input and input.get_item_count(ingredient.name) or 0
+    end
+    if have < ingredient.amount then
+      missing[#missing + 1] =
+        { name = ingredient.name, have = round(have), need = ingredient.amount }
+    end
+  end
+  return #missing > 0 and missing or nil
+end
+
+-- Rates to 4 significant digits: a stone furnace makes 0.3125 plates a
+-- second, an assembling machine 2 0.03125 chemical science pack crafts.
+local function per_s(value)
+  if value == 0 then
+    return 0
+  end
+  local scale = 10 ^ (4 - math.ceil(math.log(math.abs(value), 10)))
+  return math.floor(value * scale + 0.5) / scale
+end
+
+-- What one craft or mining cycle yields of a product on average, with the
+-- machine's productivity bonus added to the part productivity applies to.
+local function yield(product, productivity)
+  local amount = product.amount or (product.amount_min + product.amount_max) / 2
+  local shared = product.shared_probability
+  local chance = (product.independent_probability or 1)
+    * (shared and (shared.max - shared.min) or 1)
+  local boosted = math.max(amount - (product.ignored_by_productivity or 0), 0)
+  return (amount + boosted * productivity) * chance
+end
+
+-- What a crafting machine goes through at its crafting speed (modules and
+-- beacons included) while it works at full power.
+local function crafter_rates(entity, recipe)
+  local crafts = entity.crafting_speed / recipe.energy
+  local ingredients, products = {}, {}
+  for _, ingredient in pairs(recipe.ingredients) do
+    ingredients[#ingredients + 1] =
+      { name = ingredient.name, per_s = per_s(ingredient.amount * crafts) }
+  end
+  for _, product in pairs(recipe.products) do
+    products[#products + 1] =
+      { name = product.name, per_s = per_s(yield(product, entity.productivity_bonus) * crafts) }
+  end
+  return { crafts_per_s = per_s(crafts), ingredients = ingredients, products = products }
+end
+
+-- What a mining drill yields while it works at full power: its prototype's
+-- mining speed with the entity's speed bonus (modules, beacons) over the
+-- resource's mining time, times its productivity bonus (research
+-- included). The resource is the one it mines, or before it has run, the
+-- first under it that it can mine. Nil for a fluid such as crude oil,
+-- whose yield depends on the field.
+local function drill_rates(entity)
+  local resource = entity.mining_target
+  if not resource then
+    local categories = entity.prototype.resource_categories or {}
+    for _, found in
+      pairs(entity.surface.find_entities_filtered({ area = entity.mining_area, type = "resource" }))
+    do
+      if categories[found.prototype.resource_category] then
+        resource = found
+        break
+      end
+    end
+  end
+  if not resource then
+    return nil
+  end
+  local mineable = resource.prototype.mineable_properties
+  local cycles = entity.prototype.mining_speed * (1 + entity.speed_bonus) / mineable.mining_time
+  local products = {}
+  for _, product in pairs(mineable.products or {}) do
+    if product.type ~= "item" then
+      return nil
+    end
+    products[#products + 1] =
+      { name = product.name, per_s = per_s(yield(product, entity.productivity_bonus) * cycles) }
+  end
+  return { products = products }
+end
+
+-- Items a lane holds per tile of its length: 4, a quarter tile apart, on
+-- every belt (probed on 2.1.24 by feeding belts until they stopped: 4 per
+-- lane of a straight belt, 5 and 2 on the outer and inner lane of a
+-- curve, whose lanes are 1.15 and 0.41 tiles long).
+local ITEMS_PER_LANE_TILE = 4
+
+-- Items a belt moves per second at most: both lanes full at its speed.
+local function belt_capacity_per_s(prototype)
+  return per_s(prototype.belt_speed * 60 * ITEMS_PER_LANE_TILE * 2)
+end
+
+-- How many items a transport belt holds when both lanes are full.
+local function belt_room(entity)
+  local room = 0
+  for index = 1, entity.get_max_transport_line_index() do
+    local line = entity.get_transport_line(index --[[@as defines.transport_line]])
+    room = room + math.ceil(line.line_length * ITEMS_PER_LANE_TILE - 1e-6)
+  end
+  return room
+end
+
+-- The status a building just placed shows once its network's next electric
+-- update has filled its energy buffer. Until then the engine says
+-- `no_power` (probed on 2.1.24: a drill placed beside a 6.3 MW grid
+-- showed it, and `working` one tick later). When the network's generators
+-- offered no energy in its last update (boilers out of fuel, solar at
+-- night, no generator), the `no_power` is real and stays. Otherwise the
+-- engine's own status is read with the buffer filled to the share of
+-- demand the network last met, then the buffer is put back, in the same
+-- tick (probed: equal to the status one tick later for assemblers,
+-- furnaces, labs and inserters). A drill that hasn't run has no mining
+-- target and reads `waiting_for_space_in_destination` that way, but
+-- always starts mining (probed, even into a full chest), so it is
+-- `working`, or `low_power` on a network short of power.
+local function settled_status(entity)
+  local status = status_name(entity)
+  local network = entity.electric_network
+  if status ~= "no_power" or not network then
+    return status
+  end
+  local flow = network.parent_network.flow_last_tick
+  if flow.maximum_production <= 0 and flow.accumulator_energy <= 0 then
+    return status
+  end
+  local share = flow.maximum_consumption > 0 and math.min(flow.consumption_satisfaction, 1) or 1
+  if entity.type == "mining-drill" then
+    return share < 1 and "low_power" or "working"
+  end
+  local before = entity.energy
+  entity.energy = entity.electric_buffer_size * share
+  status = status_name(entity)
+  entity.energy = before
+  return status
+end
+
+-- What an entity looks like up close: what it holds, what it is doing, what
+-- it goes through, and where its output goes. `status` stands in for the
+-- entity's own when given.
+local function entity_view(entity, status)
+  status = status or status_name(entity)
   local view = {
     name = entity.name,
     type = entity.type,
     position = point(entity.position),
     direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
-    status = status_name(entity),
+    status = status,
     inventories = inventories_of(entity),
   }
   if CRAFTERS[entity.type] then
-    local recipe = entity.get_recipe()
+    local recipe = recipe_of(entity)
     view.recipe = recipe and recipe.name or nil
-    -- An idle furnace has no recipe; it remembers the one it last smelted.
-    local previous = entity.type == "furnace" and entity.previous_recipe
-    if not recipe and previous then
-      view.recipe = type(previous.name) == "string" and previous.name or previous.name.name
-    end
     view.progress = round(entity.crafting_progress)
+    view.missing = missing_ingredients_of(entity, status)
+    view.rates = recipe and crafter_rates(entity, recipe) or nil
   end
   if entity.type == "rocket-silo" then
     -- `parts` counts toward the rocket being built; it is back at 0 once the
@@ -1380,6 +1578,7 @@ local function entity_view(entity)
   if LANED[entity.type] then
     local left, right = lane_contents(entity)
     view.lanes = { left = item_list(left), right = item_list(right) }
+    view.capacity_per_s = belt_capacity_per_s(entity.prototype)
   end
   if entity.burner then
     -- The burning item, with its prototype under `name` (probed on 2.1).
@@ -1388,6 +1587,7 @@ local function entity_view(entity)
   end
   if entity.type == "mining-drill" then
     view.mining = entity.mining_target and entity.mining_target.name or nil
+    view.rates = drill_rates(entity)
   end
   if entity.type == "electric-pole" or entity.prototype.electric_energy_source_prototype then
     view.power = network_power(entity)
@@ -1398,6 +1598,14 @@ local function entity_view(entity)
       view.drops_into = { name = target.name, position = point(target.position) }
     else
       view.drops_at = point(entity.drop_position)
+    end
+  end
+  if entity.type == "inserter" then
+    local source = pickup_source(entity)
+    if source then
+      view.picks_from = { name = source.name, position = point(source.position) }
+    else
+      view.picks_at = point(entity.pickup_position)
     end
   end
   if entity.fluids_count > 0 then
@@ -1702,11 +1910,29 @@ local function place(params)
     reject(problem)
   end
   ---@cast entity LuaEntity
-  local view = entity_view(entity)
+  local view = entity_view(entity, settled_status(entity))
   view.already_there = already or nil
   if not already then
     view.enclosed = enclosed_by(character, entity)
   end
+  -- What a player sees at once from the arrows of the building's ghost: an
+  -- output that lands on the ground, an inserter with nothing to take from.
+  local warnings = {}
+  if view.drops_at then
+    warnings[#warnings + 1] = string.format(
+      "its output lands on the ground at %s, %s: no belt or building is there to take it",
+      view.drops_at.x,
+      view.drops_at.y
+    )
+  end
+  if view.picks_at then
+    warnings[#warnings + 1] = string.format(
+      "it has nothing to take from at %s, %s: no belt or building is there",
+      view.picks_at.x,
+      view.picks_at.y
+    )
+  end
+  view.warnings = #warnings > 0 and warnings or nil
   return view
 end
 
@@ -2002,7 +2228,7 @@ end
 
 -- What a machine is doing, as its status icon and progress bar show: for a
 -- `take` that finds nothing, what it is making and when the next one is
--- done, or the status that holds it up.
+-- done, or the status that holds it up and which ingredients it lacks.
 local function activity(entity)
   local status = status_name(entity)
   if not status then
@@ -2017,6 +2243,15 @@ local function activity(entity)
       product and product.name or recipe.name,
       math.ceil(ticks)
     )
+  end
+  local missing = missing_ingredients_of(entity, status)
+  if missing then
+    local parts = {}
+    for _, short in ipairs(missing) do
+      parts[#parts + 1] =
+        string.format("%s (has %s, one craft takes %s)", short.name, short.have, short.need)
+    end
+    return string.format("; its status is %s: it is short of %s", status, table.concat(parts, ", "))
   end
   return "; its status is " .. status
 end
@@ -2730,6 +2965,92 @@ local function inventory(params)
   return { inventory = items }
 end
 
+-- Production statistics --------------------------------------------------------
+
+-- What the force made and used of an item or fluid on a surface, as the
+-- production window (P) shows it: per minute averaged over the last minute
+-- and the last 10 minutes (a world younger than a window counts nothing
+-- before it began), and in all since the map began. Hand-crafted products
+-- count as made (decision 39), and the engine counts what hand-crafting
+-- uses up (probed on 2.1.24).
+local function flow_entry(statistics, name, fluid)
+  local function per_minute(category, precision)
+    return round(
+      statistics.get_flow_count({ name = name, category = category, precision_index = precision })
+    )
+  end
+  local one, ten = defines.flow_precision_index.one_minute, defines.flow_precision_index.ten_minutes
+  return {
+    name = name,
+    fluid = fluid or nil,
+    made_1m = per_minute("input", one),
+    used_1m = per_minute("output", one),
+    made_10m = per_minute("input", ten),
+    used_10m = per_minute("output", ten),
+    made = round(statistics.get_input_count(name)),
+    used = round(statistics.get_output_count(name)),
+  }
+end
+
+-- The production window: every item and fluid made or used in the last 10
+-- minutes, busiest in the last minute first, and the names of the others
+-- ever made or used; or just the named ones, in the order given.
+local function stats(params)
+  local character = body()
+  local items = character.force.get_item_production_statistics(character.surface)
+  local fluids = character.force.get_fluid_production_statistics(character.surface)
+  local names = params.items
+  if names ~= nil then
+    if type(names) ~= "table" then
+      bad_params("items must be a list of item or fluid names")
+    end
+    local list = {}
+    for _, name in ipairs(names) do
+      if type(name) ~= "string" then
+        bad_params("items must be a list of item or fluid names")
+      end
+      if prototypes.item[name] then
+        list[#list + 1] = flow_entry(items, name, false)
+      elseif prototypes.fluid[name] then
+        list[#list + 1] = flow_entry(fluids, name, true)
+      else
+        reject("there is no item or fluid called " .. name)
+      end
+    end
+    return { items = list }
+  end
+  local active, idle = {}, {}
+  for _, statistics in ipairs({ items, fluids }) do
+    local seen = {}
+    for _, counts in ipairs({ statistics.input_counts, statistics.output_counts }) do
+      for name in pairs(counts) do
+        if not seen[name] then
+          seen[name] = true
+          local entry = flow_entry(statistics, name, statistics == fluids)
+          if entry.made_10m > 0 or entry.used_10m > 0 then
+            active[#active + 1] = entry
+          else
+            idle[#idle + 1] = name
+          end
+        end
+      end
+    end
+  end
+  table.sort(active, function(a, b)
+    local a1, b1 = a.made_1m + a.used_1m, b.made_1m + b.used_1m
+    if a1 ~= b1 then
+      return a1 > b1
+    end
+    local a10, b10 = a.made_10m + a.used_10m, b.made_10m + b.used_10m
+    if a10 ~= b10 then
+      return a10 > b10
+    end
+    return a.name < b.name
+  end)
+  table.sort(idle)
+  return { items = active, idle = idle }
+end
+
 local function running_jobs()
   local list = {}
   for _, job in pairs(state().jobs) do
@@ -2776,7 +3097,8 @@ local STEPS = {
 -- each feeding the next tile along that way. A single belt stays an
 -- ordinary entry; a run of two or more gives its first and last tile in
 -- the direction items travel, and how many tiles it has. `items` adds up
--- what lies on the run's tiles, both lanes together.
+-- what lies on the run's tiles, both lanes together, and `fill` is their
+-- count over the most the run's tiles hold, 1 for a belt packed full.
 local function belt_runs(belts, here)
   local at = {}
   for _, belt in ipairs(belts) do
@@ -2798,11 +3120,13 @@ local function belt_runs(belts, here)
       run[#run + 1] = belt
       belt = next_of(belt, 1)
     end
-    local nearest, carried = math.huge, {}
+    local nearest, carried, count, room = math.huge, {}, 0, 0
     for _, tile in ipairs(run) do
       nearest = math.min(nearest, distance(here, tile.position))
+      room = room + tile.room
       for _, entry in ipairs(tile.items) do
         carried[#carried + 1] = entry
+        count = count + entry.count
       end
     end
     local entry = {
@@ -2811,6 +3135,7 @@ local function belt_runs(belts, here)
       direction = DIRECTION_NAMES[first.direction],
       distance = nearest,
       items = #carried > 0 and item_list(carried) or nil,
+      fill = round(count / room),
     }
     if #run == 1 then
       entry.position = point(first.position)
@@ -2835,8 +3160,70 @@ local function belt_runs(belts, here)
   return entries
 end
 
+local MACHINE_TYPES = {}
+for name in pairs(MACHINES) do
+  MACHINE_TYPES[#MACHINE_TYPES + 1] = name
+end
+table.sort(MACHINE_TYPES)
+
+-- Statuses of a machine doing what it is there for.
+local FINE = { working = true, normal = true }
+
+-- Only the agent's machines within the radius that aren't working, nearest
+-- first, so stalled machines in a big block aren't cut off behind the
+-- working ones nearer the agent, as walking along it and looking for the
+-- icons over them shows a player.
+local function problems(character, radius)
+  local here = character.position
+  local found = character.surface.find_entities_filtered({
+    position = here,
+    radius = radius,
+    type = MACHINE_TYPES,
+    force = character.force,
+  })
+  local stalled = {}
+  for _, entity in pairs(found) do
+    local status = status_name(entity)
+    if not FINE[status] then
+      stalled[#stalled + 1] = {
+        name = entity.name,
+        type = entity.type,
+        position = point(entity.position),
+        direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
+        status = status,
+        missing = missing_ingredients_of(entity, status),
+        distance = distance(here, entity.position),
+      }
+    end
+  end
+  table.sort(stalled, function(a, b)
+    return a.distance < b.distance
+  end)
+  local shown = {}
+  for i = 1, math.min(#stalled, OBSERVE_MAX_ENTITIES) do
+    shown[i] = stalled[i]
+    shown[i].distance = nil
+  end
+  return {
+    position = point(here),
+    radius = radius,
+    machines = #found,
+    entities = shown,
+    entities_not_shown = #stalled - #shown,
+  }
+end
+
 local function observe(params)
   local character = body()
+  if params.problems ~= nil and type(params.problems) ~= "boolean" then
+    bad_params("problems must be true or false")
+  end
+  if params.problems then
+    return problems(
+      character,
+      number_param(params, "radius", OBSERVE_MAX_RADIUS, 1, OBSERVE_MAX_RADIUS)
+    )
+  end
   local radius = number_param(params, "radius", OBSERVE_RADIUS, 1, OBSERVE_MAX_RADIUS)
   local here = character.position
   local surface = character.surface
@@ -2865,14 +3252,17 @@ local function observe(params)
         position = entity.position,
         direction = entity.direction,
         items = belt_items(entity),
+        room = belt_room(entity),
       }
     elseif entity ~= character and not SCENERY[entity.type] then
+      local status = MACHINES[entity.type] and status_name(entity) or nil
       local entry = {
         name = entity.name,
         type = entity.type,
         position = point(entity.position),
         direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
-        status = MACHINES[entity.type] and status_name(entity) or nil,
+        status = status,
+        missing = missing_ingredients_of(entity, status),
         distance = distance(here, entity.position),
         -- An item on the ground is an `item-on-ground`; this says which item.
         item = entity.type == "item-entity" and entity.stack.name or nil,
@@ -3135,6 +3525,7 @@ end
 M.methods = {
   observe = observe,
   inventory = inventory,
+  stats = stats,
   map = map,
   walk = walk,
   mine = mine,

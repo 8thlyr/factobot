@@ -600,6 +600,7 @@ async fn call_command(state: &State, command: &str) -> Outcome {
 const AGENT_METHODS: &[&str] = &[
     "observe",
     "inventory",
+    "stats",
     "map",
     "walk",
     "mine",

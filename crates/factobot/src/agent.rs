@@ -38,17 +38,44 @@ pub enum Command {
     /// their icon shows (working, no_fuel, no_power, no_ingredients,
     /// full_output, ...): not_plugged_in_electric_network means it is in no
     /// pole's supply area or its poles have no generator, and no_power that
-    /// the generators can't run it.
+    /// the generators can't run it. A machine short of ingredients shows
+    /// `missing`: each ingredient it has less of than one craft takes.
     /// A straight belt run is one entry from its first tile to its last.
     /// Belts, underground belts and splitters carry `items`: what lies on
-    /// them, per item, left out when there is none.
+    /// them, per item, left out when there is none. A belt run's `fill` is
+    /// the items on it over the most it holds: 1 is packed full, 0 empty.
+    ///
+    /// With --problems, only your machines that aren't working (stalled,
+    /// unpowered, unplugged, short of ingredients, output full, no recipe,
+    /// ...) within 32 tiles, nearest first, and how many machines it looked
+    /// at: walk along a big block with it to find what holds it up.
     #[command(
-        after_help = "Examples:\n  fac observe\n  fac observe --radius 24\n\nFor just your items, `fac inventory` is shorter."
+        after_help = "Examples:\n  fac observe\n  fac observe --radius 24\n  fac observe --problems              # stalled machines within 32 tiles\n  fac observe --problems --radius 12\n\nFor just your items, `fac inventory` is shorter."
     )]
     Observe {
-        /// How far to look, in tiles (1 to 32).
-        #[arg(long, default_value_t = 10.0, value_parser = parse_finite)]
-        radius: f64,
+        /// How far to look, in tiles (1 to 32) [default: 10, or 32 with
+        /// --problems].
+        #[arg(long, value_parser = parse_finite)]
+        radius: Option<f64>,
+        /// Only machines that aren't working.
+        #[arg(long)]
+        problems: bool,
+    },
+    /// The production window: what your factory made and used, per item
+    /// and fluid, per minute over the last minute (`made_1m`, `used_1m`)
+    /// and the last 10 minutes (`made_10m`, `used_10m`), and in all since
+    /// the map began (`made`, `used`). Busiest first; `idle` names what was
+    /// made or used before but not in the last 10 minutes. Name items to
+    /// see just those, 0 for one never made. Hand-crafted items count as
+    /// made, and what hand-crafting uses up as used. Use it to see that a
+    /// product line never started (made 0) or that something is used
+    /// faster than it is made (used above made).
+    #[command(
+        after_help = "Examples:\n  fac stats\n  fac stats chemical-science-pack sulfur\n  fac stats petroleum-gas            # fluids too"
+    )]
+    Stats {
+        /// Item or fluid names, e.g. iron-plate (default: everything).
+        items: Vec<String>,
     },
     /// What you carry: every item with its count, or only the items you
     /// name (0 for one you have none of).
@@ -140,7 +167,12 @@ pub enum Command {
     /// already stands there facing the same way, nothing is used up and the
     /// result says `already_there`; facing another way, rotate it instead.
     /// If the building leaves you no walkable way out, the result says
-    /// `enclosed` and what to mine to get out.
+    /// `enclosed` and what to mine to get out. A machine on a powered
+    /// network shows the status it has once power reaches it. A drill or
+    /// inserter shows where its output goes (`drops_into`, or `drops_at` on
+    /// the ground) and an inserter where it takes from (`picks_from`, or
+    /// `picks_at` with nothing there); `warnings` says so when its output
+    /// would land on the ground or it has nothing to take from.
     ///
     /// With --to, drag a straight line of them (belts, pipes, walls, poles
     /// with --spacing) from X,Y to the --to end, as a player does while
@@ -213,8 +245,8 @@ pub enum Command {
     /// picks up the items lying on it, as by hand, from every lane: both
     /// belts of a splitter, and an underground belt's lanes below ground
     /// too. If there is nothing, the error says what a machine is doing
-    /// (when its next item is done, or what it lacks), or that a belt has
-    /// nothing on it.
+    /// (when its next item is done, or what it lacks, naming the
+    /// ingredients it is short of), or that a belt has nothing on it.
     #[command(
         after_help = "Examples:\n  fac take 3,4                    # the plates a furnace made\n  fac take 3,4 coal 2             # any item, from any slot\n  fac take 3,4 coal --count 2     # the same\n  fac take 5.5,0.5 iron-plate 4   # plates off a belt tile"
     )]
@@ -252,7 +284,14 @@ pub enum Command {
     /// `demand_kw`, `capacity_kw` and `satisfaction` (below 1 is
     /// `low_power`: add generators). A drill or inserter shows `drops_into`
     /// the building its output goes into, or `drops_at` when nothing is
-    /// there and it would land on the ground.
+    /// there and it would land on the ground; an inserter shows
+    /// `picks_from` the building it takes from, or `picks_at` when nothing
+    /// is there. A machine short of ingredients shows `missing`: each
+    /// ingredient it has less of than one craft takes (`have`, `need`).
+    /// `rates` is what a machine goes through at full power, per second: a
+    /// drill's ore, an assembler's or furnace's crafts, ingredients and
+    /// products at its crafting speed. A belt shows `capacity_per_s`, the
+    /// most items it moves per second (15 for a transport-belt).
     #[command(
         after_help = "Examples:\n  fac inspect 3,4\n  fac inspect 2.5,-4.5   # a pole: its network's power\n  fac inspect 5.5,0.5    # a belt: what is on each lane"
     )]
@@ -327,8 +366,17 @@ pub struct WaitArg {
 pub async fn run(cli: Cli) -> ExitCode {
     match cli.command {
         Command::Status => agent_call(&cli.socket, "status", Value::Null).await,
-        Command::Observe { radius } => {
-            agent_call(&cli.socket, "observe", json!({ "radius": radius })).await
+        Command::Observe { radius, problems } => {
+            let params = json!({ "radius": radius, "problems": problems });
+            agent_call(&cli.socket, "observe", params).await
+        }
+        Command::Stats { items } => {
+            let params = if items.is_empty() {
+                Value::Null
+            } else {
+                json!({ "items": items })
+            };
+            agent_call(&cli.socket, "stats", params).await
         }
         Command::Inventory { items } => {
             let params = if items.is_empty() {
