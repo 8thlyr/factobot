@@ -121,7 +121,9 @@ def fac_in_sandbox(world: World, home: Path, script: str) -> list[dict[str, obje
     return [json.loads(line) for line in stdout.decode().splitlines()]
 
 
-def test_fac_screenshot_shows_the_agents_screen(tmp_path: Path) -> None:
+def test_fac_screenshot_shows_the_agents_screen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     with start_world(seed=5, camera=True) as world:
         world.pause()
         here = world.agent.call("observe", {"radius": 1})["position"]
@@ -191,8 +193,11 @@ def test_fac_screenshot_shows_the_agents_screen(tmp_path: Path) -> None:
             "e.power_production = 1e6; e.electric_buffer_size = 1e7"
         )
         world.run_ticks(60)
-        powered = world.agent.screenshot(tmp_path / "powered.png")
+        # A relative path comes back absolute, as `fac screenshot` prints it.
+        monkeypatch.chdir(tmp_path)
+        powered = world.agent.screenshot("powered.png")
         assert powered["center"] == center
+        assert powered["path"] == os.fspath(tmp_path / "powered.png")
         assert len(warning_yellow(tmp_path / "powered.png", machine, body, zoom=1)) < 15
 
         # The call log keeps the image's size, not megabytes of it.
