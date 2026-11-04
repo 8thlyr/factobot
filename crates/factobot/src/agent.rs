@@ -195,10 +195,12 @@ pub enum Command {
     /// `lane` it lands on, or `drops_at` on the ground) and an inserter
     /// where it takes from (`picks_from`, with the `lane` it takes from
     /// first, or `picks_at` with nothing there); `warnings` says so when
-    /// its output would land on the ground or on a belt lane that already
-    /// carries something else, or it has nothing to take from. A belt says
-    /// what it does to the belt it points into: `continues` it end on,
-    /// `sideloads` onto one `lane` of it, or `curves` it (see below).
+    /// its output would land on the ground, have nowhere to go (a pole or
+    /// another building that takes no items stands where it drops), or land
+    /// on a belt lane that already carries something else, or it has
+    /// nothing to take from. A belt says what it does to the belt it points
+    /// into: `continues` it end on, `sideloads` onto one `lane` of it, or
+    /// `curves` it (see below).
     ///
     /// With --to, drag a straight line of them (belts, pipes, walls, poles
     /// with --spacing) from X,Y to the --to end, as a player does while

@@ -1243,9 +1243,11 @@ def test_an_inserter_drops_onto_the_far_lane_and_takes_from_the_near_one(world: 
         world.run_ticks(5)
         if all(items_in(world, "wooden-chest", x, 2.5, "chest") for x, _, _ in picks):
             break
+    # Each chest holds only what its inserter took first: one a swing ahead
+    # of the other may have taken a second from the same lane.
     for x, _, first in picks:
         chest = world.agent.call("inspect", {"x": x, "y": 2.5})
-        assert inventory(chest, "chest") == [{"name": first, "count": 1}]
+        assert {item["name"] for item in inventory(chest, "chest")} == {first}
 
 
 def test_a_drill_drops_onto_the_near_lane(world: World) -> None:
@@ -1344,52 +1346,116 @@ def test_an_inserter_on_a_curve_drops_onto_the_far_lane_and_takes_from_the_near_
         world.run_ticks(5)
         if all(items_in(world, "wooden-chest", cx, cy, "chest") for _, _, _, cx, cy, _, _ in picks):
             break
+    # Each chest holds only what its inserter took first: one a swing ahead
+    # of the other may have taken a second from the same lane.
     for _, _, _, chest_x, chest_y, _, first in picks:
         chest = world.agent.call("inspect", {"x": chest_x, "y": chest_y})
-        assert inventory(chest, "chest") == [{"name": first, "count": 1}]
+        assert {item["name"] for item in inventory(chest, "chest")} == {first}
 
 
-def test_a_long_handed_inserter_over_a_curves_feeder_works_it_as_an_end(world: World) -> None:
-    # Reaching over the belt that feeds a left turn from the north, a
-    # long-handed inserter stands at the end the curve comes in from: it
-    # drops onto the outer lane and takes the inner lane first, as from the
-    # end the curve leads to.
-    put(world, "electric-energy-interface", 5, -4)
-    put(world, "medium-electric-pole", 5.5, -1.5)
-    world.lua("storage.agent.character.teleport{5.5, -7}")
+@pytest.mark.parametrize("turns", ["left", "right"])
+def test_a_long_handed_inserter_over_a_curves_feeder_works_it_as_an_end(
+    world: World, turns: str
+) -> None:
+    # Reaching over the belt that feeds a turn, from the north for a left
+    # turn and from the south for a right one, a long-handed inserter stands
+    # at the end the curve comes in from: it drops onto the outer lane and
+    # takes the inner lane first, as from the end the curve leads to. The
+    # right turn's layout is the left one's mirrored across y 0.5.
+    def y(north: float) -> float:
+        return north if turns == "left" else 1 - north
+
+    drop_facing, pick_facing = ("north", "south") if turns == "left" else ("south", "north")
+    inner, outer = turns, "right" if turns == "left" else "left"
+    put(world, "electric-energy-interface", 5, y(-4))
+    put(world, "medium-electric-pole", 5.5, y(-1.5))
+    world.lua(f"storage.agent.character.teleport{{5.5, {y(-7)}}}")
     give(world, "long-handed-inserter", 2)
-    curve(world, 3.5, 0.5)
-    put(world, "wooden-chest", 3.5, -3.5)
+    curve(world, 3.5, 0.5, turns)
+    put(world, "wooden-chest", 3.5, y(-3.5))
     world.lua(
-        "game.surfaces[1].find_entity('wooden-chest', {3.5, -3.5})"
+        f"game.surfaces[1].find_entity('wooden-chest', {{3.5, {y(-3.5)}}})"
         ".insert{name='iron-plate', count=2}"
     )
     placed = world.agent.call(
-        "place", {"item": "long-handed-inserter", "x": 3.5, "y": -1.5, "direction": "north"}
+        "place",
+        {"item": "long-handed-inserter", "x": 3.5, "y": y(-1.5), "direction": drop_facing},
     )
     assert placed["drops_into"] == {
         "name": "transport-belt",
         "position": {"x": 3.5, "y": 0.5},
-        "lane": "right",
+        "lane": outer,
     }
 
-    curve(world, 7.5, 0.5)
+    # Iron on the left lane, copper on the right.
+    curve(world, 7.5, 0.5, turns)
     on_lane(world, "transport-belt", 7.5, 0.5, 1, "iron-plate", 2)
     on_lane(world, "transport-belt", 7.5, 0.5, 2, "copper-plate", 2)
-    put(world, "wooden-chest", 7.5, -3.5)
+    put(world, "wooden-chest", 7.5, y(-3.5))
     picking = world.agent.call(
-        "place", {"item": "long-handed-inserter", "x": 7.5, "y": -1.5, "direction": "south"}
+        "place",
+        {"item": "long-handed-inserter", "x": 7.5, "y": y(-1.5), "direction": pick_facing},
     )
-    assert picking["picks_from"]["lane"] == "left"
+    assert picking["picks_from"]["lane"] == inner
 
     for _ in range(60):
         world.run_ticks(5)
-        if items_in(world, "wooden-chest", 7.5, -3.5, "chest"):
+        if items_in(world, "wooden-chest", 7.5, y(-3.5), "chest"):
             break
-    chest = world.agent.call("inspect", {"x": 7.5, "y": -3.5})
-    assert inventory(chest, "chest") == [{"name": "iron-plate", "count": 1}]
+    chest = world.agent.call("inspect", {"x": 7.5, "y": y(-3.5)})
+    first = "iron-plate" if inner == "left" else "copper-plate"
+    assert inventory(chest, "chest") == [{"name": first, "count": 1}]
     world.run_ticks(300)
-    assert lanes_at(world, 3.5, 0.5) == {"left": [], "right": [{"name": "iron-plate", "count": 2}]}
+    assert lanes_at(world, 3.5, 0.5) == {outer: [{"name": "iron-plate", "count": 2}], inner: []}
+
+
+def test_an_inserter_takes_the_near_lane_of_an_underground_belt_or_splitter(
+    world: World,
+) -> None:
+    world.lua("storage.agent.character.teleport{0, -4}")
+    give(world, "burner-inserter", 4)
+    # An underground entrance and exit and a splitter running east, with
+    # iron on their left lanes and copper on their right.
+    east(world, "underground-belt", -4.5, 0.5, ", type='input'")
+    east(world, "underground-belt", -1.5, 0.5, ", type='output'")
+    east(world, "splitter", 3.5, 0)
+    for name, x, y, lines in (
+        ("underground-belt", -4.5, 0.5, (1, 2)),
+        ("underground-belt", -1.5, 0.5, (1, 2)),
+        ("splitter", 3.5, 0, (1, 2, 3, 4)),
+    ):
+        for line in lines:
+            item = "iron-plate" if line % 2 else "copper-plate"
+            on_lane(world, name, x, y, line, item, 2)
+    # Inserters north of the entrance and of the splitter's north half, and
+    # south of the exit and of the splitter's south half, each dropping into
+    # a chest beyond it.
+    picks = [
+        (-4.5, -0.5, "south", -1.5, "underground-belt", -4.5, 0.5, "left", "iron-plate"),
+        (-1.5, 1.5, "north", 2.5, "underground-belt", -1.5, 0.5, "right", "copper-plate"),
+        (3.5, -1.5, "south", -2.5, "splitter", 3.5, 0, "left", "iron-plate"),
+        (3.5, 1.5, "north", 2.5, "splitter", 3.5, 0, "right", "copper-plate"),
+    ]
+    for x, y, direction, chest_y, name, from_x, from_y, lane, _ in picks:
+        put(world, "wooden-chest", x, chest_y)
+        picking = world.agent.call(
+            "place", {"item": "burner-inserter", "x": x, "y": y, "direction": direction}
+        )
+        assert picking["picks_from"] == {
+            "name": name,
+            "position": {"x": from_x, "y": from_y},
+            "lane": lane,
+        }
+        fuel(world, "burner-inserter", x, y)
+    for _ in range(40):
+        world.run_ticks(5)
+        if all(items_in(world, "wooden-chest", p[0], p[3], "chest") for p in picks):
+            break
+    # Each chest holds only what its inserter took first: one a swing ahead
+    # of the others may have taken a second from the same lane.
+    for x, _, _, chest_y, *_, first in picks:
+        chest = world.agent.call("inspect", {"x": x, "y": chest_y})
+        assert {item["name"] for item in inventory(chest, "chest")} == {first}
 
 
 def test_a_drill_on_a_curve_fills_the_outer_lane_from_its_side(world: World) -> None:
@@ -1530,6 +1596,56 @@ def test_a_placed_belt_says_whether_it_sideloads_curves_or_continues(world: Worl
     }
 
 
+def test_a_placed_underground_exit_says_whether_it_sideloads_curves_or_continues(
+    world: World,
+) -> None:
+    world.lua("storage.agent.character.teleport{6, 4}")
+    give(world, "underground-belt", 3)
+    for y in (0.5, 4.5, 8.5):
+        for x in (1.5, 2.5, 3.5):
+            east(world, "transport-belt", x, y)
+
+    def exit_at(x: float, y: float, direction: str) -> dict[str, Any]:
+        placed = world.agent.call(
+            "place",
+            {
+                "item": "underground-belt",
+                "x": x,
+                "y": y,
+                "direction": direction,
+                "belt_type": "output",
+            },
+        )
+        # Iron on the exit's left lane, copper on its right.
+        on_lane(world, "underground-belt", x, y, 1, "iron-plate", 1)
+        on_lane(world, "underground-belt", x, y, 2, "copper-plate", 1)
+        return placed
+
+    iron = [{"name": "iron-plate", "count": 1}]
+    copper = [{"name": "copper-plate", "count": 1}]
+    # End on, each lane stays on its side.
+    continued = exit_at(0.5, 0.5, "east")
+    assert continued["continues"] == {"name": "transport-belt", "position": {"x": 1.5, "y": 0.5}}
+    # Into the side of a belt with a belt behind it, both lanes go onto the
+    # near lane.
+    sideloaded = exit_at(2.5, 3.5, "south")
+    assert sideloaded["sideloads"] == {
+        "name": "transport-belt",
+        "position": {"x": 2.5, "y": 4.5},
+        "lane": "left",
+    }
+    # Into the side of a belt's first tile, that tile turns into a curve and
+    # carries both lanes on round it.
+    curved = exit_at(1.5, 7.5, "south")
+    assert curved["curves"] == {"name": "transport-belt", "position": {"x": 1.5, "y": 8.5}}
+    assert world.agent.call("inspect", {"x": 1.5, "y": 8.5})["turns"] == "left"
+
+    world.run_ticks(120)
+    assert lanes_at(world, 3.5, 0.5) == {"left": iron, "right": copper}
+    assert lanes_at(world, 3.5, 4.5) == {"left": copper + iron, "right": []}
+    assert lanes_at(world, 3.5, 8.5) == {"left": iron, "right": copper}
+
+
 def test_mixed_lanes_show_in_observe_and_place_warns_of_them(world: World) -> None:
     world.lua("storage.agent.character.teleport{0, -3}")
     put(world, "electric-energy-interface", -9, 3)
@@ -1598,32 +1714,105 @@ def test_mixed_lanes_show_in_observe_and_place_warns_of_them(world: World) -> No
     assert {"iron-plate", "stone", "copper-plate", "iron-ore"} <= names["right"]
 
 
+def test_an_inserter_taking_from_an_assembler_warns_of_a_lane_its_product_would_mix_on(
+    world: World,
+) -> None:
+    put(world, "electric-energy-interface", 5, -6)
+    put(world, "medium-electric-pole", 2.5, -3.5)
+    world.lua("storage.agent.character.teleport{5, -1.5}")
+    for x in range(-4, 4):
+        east(world, "transport-belt", x + 0.5, -0.5)
+    on_lane(world, "transport-belt", -2.5, -0.5, 2, "copper-plate", 1)
+    put(world, "assembling-machine-1", 0.5, -3.5)
+    world.lua(
+        "local m = game.surfaces[1].find_entity('assembling-machine-1', {0.5, -3.5}) "
+        "m.set_recipe('iron-gear-wheel') m.insert{name = 'iron-plate', count = 10}"
+    )
+    give(world, "inserter", 1)
+
+    placed = world.agent.call(
+        "place", {"item": "inserter", "x": 0.5, "y": -1.5, "direction": "north"}
+    )
+    assert placed["picks_from"]["name"] == "assembling-machine-1"
+    assert placed["warnings"][0].startswith(
+        "it drops iron-gear-wheel onto the right lane of the transport-belt at 0.5, -0.5,"
+        " which already carries copper-plate"
+    )
+    # The machine's gears do land on that lane, behind the copper.
+    world.run_ticks(600)
+    run = next(
+        e
+        for e in world.agent.call("observe")["entities"]
+        if e.get("from") == {"x": -3.5, "y": -0.5}
+    )
+    names = {side: {entry["name"] for entry in items} for side, items in run["lanes"].items()}
+    assert names == {"left": set(), "right": {"copper-plate", "iron-gear-wheel"}}
+
+
 def test_the_mixed_lane_warning_sees_only_belts_within_32_tiles(world: World) -> None:
+    # From the agent at 0, -3 a belt tile 31.5 tiles east or west along y 0.5
+    # is 31.69 tiles away, in sight; one at 32.5 is 32.69 tiles away.
     world.lua("storage.agent.character.teleport{0, -3}")
-    for x in range(-6, 46):
+    for x in range(-40, 40):
         east(world, "transport-belt", x + 0.5, 0.5)
-    # Iron plates on the right lane 44 tiles away along the belt: out of sight.
-    on_lane(world, "transport-belt", 44.5, 0.5, 2, "iron-plate", 1)
-    for x in (0.5, 2.5):
+    for x in (32.5, -32.5):
+        on_lane(world, "transport-belt", x, 0.5, 2, "iron-plate", 1)
+    for x in (-1.5, 0.5, 2.5):
         put(world, "wooden-chest", x, -1.5)
         world.lua(
             f"game.surfaces[1].find_entity('wooden-chest', {{{x}, -1.5}})"
             ".insert{name='copper-plate', count=10}"
         )
-    give(world, "inserter", 2)
+    give(world, "inserter", 3)
 
     def place(x: float) -> dict[str, Any]:
         return world.agent.call(
             "place", {"item": "inserter", "x": x, "y": -0.5, "direction": "north"}
         )
 
-    assert "warnings" not in place(0.5)
-    # The same lane 20 tiles away is in sight.
-    on_lane(world, "transport-belt", 20.5, 0.5, 2, "iron-plate", 1)
-    assert place(2.5)["warnings"][0].startswith(
-        "it drops copper-plate onto the right lane of the transport-belt at 2.5, 0.5,"
-        " which already carries iron-plate"
+    def clear(x: float) -> None:
+        world.lua(
+            f"game.surfaces[1].find_entity('transport-belt', {{{x}, 0.5}})"
+            ".get_transport_line(2).clear()"
+        )
+
+    assert "warnings" not in place(-1.5)
+    # A tile nearer, downstream or upstream, the lane is in sight.
+    for at, x in ((31.5, 0.5), (-31.5, 2.5)):
+        on_lane(world, "transport-belt", at, 0.5, 2, "iron-plate", 1)
+        assert place(x)["warnings"][0].startswith(
+            f"it drops copper-plate onto the right lane of the transport-belt at {x}, 0.5,"
+            " which already carries iron-plate"
+        )
+        clear(at)
+
+
+def test_the_mixed_lane_warning_stops_at_a_splitter(world: World) -> None:
+    world.lua("storage.agent.character.teleport{0, -3}")
+    # A splitter feeding a belt from behind, with copper plate on the left
+    # lane of its other (north) output, line 5.
+    east(world, "splitter", 3.5, 0)
+    for x in (4.5, 5.5, 6.5):
+        east(world, "transport-belt", x, 0.5)
+        east(world, "transport-belt", x, -0.5)
+    on_lane(world, "splitter", 3.5, 0, 5, "copper-plate", 1)
+    put(world, "wooden-chest", 5.5, 2.5)
+    world.lua(
+        "game.surfaces[1].find_entity('wooden-chest', {5.5, 2.5})"
+        ".insert{name='iron-plate', count=10}"
     )
+    give(world, "inserter", 1)
+
+    # The inserter drops iron onto the left lane of the south belt, where
+    # the splitter's north output never goes: no warning.
+    placed = world.agent.call(
+        "place", {"item": "inserter", "x": 5.5, "y": 1.5, "direction": "south"}
+    )
+    assert placed["drops_into"]["lane"] == "left"
+    assert "warnings" not in placed
+    world.run_ticks(120)
+    assert lanes_at(world, 6.5, -0.5)["left"] == [{"name": "copper-plate", "count": 1}]
+    assert all(lanes_at(world, x, 0.5)["left"] == [] for x in (4.5, 5.5, 6.5))
 
 
 def test_take_picks_items_off_a_belt_in_reach(world: World) -> None:
@@ -2797,6 +2986,9 @@ def without(entry: dict[str, Any], key: str) -> dict[str, Any]:
 
 
 def test_stats_shows_what_is_made_and_used_per_minute(world: World) -> None:
+    # The fixture clears item statistics; fluids earlier tests moved would
+    # show up here too.
+    world.lua("game.forces.player.get_fluid_production_statistics(game.surfaces[1]).clear()")
     eei_grid(world)
     put(world, "assembling-machine-1", 2.5, -3.5)
     machine = "game.surfaces[1].find_entity('assembling-machine-1', {2.5, -3.5})"
@@ -2842,6 +3034,22 @@ def test_stats_shows_what_is_made_and_used_per_minute(world: World) -> None:
     assert "there is no item or fluid called gear" in rejected(world, "stats", {"items": ["gear"]})
     shown = cli(world, "stats", "iron-gear-wheel")
     assert shown["result"]["items"][0]["made"] == 12
+    assert world.agent.call("stats")["idle"] == []
+
+    # Over 10 minutes later the gears and plates are idle, and a wooden
+    # chest crafted now is not.
+    world.lua("game.speed = 1000")
+    try:
+        world.run_ticks(36600)
+    finally:
+        world.lua("game.speed = 1")
+    give(world, "wood", 2)
+    chest = world.agent.call("craft", {"recipe": "wooden-chest", "count": 1})
+    world.run_ticks(60)
+    assert job(world, chest["id"])["state"] == "done"
+    later = world.agent.call("stats")
+    assert [entry["name"] for entry in later["items"]] == ["wood", "wooden-chest"]
+    assert later["idle"] == ["iron-gear-wheel", "iron-plate"]
 
 
 def test_a_starved_machine_names_the_ingredient_it_is_short_of(world: World) -> None:
@@ -2958,6 +3166,88 @@ def test_a_machine_placed_on_a_powered_network_shows_its_status_once_powered(
     assert world.agent.call("inspect", {"x": -6.5, "y": -9.5})["status"] == "no_recipe"
 
 
+def test_a_drill_placed_on_ore_that_needs_acid_works_only_with_acid(world: World) -> None:
+    research(world, "uranium-mining")
+    eei_grid(world)
+    for x in range(1, 5):
+        for y in range(-9, 0):
+            put(world, "uranium-ore", x + 0.5, y + 0.5, ", amount=1000")
+    # A drill on iron loads the grid, so its generator offers power.
+    for x in range(-3, 0):
+        for y in range(-4, -1):
+            put(world, "iron-ore", x + 0.5, y + 0.5, ", amount=1000")
+    put(world, "electric-mining-drill", -1.5, -2.5, ", direction=defines.direction.south")
+    put(world, "pipe", 4.5, -6.5)
+    world.lua(
+        "game.surfaces[1].find_entity('pipe', {4.5, -6.5})"
+        ".insert_fluid{name = 'sulfuric-acid', amount = 100}"
+    )
+    give(world, "electric-mining-drill", 2)
+    world.run_ticks(60)
+
+    # Uranium ore needs sulfuric acid: a drill without it can't mine, and
+    # one joined to the pipe holding acid can.
+    dry = world.agent.call(
+        "place", {"item": "electric-mining-drill", "x": 2.5, "y": -2.5, "direction": "south"}
+    )
+    fed = world.agent.call(
+        "place", {"item": "electric-mining-drill", "x": 2.5, "y": -6.5, "direction": "north"}
+    )
+    assert dry["power"]["capacity_kw"] > 0
+    assert dry["status"] == "missing_required_fluid"
+    assert fed["status"] == "working"
+    world.run_ticks(1)
+    assert world.agent.call("inspect", {"x": 2.5, "y": -2.5})["status"] == "missing_required_fluid"
+    assert world.agent.call("inspect", {"x": 2.5, "y": -6.5})["status"] == "working"
+
+
+def test_a_drill_with_too_little_acid_or_over_mixed_ore_shows_what_the_game_shows(
+    world: World,
+) -> None:
+    research(world, "uranium-mining")
+    eei_grid(world)
+    for x in range(1, 5):
+        for y in range(-9, 0):
+            put(world, "uranium-ore", x + 0.5, y + 0.5, ", amount=1000")
+    # One iron tile among the uranium under the south drill only.
+    put(world, "iron-ore", 0.5, -0.5, ", amount=1000")
+    # A drill on iron loads the grid, so its generator offers power.
+    for x in range(-3, 0):
+        for y in range(-4, -1):
+            put(world, "iron-ore", x + 0.5, y + 0.5, ", amount=1000")
+    put(world, "electric-mining-drill", -1.5, -2.5, ", direction=defines.direction.south")
+    put(world, "pipe", 4.5, -6.5)
+    world.lua(
+        "game.surfaces[1].find_entity('pipe', {4.5, -6.5})"
+        ".insert_fluid{name = 'sulfuric-acid', amount = 4}"
+    )
+    give(world, "electric-mining-drill", 2)
+    world.run_ticks(60)
+
+    # The pipe shares its 4 acid with the drill joined to it: some acid,
+    # but less than the 10 one mining cycle of uranium takes.
+    trickle = world.agent.call(
+        "place", {"item": "electric-mining-drill", "x": 2.5, "y": -6.5, "direction": "north"}
+    )
+    held = world.lua(
+        "game.surfaces[1].find_entity('electric-mining-drill', {2.5, -6.5})"
+        ".get_fluid_count('sulfuric-acid')"
+    )
+    assert 0 < held < 10
+    assert trickle["status"] == "missing_required_fluid"
+    # Over uranium and iron, which ore a dry drill mines first isn't known
+    # before it runs, so place keeps the engine's no_power.
+    mixed = world.agent.call(
+        "place", {"item": "electric-mining-drill", "x": 2.5, "y": -2.5, "direction": "south"}
+    )
+    assert mixed["power"]["capacity_kw"] > 0
+    assert mixed["status"] == "no_power"
+    world.run_ticks(1)
+    assert world.agent.call("inspect", {"x": 2.5, "y": -6.5})["status"] == "missing_required_fluid"
+    # Here it picked the uranium.
+    assert world.agent.call("inspect", {"x": 2.5, "y": -2.5})["status"] == "missing_required_fluid"
+
+
 def test_a_placed_drill_or_inserter_says_where_its_output_goes(world: World) -> None:
     for x in range(-5, 5):
         for y in range(-5, 3):
@@ -2987,24 +3277,52 @@ def test_a_placed_drill_or_inserter_says_where_its_output_goes(world: World) -> 
     fed = place("burner-mining-drill", 0, -3, "east")
     assert fed["drops_into"] == {"name": "stone-furnace", "position": {"x": 2, "y": -3}}
     assert "warnings" not in fed
-    # A pole at the drop point has no inventory: the ore lands on the ground.
+    # A pole at the drop point takes no ore and leaves no room on the
+    # ground: the drill stops without dropping any.
     place("small-electric-pole", 2.5, 2.5)
     beside_pole = place("electric-mining-drill", 0.5, 2.5, "east")
     assert "drops_into" not in beside_pole
-    assert "lands on the ground" in beside_pole["warnings"][0]
+    assert beside_pole["warnings"] == [
+        "its output has nowhere to go at 2.35, 2.5: the small-electric-pole there takes no items"
+        " and leaves no room on the ground, so it stops without dropping any"
+    ]
     assert beside_pole["rates"] == {"products": [{"name": "iron-ore", "per_s": 0.5}]}
     # A drill's module slots take no ore: a drill facing another one gets the
-    # warning, not a drop target.
+    # same warning, not a drop target.
     for x in range(5, 10):
         for y in range(-1, 2):
             put(world, "iron-ore", x + 0.5, y + 0.5, ", amount=1000")
     place("electric-mining-drill", 7.5, 0.5, "east")
     facing_drill = place("electric-mining-drill", 4.5, 0.5, "east")
     assert "drops_into" not in facing_drill
-    assert "lands on the ground" in facing_drill["warnings"][0]
+    assert facing_drill["warnings"] == [
+        "its output has nowhere to go at 6.35, 0.5: the electric-mining-drill there takes no items"
+        " and leaves no room on the ground, so it stops without dropping any"
+    ]
     inspected = world.agent.call("inspect", {"x": 4.5, "y": 0.5})
     assert "drops_into" not in inspected
     assert "drops_at" in inspected
+
+    # Running, the drill facing open ground drops its ore there; the ones
+    # facing the pole and the drill drop none and stop.
+    fuel(world, "burner-mining-drill", -3, -3)
+    put(world, "electric-energy-interface", 5, 4)
+    put(world, "medium-electric-pole", 2.5, 0.5)
+    world.run_ticks(600)
+
+    def ore_on_ground(at: dict[str, float]) -> int:
+        return world.lua(
+            "return #game.surfaces[1].find_entities_filtered{type = 'item-entity', "
+            f"position = {{{at['x']}, {at['y']}}}, radius = 0.5}}"
+        )
+
+    assert ore_on_ground(ground["drops_at"]) == 1
+    for drill in (beside_pole, facing_drill):
+        assert ore_on_ground(drill["drops_at"]) == 0
+        assert (
+            world.agent.call("inspect", drill["position"])["status"]
+            == "waiting_for_space_in_destination"
+        )
 
     lone = place("inserter", -3.5, 5.5)
     assert lone["picks_at"] == {"x": -3.5, "y": 4.5}

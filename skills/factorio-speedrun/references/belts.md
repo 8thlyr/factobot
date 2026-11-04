@@ -13,7 +13,7 @@ A belt has two lanes, `left` and `right` facing the way items travel. On a belt 
           south
 ```
 
-Each lane holds 4 items a tile and moves 7.5 items/s on a transport-belt (15 for the whole belt). The lanes never mix on their own. Items on a lane move in single file: an item that no machine along the belt takes stops at the belt's end, and the lane behind it stops too until you take it off. That is how one stray stone drill or brick furnace stops a plate belt. Keep one item on each lane and put two on one lane only on purpose, with something at the end that takes both.
+Each lane holds 4 items a tile and moves 7.5 items/s on a transport-belt (15 for the whole belt). The lanes never mix on their own. Items on a lane move in single file: an item that no machine along the belt takes piles up at the belt's end. A source that keeps dropping one, such as a stone drill or brick furnace beside a plate belt, fills that lane backwards from the end until the machines along it starve. Keep one item on each lane and put two on one lane only on purpose, with something at the end that takes both.
 
 | What | Which lane |
 |---|---|
@@ -33,7 +33,7 @@ Each lane holds 4 items a tile and moves 7.5 items/s on a transport-belt (15 for
 
 An inserter takes only what the machine it feeds uses, so an assembler beside a two-lane belt takes what it needs from either lane.
 
-You don't have to work the lanes out. `fac place` and `fac inspect` on a drill or inserter show `drops_into` with the `lane` its output lands on, and an inserter's `picks_from` shows the `lane` it takes from first. `fac place` on a belt says what it does to the belt it points into: `continues` it, `sideloads` onto one `lane` of it (with `blocked_lane` on an underground belt), or `curves` it; `fac rotate` says the same. A belt that is a curve shows `turns` (left or right) in `fac inspect`. `fac observe` gives every belt run its `lanes`, so two items on one lane show at a glance. And `warnings` in `fac place` says when a drill or inserter would drop an item onto a lane that already carries another within 32 tiles of you, or a drill stands over two resources. A `--to` line lists no buildings, so place a feeder belt's last tile with plain `fac place` to see `sideloads` or `curves`.
+You don't have to work the lanes out. `fac place` and `fac inspect` on a drill or inserter show `drops_into` with the `lane` its output lands on, and an inserter's `picks_from` shows the `lane` it takes from first. `fac place` on a belt says what it does to the belt it points into: `continues` it, `sideloads` onto one `lane` of it (with `blocked_lane` on an underground belt), or `curves` it; `fac rotate` says the same. A belt that is a curve shows `turns` (left or right) in `fac inspect`. `fac observe` gives every belt run its `lanes`, so two items on one lane show at a glance. And `warnings` in `fac place` says when a drill or inserter would drop an item onto a lane that already carries another within 32 tiles of you, or a drill over two resources would drop both onto a belt. A `--to` line lists no buildings, so place a feeder belt's last tile with plain `fac place` to see `sideloads` or `curves`.
 
 ## Two drill rows fill both lanes (tested)
 
@@ -140,21 +140,19 @@ fac place inserter 5.5,-0.5 --direction north
 # which already carries iron-plate: a lane moves in single file, ...
 ```
 
-Mine it and put it on the south side. Such a belt serves a row of machines that each use both items (copper cable and green circuits, red packs): each inserter takes what its machine needs from either lane. The warning knows what a drill's resources, a chest's contents and a crafter's recipe give, and what lies on the lane now; a furnace that has never smelted and an empty belt tell it nothing, so inspect the lanes again once the line runs.
+Mine it and put it on the south side. Such a belt serves a row of machines that together use both items (copper cable machines feeding green circuits, gear machines feeding red packs): each inserter takes what its machine needs from either lane. The warning knows what a drill's resources, a chest's contents and a crafter's recipe give, and what lies on the lane now; a furnace that has never smelted and an empty belt tell it nothing, so inspect the lanes again once the line runs.
 
 ## Splitting the lanes of a belt (tested)
 
 A belt pointing into the side of an underground entrance lets through only the lane over the half of the entrance's tile that is belt; the lane over the tunnel half stays on the feeder (`blocked_lane`). So a splitter's two outputs, each sideloaded into an entrance from opposite sides, give one belt of each lane's item. Here a belt with copper on its left lane and iron on its right is split into a copper belt (north) and an iron belt (south).
 
 ```
-              [U>]  .  .  [U>] > > >     copper only, y -1.5
-               ^                         (iron backs up here)
-               ^   north output turns north, y 0.5
-  > > > [S] <
-  > > > [S] <
-               v   south output turns south, y 1.5
-               v                         (copper backs up here)
-              [U>]  .  .  [U>] > > >     iron only, y 3.5
+                        [U>] .   .  [U>] >   >   >   >    y -1.5: copper only
+                         ^                                y -0.5: sideloads the entrance (iron backs up here)
+ >   >   >   >   >  [S]  ^                                y 0.5: north output turns north
+                    [S]  v                                y 1.5: south output turns south
+                         v                                y 2.5: sideloads the entrance (copper backs up here)
+                        [U>] .   .  [U>] >   >   >   >    y 3.5: iron only
 ```
 
 ```sh
