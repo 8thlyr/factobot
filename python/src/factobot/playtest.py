@@ -55,9 +55,10 @@ CLAUDE_FLAGS = [
     "stream-json",
     "--verbose",
     "--tools",
-    "Bash",
+    "Bash,Read",
     # The sandbox, not Claude Code's permission rules, limits what the agent
-    # reaches, so it gets the same shell as every other harness.
+    # reaches, so it gets the same shell as every other harness. Read is there
+    # to look at the PNG `fac screenshot` writes: a shell sees only its path.
     "--permission-mode",
     "bypassPermissions",
     # No user settings, CLAUDE.md, skills or MCP servers from the host. The
@@ -77,7 +78,7 @@ CLAUDE_SKILL_FLAGS = [
     "stream-json",
     "--verbose",
     "--tools",
-    "Bash,Skill",
+    "Bash,Read,Skill",
     "--permission-mode",
     "bypassPermissions",
     "--setting-sources",
@@ -89,7 +90,8 @@ OMP_FLAGS = [
     "--mode",
     "json",
     "--tools",
-    "bash",
+    # read, as Claude Code's Read, shows the agent a `fac screenshot` PNG.
+    "bash,read",
     # No rules, AGENTS.md, extensions or language servers. Skills are only the
     # ones given with --skill (`--no-skills` without any). The session is saved
     # in the sandbox home, which is deleted after the run, so an agent that
