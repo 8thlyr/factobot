@@ -1599,31 +1599,41 @@ def test_mixed_lanes_show_in_observe_and_place_warns_of_them(world: World) -> No
 
 
 def test_the_mixed_lane_warning_sees_only_belts_within_32_tiles(world: World) -> None:
+    # From the agent at 0, -3 a belt tile 31.5 tiles east or west along y 0.5
+    # is 31.69 tiles away, in sight; one at 32.5 is 32.69 tiles away.
     world.lua("storage.agent.character.teleport{0, -3}")
-    for x in range(-6, 46):
+    for x in range(-40, 40):
         east(world, "transport-belt", x + 0.5, 0.5)
-    # Iron plates on the right lane 44 tiles away along the belt: out of sight.
-    on_lane(world, "transport-belt", 44.5, 0.5, 2, "iron-plate", 1)
-    for x in (0.5, 2.5):
+    for x in (32.5, -32.5):
+        on_lane(world, "transport-belt", x, 0.5, 2, "iron-plate", 1)
+    for x in (-1.5, 0.5, 2.5):
         put(world, "wooden-chest", x, -1.5)
         world.lua(
             f"game.surfaces[1].find_entity('wooden-chest', {{{x}, -1.5}})"
             ".insert{name='copper-plate', count=10}"
         )
-    give(world, "inserter", 2)
+    give(world, "inserter", 3)
 
     def place(x: float) -> dict[str, Any]:
         return world.agent.call(
             "place", {"item": "inserter", "x": x, "y": -0.5, "direction": "north"}
         )
 
-    assert "warnings" not in place(0.5)
-    # The same lane 20 tiles away is in sight.
-    on_lane(world, "transport-belt", 20.5, 0.5, 2, "iron-plate", 1)
-    assert place(2.5)["warnings"][0].startswith(
-        "it drops copper-plate onto the right lane of the transport-belt at 2.5, 0.5,"
-        " which already carries iron-plate"
-    )
+    def clear(x: float) -> None:
+        world.lua(
+            f"game.surfaces[1].find_entity('transport-belt', {{{x}, 0.5}})"
+            ".get_transport_line(2).clear()"
+        )
+
+    assert "warnings" not in place(-1.5)
+    # A tile nearer, downstream or upstream, the lane is in sight.
+    for at, x in ((31.5, 0.5), (-31.5, 2.5)):
+        on_lane(world, "transport-belt", at, 0.5, 2, "iron-plate", 1)
+        assert place(x)["warnings"][0].startswith(
+            f"it drops copper-plate onto the right lane of the transport-belt at {x}, 0.5,"
+            " which already carries iron-plate"
+        )
+        clear(at)
 
 
 def test_take_picks_items_off_a_belt_in_reach(world: World) -> None:
