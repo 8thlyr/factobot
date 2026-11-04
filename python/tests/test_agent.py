@@ -602,6 +602,15 @@ def test_crafts_the_rules_forbid_are_rejected(world: World, recipe: str, reason:
     assert world.agent.call("jobs")["running"] == []
 
 
+def test_a_locked_recipe_does_not_name_a_technology_turned_off_at_runtime(world: World) -> None:
+    assert "research plastics" in rejected(world, "craft", {"recipe": "plastic-bar"})
+    world.lua('game.forces.player.technologies["plastics"].enabled = false')
+
+    assert rejected(world, "craft", {"recipe": "plastic-bar"}) == (
+        "rejected: plastic-bar is not unlocked yet"
+    )
+
+
 def test_water_shows_on_the_map_and_up_close(world: World) -> None:
     world.lua(
         "local t = {} for x = 6, 9 do for y = 0, 3 do "
