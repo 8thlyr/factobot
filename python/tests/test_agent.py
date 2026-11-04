@@ -1933,6 +1933,26 @@ def test_cli_wait_returns_the_finished_job(world: World) -> None:
     assert json.loads(refused.stdout)["error"]["code"] == "rejected"
 
 
+def test_cli_refuses_a_long_wait_before_crafting(world: World) -> None:
+    give(world, "iron-plate", 2)
+    env = {**os.environ, "FACTOBOT_SOCKET": os.fspath(world.agent_socket)}
+    ran = subprocess.run(
+        [os.environ["FACTOBOT_FAC"], "craft", "iron-gear-wheel", "--wait", "601"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert ran.returncode != 0
+    assert json.loads(ran.stdout)["error"] == {
+        "code": "bad_request",
+        "message": "timeout must be 0 to 600 seconds",
+    }
+    assert count(world, "iron-plate") == 2
+    assert world.agent.call("jobs")["running"] == []
+
+
 def cli(world: World, *args: str) -> dict[str, Any]:
     """Run `fac` as an agent would and return its JSON output."""
     env = {**os.environ, "FACTOBOT_SOCKET": os.fspath(world.agent_socket)}

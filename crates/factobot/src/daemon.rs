@@ -19,7 +19,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use factobot::protocol::{ErrorBody, ErrorCode, PROTOCOL_VERSION, Request, Response};
+use factobot::protocol::{
+    ErrorBody, ErrorCode, PROTOCOL_VERSION, Request, Response, wait_timeout_error,
+};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -619,7 +621,6 @@ const AGENT_METHODS: &[&str] = &[
 ];
 
 const WAIT_DEFAULT_S: f64 = 60.0;
-const WAIT_MAX_S: f64 = 600.0;
 const WAIT_POLL: Duration = Duration::from_millis(100);
 
 /// Block in real time until a job leaves `running` or `timeout` seconds
@@ -635,13 +636,8 @@ async fn wait_for_job(state: &State, params: &Value) -> Outcome {
         .get("timeout")
         .and_then(Value::as_f64)
         .unwrap_or(WAIT_DEFAULT_S);
-    if !(0.0..=WAIT_MAX_S).contains(&timeout) {
-        return (
-            Err(bad_params(&format!(
-                "timeout must be 0 to {WAIT_MAX_S} seconds"
-            ))),
-            None,
-        );
+    if let Some(err) = wait_timeout_error(timeout) {
+        return (Err(err), None);
     }
     let deadline = Instant::now() + Duration::from_secs_f64(timeout);
     loop {

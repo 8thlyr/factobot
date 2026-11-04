@@ -463,6 +463,11 @@ async fn job_call(socket: &Path, method: &str, params: Value, wait: Option<f64>)
     let Some(timeout) = wait else {
         return agent_call(socket, method, params).await;
     };
+    // Refuse an out-of-range wait before the job starts: a craft takes its
+    // ingredients the moment it is queued.
+    if let Some(error) = protocol::wait_timeout_error(timeout) {
+        return print_response(Ok(protocol::Response::err(1, error.code, error.message)));
+    }
     let started = client::call(socket, method, params).await;
     let id = match &started {
         Ok(response) if response.ok => response.result.as_ref().and_then(|job| job["id"].as_u64()),
