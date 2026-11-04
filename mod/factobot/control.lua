@@ -192,6 +192,56 @@ function methods.player_connected(params)
   return player ~= nil and player.connected
 end
 
+-- What a camera's screenshots leave out: every panel of the camera's own GUI.
+local CAMERA_HIDDEN = {
+  "show_alert_gui",
+  "show_controller_gui",
+  "show_crafting_queue",
+  "show_entity_tooltip",
+  "show_hotkey_suggestions",
+  "show_map_view_options",
+  "show_minimap",
+  "show_pins_gui",
+  "show_quickbar",
+  "show_research_info",
+  "show_shortcut_bar",
+  "show_side_menu",
+  "show_surface_list",
+  "show_tool_bar",
+  "update_entity_selection",
+}
+
+-- Render a PNG with the daemon's camera client (the dev `screenshot` and the
+-- agent's `screen`; the daemon waits for the file). It is centred on
+-- {x, y}, or on the agent's body when they are left out, and taken at the
+-- surface's own daytime unless `daytime` overrides it. Warning icons (no
+-- power, unplugged, no fuel, ...) are drawn with the GUI, so the shot keeps
+-- the GUI and the camera hides every panel of its own, and its console.
+function methods.screenshot(params)
+  local camera = game.get_player(params.player)
+  if not (camera and camera.connected) then
+    error({ code = "unavailable", message = "the camera is not connected" }, 0)
+  end
+  local position = params.x and { x = params.x, y = params.y } or agent.body_position()
+  local view = camera.game_view_settings
+  for _, setting in ipairs(CAMERA_HIDDEN) do
+    view[setting] = false
+  end
+  camera.clear_console()
+  game.take_screenshot({
+    player = camera,
+    position = position,
+    resolution = { params.width, params.height },
+    zoom = params.zoom,
+    path = params.path,
+    show_gui = true,
+    show_entity_info = true,
+    daytime = params.daytime,
+    force_render = true,
+  })
+  return { center = { x = position.x, y = position.y } }
+end
+
 local function reply(payload)
   payload.tick = game.tick
   rcon.print(helpers.table_to_json(payload))

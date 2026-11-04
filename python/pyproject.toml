@@ -19,7 +19,8 @@ anthropic = ["anthropic>=2.3.0"]
 openai = ["openai>=3.42.1"]
 
 [dependency-groups]
-dev = ["pytest>=9", "ruff>=0.15", "basedpyright>=1.30"]
+# Pillow reads the camera tests' screenshots.
+dev = ["pytest>=9", "ruff>=0.15", "basedpyright>=1.30", "pillow>=13.0.0"]
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]

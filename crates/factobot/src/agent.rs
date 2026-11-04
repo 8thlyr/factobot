@@ -5,6 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use anyhow::Context as _;
+use base64::Engine as _;
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 
@@ -38,17 +40,48 @@ pub enum Command {
     /// their icon shows (working, no_fuel, no_power, no_ingredients,
     /// full_output, ...): not_plugged_in_electric_network means it is in no
     /// pole's supply area or its poles have no generator, and no_power that
-    /// the generators can't run it.
+    /// the generators can't run it. A machine short of ingredients shows
+    /// `missing`: each ingredient it has less of than one craft takes.
     /// A straight belt run is one entry from its first tile to its last.
-    /// Belts, underground belts and splitters carry `items`: what lies on
-    /// them, per item, left out when there is none.
+    /// Belts, underground belts and splitters carry `lanes`: what lies on
+    /// each lane (left and right facing the way items travel), per item,
+    /// left out when there is nothing; two items on one lane mix. A belt
+    /// run's `fill` is the items on it over the most it holds: 1 is packed
+    /// full, 0 empty.
+    ///
+    /// With --problems, only your machines that aren't working (stalled,
+    /// unpowered, unplugged, short of ingredients, output full, no recipe,
+    /// ...) within 32 tiles, nearest first, and how many machines it looked
+    /// at: walk along a big block with it to find what holds it up. An
+    /// inserter waiting for items or room doesn't count: the machine it
+    /// waits on shows the problem.
     #[command(
-        after_help = "Examples:\n  fac observe\n  fac observe --radius 24\n\nFor just your items, `fac inventory` is shorter."
+        after_help = "Examples:\n  fac observe\n  fac observe --radius 24\n  fac observe --problems              # stalled machines within 32 tiles\n  fac observe --problems --radius 12\n\nFor just your items, `fac inventory` is shorter."
     )]
     Observe {
-        /// How far to look, in tiles (1 to 32).
-        #[arg(long, default_value_t = 10.0, value_parser = parse_finite)]
-        radius: f64,
+        /// How far to look, in tiles (1 to 32) [default: 10, or 32 with
+        /// --problems].
+        #[arg(long, value_parser = parse_finite)]
+        radius: Option<f64>,
+        /// Only machines that aren't working.
+        #[arg(long)]
+        problems: bool,
+    },
+    /// The production window: what your factory made and used, per item
+    /// and fluid, per minute over the last minute (`made_1m`, `used_1m`)
+    /// and the last 10 minutes (`made_10m`, `used_10m`), and in all since
+    /// the map began (`made`, `used`). Busiest first; `idle` names what was
+    /// made or used before but not in the last 10 minutes. Name items to
+    /// see just those, 0 for one never made. Hand-crafted items count as
+    /// made, and what hand-crafting uses up as used. Use it to see that a
+    /// product line never started (made 0) or that something is used
+    /// faster than it is made (used above made).
+    #[command(
+        after_help = "Examples:\n  fac stats\n  fac stats chemical-science-pack sulfur\n  fac stats petroleum-gas            # fluids too"
+    )]
+    Stats {
+        /// Item or fluid names, e.g. iron-plate (default: everything).
+        items: Vec<String>,
     },
     /// What you carry: every item with its count, or only the items you
     /// name (0 for one you have none of).
@@ -156,7 +189,16 @@ pub enum Command {
     /// already stands there facing the same way, nothing is used up and the
     /// result says `already_there`; facing another way, rotate it instead.
     /// If the building leaves you no walkable way out, the result says
-    /// `enclosed` and what to mine to get out.
+    /// `enclosed` and what to mine to get out. A machine on a powered
+    /// network shows the status it has once power reaches it. A drill or
+    /// inserter shows where its output goes (`drops_into`, with the belt
+    /// `lane` it lands on, or `drops_at` on the ground) and an inserter
+    /// where it takes from (`picks_from`, with the `lane` it takes from
+    /// first, or `picks_at` with nothing there); `warnings` says so when
+    /// its output would land on the ground or on a belt lane that already
+    /// carries something else, or it has nothing to take from. A belt says
+    /// what it does to the belt it points into: `continues` it end on,
+    /// `sideloads` onto one `lane` of it, or `curves` it (see below).
     ///
     /// With --to, drag a straight line of them (belts, pipes, walls, poles
     /// with --spacing) from X,Y to the --to end, as a player does while
@@ -169,7 +211,7 @@ pub enum Command {
     /// of items, something in the way, the walk ending out of build reach of
     /// the next one) with how many it placed and where the next one goes.
     #[command(
-        after_help = "Examples:\n  fac place stone-furnace 3,4\n  fac place burner-mining-drill -70,-6 --direction south\n  fac place transport-belt 5.5,0.5 --direction east\n  fac place underground-belt 6.5,0.5 --direction east                     # entrance\n  fac place underground-belt 10.5,0.5 --direction east --belt-type output # exit\n  fac place transport-belt 0.5,0.5 --to 30.5,0.5 --wait   # 31 belts moving east\n  fac place pipe 2.5,-3.5 --to 2.5,-20.5                   # a job; follow it with fac job\n  fac place small-electric-pole 0.5,2.5 --to 40.5,2.5 --spacing 7\n\nUnderground belts: give the entrance and the exit the same --direction, the\nway items travel (both east above, for items moving east), and put the exit\nfurther along that way with at most 4 tiles between them (underground-belt;\nfast and express go further). The result shows `underground` (input or\noutput) and, once the pair joins, `paired_with`: the other end. Don't rotate\nan end to make an exit: rotating turns it into the other kind facing the\nopposite way, which doesn't join the entrance.\n\nA line's job shows `placed`, `already_there`, `tiles` (how many the line\nhas) and `next` (where the next one goes) as it runs. Starting a line stops a\nrunning walk or mine, and a new walk, mine or line stops it."
+        after_help = "Examples:\n  fac place stone-furnace 3,4\n  fac place burner-mining-drill -70,-6 --direction south\n  fac place transport-belt 5.5,0.5 --direction east\n  fac place underground-belt 6.5,0.5 --direction east                     # entrance\n  fac place underground-belt 10.5,0.5 --direction east --belt-type output # exit\n  fac place transport-belt 0.5,0.5 --to 30.5,0.5 --wait   # 31 belts moving east\n  fac place pipe 2.5,-3.5 --to 2.5,-20.5                   # a job; follow it with fac job\n  fac place small-electric-pole 0.5,2.5 --to 40.5,2.5 --spacing 7\n\nUnderground belts: give the entrance and the exit the same --direction, the\nway items travel (both east above, for items moving east), and put the exit\nfurther along that way with at most 4 tiles between them (underground-belt;\nfast and express go further). The result shows `underground` (input or\noutput) and, once the pair joins, `paired_with`: the other end. Don't rotate\nan end to make an exit: rotating turns it into the other kind facing the\nopposite way, which doesn't join the entrance.\n\nBelts, lanes and inserters: a belt has two lanes, `left` and `right` facing\nthe way items travel. Each lane holds 4 items a tile and a transport-belt\nmoves 7.5 items/s on each. Items on a lane move in single file: one that no\nmachine along the belt takes stops at its end, and the lane stops behind it\nuntil the item is taken off. So put one item on each lane, and two on one\nlane only on purpose.\n- An inserter drops onto the far lane of a belt crossing in front of it,\n  and onto the right lane of a belt running toward or away from it. It\n  takes from the near lane first (the left lane of a belt running toward\n  or away from it), then the other lane.\n- A mining drill drops onto the near lane of a belt crossing in front of\n  it, and onto the right lane of a belt running toward or away from it,\n  except that a burner drill drops onto the left lane of one running toward\n  it.\n- On a curve an inserter drops onto the lane farther from it, and a drill\n  beside the curve's outer side onto the outer lane.\n- A belt pointing into the side of another sideloads: both its lanes go onto\n  the near lane of the other belt. But when nothing feeds that tile from\n  behind, the tile turns into a curve instead (`curves`) and both lanes carry\n  on round it: add a belt behind that tile, or point the side belt at a tile\n  that has one.\n- Sideloading an underground belt's entrance or exit lets through only the\n  lane over the half of its tile that is belt (`blocked_lane` is the other):\n  a way to take one lane off a belt.\n- A belt pointing into another's back (`continues`) and a splitter keep each\n  lane on its side.\n`drops_into.lane` and `picks_from.lane` say which lane; `fac inspect` and\n`fac observe` show what is on each.\n\nA line's job shows `placed`, `already_there`, `tiles` (how many the line\nhas) and `next` (where the next one goes) as it runs. Starting a line stops a\nrunning walk or mine, and a new walk, mine or line stops it."
     )]
     Place {
         /// Item name, e.g. stone-furnace.
@@ -232,8 +274,8 @@ pub enum Command {
     /// picks up the items lying on it, as by hand, from every lane: both
     /// belts of a splitter, and an underground belt's lanes below ground
     /// too. If there is nothing, the error says what a machine is doing
-    /// (when its next item is done, or what it lacks), or that a belt has
-    /// nothing on it.
+    /// (when its next item is done, or what it lacks, naming the
+    /// ingredients it is short of), or that a belt has nothing on it.
     #[command(
         after_help = "Examples:\n  fac take 3,4                    # the plates a furnace made\n  fac take 3,4 coal 2             # any item, from any slot\n  fac take 3,4 coal --count 2     # the same\n  fac take 5.5,0.5 iron-plate 4   # plates off a belt tile"
     )]
@@ -254,6 +296,8 @@ pub enum Command {
     /// belt turns around instead: an entrance becomes an exit facing the
     /// opposite way, and an exit an entrance. One end of a joined pair
     /// turns the other with it, so the pair carries items the other way.
+    /// A belt then says what it does to the belt it now points into, as
+    /// `fac place` does (`continues`, `sideloads` or `curves`).
     #[command(after_help = "Examples:\n  fac rotate 5.5,0.5")]
     Rotate {
         /// Position as X,Y.
@@ -266,12 +310,22 @@ pub enum Command {
     /// how much ore a tile has; a rocket silo's rocket parts, rocket status
     /// and payload; which end of an underground belt it is and its partner;
     /// the items on each lane of a belt, underground belt or splitter
-    /// (`lanes`, left and right facing the way items travel).
+    /// (`lanes`, left and right facing the way items travel), and `turns`
+    /// (left or right) for a belt that is a curve.
     /// A pole, or a machine on electric power, shows its network's `power`:
     /// `demand_kw`, `capacity_kw` and `satisfaction` (below 1 is
     /// `low_power`: add generators). A drill or inserter shows `drops_into`
-    /// the building its output goes into, or `drops_at` when nothing is
-    /// there and it would land on the ground.
+    /// the building its output goes into, with the `lane` of a belt it
+    /// lands on, or `drops_at` when nothing is there and it would land on
+    /// the ground; an inserter shows `picks_from` the building it takes
+    /// from, with the `lane` of a belt it takes from first, or `picks_at`
+    /// when nothing is there. `fac place --help` explains lanes. A machine
+    /// short of ingredients shows `missing`: each ingredient it has less
+    /// of than one craft takes (`have`, `need`).
+    /// `rates` is what a machine goes through at full power, per second: a
+    /// drill's ore, an assembler's or furnace's crafts, ingredients and
+    /// products at its crafting speed. A belt shows `capacity_per_s`, the
+    /// most items it moves per second (15 for a transport-belt).
     #[command(
         after_help = "Examples:\n  fac inspect 3,4\n  fac inspect 2.5,-4.5   # a pole: its network's power\n  fac inspect 5.5,0.5    # a belt: what is on each lane"
     )]
@@ -350,6 +404,32 @@ pub enum Command {
         #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
         at: (f64, f64),
     },
+    /// Take a screenshot of what your screen shows: the game view centred
+    /// on you, 1920x1080 pixels, with alt-mode info on, lit as the game is
+    /// at that moment (darker at night). Over a machine it shows the
+    /// warning a player sees: a yellow plug when it is in no pole's supply
+    /// area or its poles have no generator, a red lightning bolt when its
+    /// network has too little power, a red fuel icon when it has no fuel;
+    /// and in alt mode the recipe an assembler makes, the items on belts,
+    /// and where pipes and belts end or fail to join. It writes a PNG and
+    /// prints its `path`; look at it with your own image viewer or file
+    /// reading tool. The result also gives the `tick`, the `zoom`, the
+    /// `center` (where you stand) and the `area` of map tiles it covers
+    /// (`left_top`, `right_bottom`). Needs a world started with a camera;
+    /// without one it fails as `unavailable`.
+    #[command(
+        after_help = "Examples:\n  fac screenshot                     # screenshot-<tick>.png in this directory\n  fac screenshot -o base.png         # replaces base.png\n  fac screenshot --zoom 0.5          # zoomed out: 120x68 tiles\n  fac screenshot --zoom 2            # zoomed in: 30x17 tiles\n\nZoom 1 shows 60x34 tiles around you. You can zoom from 0.5 (furthest) to 3\n(closest)."
+    )]
+    Screenshot {
+        /// Where to write the PNG [default: a new screenshot-<tick>.png in the
+        /// current directory].
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Zoom, from 0.5 (furthest out) to 3 (closest in); 1 is the game's
+        /// default.
+        #[arg(long, value_parser = parse_finite)]
+        zoom: Option<f64>,
+    },
 }
 
 #[derive(clap::Args)]
@@ -366,8 +446,17 @@ pub struct WaitArg {
 pub async fn run(cli: Cli) -> ExitCode {
     match cli.command {
         Command::Status => agent_call(&cli.socket, "status", Value::Null).await,
-        Command::Observe { radius } => {
-            agent_call(&cli.socket, "observe", json!({ "radius": radius })).await
+        Command::Observe { radius, problems } => {
+            let params = json!({ "radius": radius, "problems": problems });
+            agent_call(&cli.socket, "observe", params).await
+        }
+        Command::Stats { items } => {
+            let params = if items.is_empty() {
+                Value::Null
+            } else {
+                json!({ "items": items })
+            };
+            agent_call(&cli.socket, "stats", params).await
         }
         Command::Inventory { items } => {
             let params = if items.is_empty() {
@@ -475,6 +564,7 @@ pub async fn run(cli: Cli) -> ExitCode {
         Command::Launch { at: (x, y) } => {
             agent_call(&cli.socket, "launch", json!({ "x": x, "y": y })).await
         }
+        Command::Screenshot { output, zoom } => screenshot(&cli.socket, output, zoom).await,
     }
 }
 
@@ -509,6 +599,87 @@ async fn job_call(socket: &Path, method: &str, params: Value, wait: Option<f64>)
         Some(id) => agent_call(socket, "wait", json!({ "id": id, "timeout": timeout })).await,
         None => print_response(started),
     }
+}
+
+/// Ask the daemon for what the agent's screen shows and write the PNG it
+/// sends back: to `output`, else to a new `screenshot-<tick>.png` in the
+/// current directory. Prints the result with the file's `path` in place of
+/// the image data.
+async fn screenshot(socket: &Path, output: Option<PathBuf>, zoom: Option<f64>) -> ExitCode {
+    let response = match client::call(socket, "screen", json!({ "zoom": zoom })).await {
+        Ok(response) => response,
+        failed @ Err(_) => return print_response(failed),
+    };
+    let id = response.id;
+    let mut result = match response.result {
+        Some(Value::Object(result)) if response.ok => result,
+        _ => return print_response(Ok(response)),
+    };
+    let failure =
+        |code, message: String| print_response(Ok(protocol::Response::err(id, code, message)));
+    let png = match result
+        .remove(protocol::PNG_FIELD)
+        .as_ref()
+        .and_then(Value::as_str)
+        .map(|data| base64::engine::general_purpose::STANDARD.decode(data))
+    {
+        Some(Ok(png)) => png,
+        _ => {
+            return failure(
+                protocol::ErrorCode::GameError,
+                "the daemon sent no PNG data".into(),
+            );
+        }
+    };
+    let tick = result.get("tick").and_then(Value::as_u64).unwrap_or(0);
+    match write_png(output, tick, &png) {
+        Ok(path) => {
+            result.insert("path".into(), json!(path));
+            print_response(Ok(protocol::Response::ok(id, Value::Object(result))))
+        }
+        Err(err) => failure(protocol::ErrorCode::BadRequest, format!("{err:#}")),
+    }
+}
+
+/// Write `png` to `output`, replacing it, or to the first of
+/// `screenshot-<tick>.png`, `screenshot-<tick>-2.png`, ... that doesn't
+/// exist yet. Returns the absolute path.
+fn write_png(output: Option<PathBuf>, tick: u64, png: &[u8]) -> anyhow::Result<PathBuf> {
+    use std::io::Write as _;
+
+    let path = match output {
+        Some(path) => {
+            std::fs::write(&path, png).with_context(|| format!("writing {}", path.display()))?;
+            path
+        }
+        None => {
+            let mut n = 1;
+            loop {
+                let path = PathBuf::from(if n == 1 {
+                    format!("screenshot-{tick}.png")
+                } else {
+                    format!("screenshot-{tick}-{n}.png")
+                });
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                {
+                    Ok(mut file) => {
+                        file.write_all(png)
+                            .with_context(|| format!("writing {}", path.display()))?;
+                        break path;
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+                    Err(err) => {
+                        return Err(anyhow::Error::from(err)
+                            .context(format!("creating {}", path.display())));
+                    }
+                }
+            }
+        }
+    };
+    Ok(std::path::absolute(&path).unwrap_or(path))
 }
 
 pub async fn agent_call(socket: &Path, method: &str, params: Value) -> ExitCode {

@@ -7,8 +7,9 @@
 //!   this socket.
 //!
 //! Optionally it also supervises graphical spectator clients (`viewer.rs`):
-//! a camera for screenshots and a window for watching live. Every call on
-//! either socket is appended to `<run_dir>/calls.jsonl`.
+//! a camera for screenshots (the dev `screenshot` and the agent's `screen`)
+//! and a window for watching live. Every call on either socket is appended
+//! to `<run_dir>/calls.jsonl`.
 
 use std::fs;
 use std::io::Write;
@@ -19,8 +20,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
+use base64::Engine as _;
 use factobot::protocol::{
-    ErrorBody, ErrorCode, PROTOCOL_VERSION, Request, Response, wait_timeout_error,
+    ErrorBody, ErrorCode, PNG_FIELD, PROTOCOL_VERSION, Request, Response, wait_timeout_error,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -342,6 +344,7 @@ fn log_call(
     let unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis());
+    let unpictured = without_png(response);
     let entry = json!({
         "unix_ms": unix_ms,
         "duration_ms": started.elapsed().as_secs_f64() * 1000.0,
@@ -349,7 +352,7 @@ fn log_call(
         "tick": tick,
         "method": request.map(|r| r.method.as_str()),
         "params": request.map(|r| &r.params),
-        "response": response,
+        "response": unpictured.as_ref().unwrap_or(response),
     });
     let mut line = entry.to_string();
     line.push('\n');
@@ -382,6 +385,7 @@ async fn handle(state: &State, surface: Surface, request: &Request) -> Outcome {
             failed => failed,
         },
         (_, "wait") => wait_for_job(state, &request.params).await,
+        (_, "screen") => screen(state, &request.params).await,
         (_, method) if AGENT_METHODS.contains(&method) => {
             let (result, tick) = call_mod(state, method, &request.params).await;
             (result.map(empty_tables_as_lists), tick)
@@ -391,7 +395,7 @@ async fn handle(state: &State, surface: Surface, request: &Request) -> Outcome {
             let (result, tick) = call_mod(state, "milestones", &Value::Null).await;
             (result.map(milestones_result), tick)
         }
-        (Surface::Dev, "screenshot") => (screenshot(state, &request.params).await, None),
+        (Surface::Dev, "screenshot") => screenshot(state, &request.params).await,
         (Surface::Dev, "lua") => match request.params.get("code").and_then(Value::as_str) {
             Some(code) => call_command(state, &format!("/factobot-dev {code}")).await,
             None => (
@@ -459,11 +463,99 @@ async fn restart(state: &State, snapshot: Option<&Path>) -> Result<(), ErrorBody
     })
 }
 
+/// What the agent's screen shows (decision 67): 1920x1080, the most common
+/// player screen.
+const SCREEN_WIDTH: u32 = 1920;
+const SCREEN_HEIGHT: u32 = 1080;
+/// Pixels per tile at zoom 1, the game's default zoom.
+const TILE_PX: f64 = 32.0;
+/// Zoom a player has with a character: in as far as 3, and out as far as the
+/// game view goes, 200 tiles across a 16:9 screen (0.3 at 1920 px; probed
+/// with `LuaPlayer::zoom_limits` on 2.1.24). The agent's view stops at 0.5,
+/// 60 tiles each way, so it stays on the 5x5 chunks its body has revealed,
+/// at least 64 tiles each way (decision 31).
+const SCREEN_ZOOM: std::ops::RangeInclusive<f64> = 0.5..=3.0;
+
+/// One render by the camera client.
+struct Shot {
+    /// Map position at the centre of the image; `None` centres it on the
+    /// agent's body.
+    at: Option<(f64, f64)>,
+    zoom: f64,
+    width: u32,
+    height: u32,
+    /// Daytime to light it with (0 is noon); `None` keeps the surface's own.
+    daytime: Option<f64>,
+}
+
+/// A finished render: the PNG in the camera's script-output, which the
+/// caller moves or deletes, and the map position at its centre.
+struct Rendered {
+    file: PathBuf,
+    center: (f64, f64),
+}
+
+/// Render with the camera client and wait until the PNG is written. The
+/// tick is the one the mod took the screenshot on.
+async fn render(state: &State, shot: &Shot) -> (Result<Rendered, ErrorBody>, Option<u64>) {
+    let Some(camera_dir) = state.game.lock().await.camera_dir() else {
+        return (
+            Err(ErrorBody {
+                code: ErrorCode::Unavailable,
+                message: "no camera: screenshots need a world started with a camera \
+                          (fac daemon --camera; playtests: --camera)"
+                    .into(),
+            }),
+            None,
+        );
+    };
+    let n = state.screenshots.fetch_add(1, Ordering::Relaxed);
+    let game_path = format!("factobot/shot-{n}.png");
+    // A file left by an earlier daemon on this run directory must not pass for the new render.
+    let file = camera_dir.join("script-output").join(&game_path);
+    let _ = fs::remove_file(&file);
+    let mut params = json!({
+        "player": viewer::Kind::Camera.player_name(),
+        "path": game_path,
+        "zoom": shot.zoom,
+        "width": shot.width,
+        "height": shot.height,
+    });
+    if let Some((x, y)) = shot.at {
+        params["x"] = x.into();
+        params["y"] = y.into();
+    }
+    if let Some(daytime) = shot.daytime {
+        params["daytime"] = daytime.into();
+    }
+    let (reply, tick) = call_mod(state, "screenshot", &params).await;
+    let reply = match reply {
+        Ok(reply) => reply,
+        Err(err) => return (Err(err), tick),
+    };
+    let center = match (reply["center"]["x"].as_f64(), reply["center"]["y"].as_f64()) {
+        (Some(x), Some(y)) => (x, y),
+        _ => {
+            return (
+                Err(ErrorBody {
+                    code: ErrorCode::GameError,
+                    message: format!("the mod's screenshot gave no centre: {reply}"),
+                }),
+                tick,
+            );
+        }
+    };
+    let written = wait_for_png(&file).await.map_err(|err| ErrorBody {
+        code: ErrorCode::GameError,
+        message: format!("{err:#}"),
+    });
+    (written.map(|()| Rendered { file, center }), tick)
+}
+
 /// Render part of the map with the camera client and return the PNG path.
-async fn screenshot(state: &State, params: &Value) -> Result<Value, ErrorBody> {
+async fn screenshot(state: &State, params: &Value) -> Outcome {
     let number =
         |key: &str, default: f64| params.get(key).and_then(Value::as_f64).unwrap_or(default);
-    let (x, y) = (number("x", 0.0), number("y", 0.0));
     let zoom = number("zoom", 1.0);
     let (width, height) = (
         number("width", 1280.0) as u32,
@@ -471,49 +563,109 @@ async fn screenshot(state: &State, params: &Value) -> Result<Value, ErrorBody> {
     );
     let sizes_ok = (1..=8192).contains(&width) && (1..=8192).contains(&height);
     if !sizes_ok || zoom <= 0.0 {
-        return Err(bad_params(
-            "screenshot needs 1-8192 px sizes and a positive zoom",
-        ));
+        return (
+            Err(bad_params(
+                "screenshot needs 1-8192 px sizes and a positive zoom",
+            )),
+            None,
+        );
     }
-    let n = state.screenshots.fetch_add(1, Ordering::Relaxed);
-    let game_path = format!("factobot/shot-{n}.png");
-    let lua = format!(
-        "game.take_screenshot{{player = \"{camera}\", position = {{{x}, {y}}}, \
-         resolution = {{{width}, {height}}}, zoom = {zoom}, path = \"{game_path}\", \
-         show_gui = false, show_entity_info = true, daytime = 0, force_render = true}}",
-        camera = viewer::Kind::Camera.player_name(),
-    );
-    let camera_dir = state
-        .game
-        .lock()
-        .await
-        .camera_dir()
-        .ok_or_else(|| ErrorBody {
-            code: ErrorCode::Unavailable,
-            message: "no camera: start the daemon with --camera".into(),
-        })?;
-    // A file left by an earlier daemon on this run directory must not pass for the new render.
-    let rendered = camera_dir.join("script-output").join(&game_path);
-    let _ = fs::remove_file(&rendered);
-    let (reply, tick) = call_command(state, &format!("/factobot-dev {lua}")).await;
-    reply?;
-
-    wait_for_png(&rendered).await.map_err(|err| ErrorBody {
-        code: ErrorCode::GameError,
-        message: format!("{err:#}"),
-    })?;
-    let dest = match params.get("path").and_then(Value::as_str) {
-        Some(path) => PathBuf::from(path),
-        None => state
-            .config
-            .run_dir
-            .join("screenshots")
-            .join(format!("shot-{n}.png")),
+    let shot = Shot {
+        at: Some((number("x", 0.0), number("y", 0.0))),
+        zoom,
+        width,
+        height,
+        daytime: Some(0.0),
     };
-    copy_save(&rendered, &dest)
-        .and_then(|()| fs::remove_file(&rendered).map_err(Into::into))
-        .map_err(|err| bad_params(&format!("{err:#}")))?;
-    Ok(json!({ "path": dest, "tick": tick, "width": width, "height": height }))
+    let (rendered, tick) = render(state, &shot).await;
+    let saved = rendered.and_then(|rendered| {
+        let dest = match params.get("path").and_then(Value::as_str) {
+            Some(path) => PathBuf::from(path),
+            // `shot-<n>.png`, numbered by the daemon.
+            None => state
+                .config
+                .run_dir
+                .join("screenshots")
+                .join(rendered.file.file_name().unwrap_or_default()),
+        };
+        copy_save(&rendered.file, &dest)
+            .and_then(|()| fs::remove_file(&rendered.file).map_err(Into::into))
+            .map_err(|err| bad_params(&format!("{err:#}")))?;
+        Ok(json!({ "path": dest, "tick": tick, "width": width, "height": height }))
+    });
+    (saved, tick)
+}
+
+/// What the agent's screen shows: the camera's render centred on its body,
+/// returned as base64 PNG data, since the agent can't read the run directory.
+async fn screen(state: &State, params: &Value) -> Outcome {
+    let zoom = match params.get("zoom") {
+        None | Some(Value::Null) => 1.0,
+        Some(zoom) => match zoom.as_f64() {
+            Some(zoom) if SCREEN_ZOOM.contains(&zoom) => zoom,
+            _ => {
+                return (
+                    Err(bad_params(&format!(
+                        "zoom must be a number from {} to {}",
+                        SCREEN_ZOOM.start(),
+                        SCREEN_ZOOM.end()
+                    ))),
+                    None,
+                );
+            }
+        },
+    };
+    let shot = Shot {
+        at: None,
+        zoom,
+        width: SCREEN_WIDTH,
+        height: SCREEN_HEIGHT,
+        daytime: None,
+    };
+    let (rendered, tick) = render(state, &shot).await;
+    let result = rendered.and_then(|rendered| {
+        let png = fs::read(&rendered.file);
+        let _ = fs::remove_file(&rendered.file);
+        let png = png.map_err(|err| ErrorBody {
+            code: ErrorCode::GameError,
+            message: format!("reading {}: {err}", rendered.file.display()),
+        })?;
+        let (x, y) = rendered.center;
+        let half_width = f64::from(SCREEN_WIDTH) / (2.0 * TILE_PX * zoom);
+        let half_height = f64::from(SCREEN_HEIGHT) / (2.0 * TILE_PX * zoom);
+        let point = |x: f64, y: f64| json!({ "x": round2(x), "y": round2(y) });
+        Ok(json!({
+            "tick": tick,
+            "width": SCREEN_WIDTH,
+            "height": SCREEN_HEIGHT,
+            "zoom": zoom,
+            "center": point(x, y),
+            "area": {
+                "left_top": point(x - half_width, y - half_height),
+                "right_bottom": point(x + half_width, y + half_height),
+            },
+            PNG_FIELD: base64::engine::general_purpose::STANDARD.encode(png),
+        }))
+    });
+    (result, tick)
+}
+
+fn round2(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
+}
+
+/// A response to log in place of one that carries PNG data: the same, with
+/// the data's length in `png_base64_bytes` instead of the data.
+fn without_png(response: &Response) -> Option<Response> {
+    let result = response.result.as_ref()?.as_object()?;
+    let png = result.get(PNG_FIELD)?.as_str()?;
+    let mut kept: serde_json::Map<String, Value> = result
+        .iter()
+        .filter(|(key, _)| *key != PNG_FIELD)
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    kept.insert("png_base64_bytes".into(), png.len().into());
+    Some(Response::ok(response.id, Value::Object(kept)))
 }
 
 /// The client writes screenshots asynchronously; a PNG is complete once its
@@ -606,6 +758,7 @@ async fn call_command(state: &State, command: &str) -> Outcome {
 const AGENT_METHODS: &[&str] = &[
     "observe",
     "inventory",
+    "stats",
     "map",
     "walk",
     "mine",

@@ -1,4 +1,4 @@
-//! Daemon socket protocol, version 2.
+//! Daemon socket protocol, version 3.
 //!
 //! Newline-delimited JSON over a Unix socket. Every client (the `fac` CLI, the
 //! Python package, the MCP server) speaks this protocol; `docs/protocol.md`
@@ -7,7 +7,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
+
+/// The field of a `screen` result that holds the screenshot as base64 PNG
+/// data. The daemon's call log keeps its length in place of the data.
+pub const PNG_FIELD: &str = "png_base64";
 
 /// Longest `timeout`, in seconds, that the `wait` method accepts.
 pub const WAIT_MAX_S: f64 = 600.0;

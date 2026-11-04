@@ -1,7 +1,8 @@
 //! Graphical Factorio clients that join a game server as spectators.
 //!
 //! - The **camera** renders under its own Xvfb display (Mesa llvmpipe, no
-//!   GPU) and takes screenshots for `fac dev screenshot`.
+//!   GPU) and takes screenshots for `fac dev screenshot` and the agent's
+//!   `fac screenshot`.
 //! - The **viewer** opens a normal window on the caller's display so a
 //!   person can watch the game live.
 //! - **`fac watch`** opens the same window on another machine, joining a
@@ -664,15 +665,20 @@ fn client_command(
     let write_dir = dir.join("write-data");
     fs::create_dir_all(&write_dir)?;
     let config_ini = dir.join("config.ini");
-    let cache = if atlas == Atlas::Off {
-        ""
-    } else {
-        "[graphics]\ncache-sprite-atlas=true\n"
-    };
+    let mut graphics = String::from("[graphics]\n");
+    if atlas != Atlas::Off {
+        graphics.push_str("cache-sprite-atlas=true\n");
+    }
+    if name == Kind::Camera.player_name() {
+        // Warning icons (no power, unplugged, no fuel, ...) blink on and off
+        // every half second of the client's own clock, so half of all
+        // screenshots missed them (probed on 2.1.24).
+        graphics.push_str("enable-warning-icons-blinking=false\n");
+    }
     fs::write(
         &config_ini,
         format!(
-            "[path]\nread-data={}\nwrite-data={}\n{cache}",
+            "[path]\nread-data={}\nwrite-data={}\n{graphics}",
             client_dir.join("data").display(),
             write_dir.display()
         ),

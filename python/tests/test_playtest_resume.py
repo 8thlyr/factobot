@@ -206,7 +206,7 @@ def test_preset_with_a_skill_is_resumed_until_the_rocket_launches(
     else:
         assert resumed[resumed.index("-p") + 1] == message
         assert resumed[resumed.index("--setting-sources") + 1] == "user,local"
-        assert resumed[resumed.index("--tools") + 1] == "Bash,Skill"
+        assert resumed[resumed.index("--tools") + 1] == "Bash,Read,Skill"
 
 
 def test_resumes_stop_at_the_cap(

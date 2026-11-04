@@ -67,7 +67,8 @@ enum Command {
         /// Start from a copy of this save (only used when the run directory has no save).
         #[arg(long)]
         save: Option<PathBuf>,
-        /// Keep a spectator client on a private Xvfb display for `fac dev screenshot`.
+        /// Keep a spectator client on a private Xvfb display for `fac dev
+        /// screenshot` and the agent's `fac screenshot`.
         #[arg(long)]
         camera: bool,
         /// Keep a spectator client open in a window on the current display.
