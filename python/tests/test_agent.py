@@ -422,6 +422,8 @@ def test_crude_oil_cannot_be_mined_by_hand(world: World) -> None:
         world.agent.call("mine", {"x": 2.5, "y": 0.5})
 
     assert rejected.value.code == "rejected"
+    assert "place a pumpjack" in str(rejected.value)
+    assert "pipe" in str(rejected.value)
     assert world.agent.call("jobs")["running"] == []
 
 
@@ -571,9 +573,18 @@ def test_crafts_lost_with_the_body_end_and_later_crafts_still_finish(
 @pytest.mark.parametrize(
     ("recipe", "reason"),
     [
-        ("inserter", "not unlocked"),
+        ("inserter", "electronics unlocks it when you craft 10 copper-plate"),
         ("iron-plate", "needs a machine"),
         ("iron-gear-wheel", "can hand-craft 0"),
+        ("pumpjack", "research oil-gathering"),
+        ("oil-refinery", "oil-processing unlocks it when you mine crude-oil"),
+        ("chemical-plant", "oil-processing unlocks it when you mine crude-oil"),
+        ("plastic-bar", "research plastics"),
+        ("sulfur", "research sulfur-processing"),
+        ("advanced-circuit", "research advanced-circuit"),
+        ("engine-unit", "research engine"),
+        ("chemical-science-pack", "research chemical-science-pack"),
+        ("basic-oil-processing", "oil-processing unlocks it when you mine crude-oil"),
     ],
 )
 def test_crafts_the_rules_forbid_are_rejected(world: World, recipe: str, reason: str) -> None:
@@ -1796,6 +1807,71 @@ def test_research_queues_none_when_the_engine_refuses_a_prerequisite(world: Worl
 
     assert "would not take logistics; nothing was queued" in message
     assert world.agent.call("research")["queue"] == ["automation"]
+
+
+def test_oil_machines_take_oil_recipes_and_fluids_are_not_items(world: World) -> None:
+    give(world, "oil-refinery", 1)
+    give(world, "chemical-plant", 1)
+    give(world, "assembling-machine-1", 1)
+    give(world, "wooden-chest", 1)
+    refinery = world.agent.call("place", {"item": "oil-refinery", "x": 0.5, "y": 6.5})
+    plant = world.agent.call("place", {"item": "chemical-plant", "x": 5.5, "y": 0.5})
+    assembler = world.agent.call("place", {"item": "assembling-machine-1", "x": -4.5, "y": 0.5})
+    chest = world.agent.call("place", {"item": "wooden-chest", "x": 1.5, "y": -1.5})
+    assert refinery["type"] == "assembling-machine"
+    assert plant["type"] == "assembling-machine"
+
+    def at(entity: dict[str, Any]) -> dict[str, float]:
+        return {"x": entity["position"]["x"], "y": entity["position"]["y"]}
+
+    assert "oil-processing unlocks it when you mine crude-oil" in rejected(
+        world, "set_recipe", {**at(refinery), "recipe": "basic-oil-processing"}
+    )
+    assert "research plastics" in rejected(
+        world, "set_recipe", {**at(plant), "recipe": "plastic-bar"}
+    )
+    assert "including a chemical plant or an oil refinery" in rejected(
+        world, "set_recipe", {**at(chest), "recipe": "iron-gear-wheel"}
+    )
+
+    world.lua(
+        "for _, name in pairs({"
+        "'basic-oil-processing', 'advanced-oil-processing', 'plastic-bar', "
+        "'sulfur', 'advanced-circuit', 'chemical-science-pack'}) do "
+        "game.forces.player.recipes[name].enabled = true end"
+    )
+    assert "can't be crafted by hand" in rejected(
+        world, "craft", {"recipe": "basic-oil-processing"}
+    )
+    assert "needs a machine for oil-processing" in rejected(
+        world, "set_recipe", {**at(assembler), "recipe": "basic-oil-processing"}
+    )
+    assert "needs a machine for chemistry" in rejected(
+        world, "set_recipe", {**at(assembler), "recipe": "plastic-bar"}
+    )
+
+    made = world.agent.call("set_recipe", {**at(refinery), "recipe": "basic-oil-processing"})
+    assert made["entity"]["recipe"] == "basic-oil-processing"
+    assert made["entity"]["name"] == "oil-refinery"
+    plastic = world.agent.call("set_recipe", {**at(plant), "recipe": "plastic-bar"})
+    assert plastic["entity"]["recipe"] == "plastic-bar"
+    science = world.agent.call("set_recipe", {**at(assembler), "recipe": "chemical-science-pack"})
+    assert science["entity"]["recipe"] == "chemical-science-pack"
+    switched = world.agent.call("set_recipe", {**at(assembler), "recipe": "advanced-circuit"})
+    assert switched["entity"]["recipe"] == "advanced-circuit"
+
+    for method, params in [
+        ("insert", {**at(chest), "item": "petroleum-gas"}),
+        ("take", {**at(chest), "item": "crude-oil"}),
+        ("inventory", {"items": ["water"]}),
+        ("place", {"item": "sulfuric-acid", "x": 3, "y": 3}),
+    ]:
+        message = rejected(world, method, params)
+        assert "is a fluid" in message
+        assert "pipes" in message
+    assert "there is no item called not-a-thing" in rejected(
+        world, "inventory", {"items": ["not-a-thing"]}
+    )
 
 
 def test_an_assembler_makes_what_it_is_told(world: World) -> None:

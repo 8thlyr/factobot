@@ -1085,6 +1085,13 @@ local function mine(params)
     or mineable.required_fluid
     or (category and not hand_categories[category])
   then
+    -- Crude oil is a fluid resource. A player pumps it with a pumpjack;
+    -- the character's mining categories don't include it (decision 65).
+    if entity.name == "crude-oil" then
+      reject(
+        "crude-oil can't be mined by hand; place a pumpjack on the well (it pumps crude into a pipe)"
+      )
+    end
     reject(entity.name .. " can't be mined by hand")
   end
   if natural then
@@ -1190,6 +1197,21 @@ local function string_param(params, key)
     bad_params(key .. " must be a name")
   end
   return value
+end
+
+-- A fluid is not an item: a player pipes crude oil, petroleum and water,
+-- and never carries them (decision 65).
+local function reject_unless_item(name)
+  if prototypes.item[name] then
+    return
+  end
+  if prototypes.fluid[name] then
+    reject(
+      name
+        .. " is a fluid; it moves through pipes. fac inspect shows a machine's fluids and pipes_to"
+    )
+  end
+  reject("there is no item called " .. name)
 end
 
 ---@return string?
@@ -1641,7 +1663,7 @@ local function building_param(params)
   local item_name = string_param(params, "item")
   local item = prototypes.item[item_name]
   if not item then
-    reject("there is no item called " .. item_name)
+    reject_unless_item(item_name)
   end
   local prototype = item.place_result
   if not prototype then
@@ -1963,7 +1985,7 @@ local function insert(params)
   local entity = reachable_entity(character, params)
   local item = string_param(params, "item")
   if not prototypes.item[item] then
-    reject("there is no item called " .. item)
+    reject_unless_item(item)
   end
   local stacks = held_stacks(character, item)
   local have = 0
@@ -2026,7 +2048,7 @@ local function take(params)
   local entity = reachable_entity(character, params)
   local item = optional_string_param(params, "item")
   if item and not prototypes.item[item] then
-    reject("there is no item called " .. item)
+    reject_unless_item(item)
   end
   local wanted =
     math.floor(number_param(params, "count", TRANSFER_MAX_COUNT, 1, TRANSFER_MAX_COUNT))
@@ -2195,14 +2217,85 @@ local function inspect(params)
   return view
 end
 
+-- What unlocks a technology that labs don't research, in words.
+local function trigger_text(trigger)
+  if trigger.type == "craft-item" then
+    local item = trigger.item
+    return string.format(
+      "craft %d %s",
+      trigger.count or 1,
+      type(item) == "table" and item.name or item
+    )
+  elseif trigger.type == "mine-entity" then
+    return "mine " .. table.concat(trigger.entities or {}, " or ")
+  end
+  return trigger.type
+end
+
+-- Technologies that unlock each recipe, from prototype effects. Built once:
+-- prototypes don't change during a game. Enabled technologies only, so a
+-- technology the scenario turns off is not named (decision 65).
+local recipe_technologies
+local function technologies_unlocking(recipe_name)
+  if not recipe_technologies then
+    recipe_technologies = {}
+    for _, tech in pairs(prototypes.technology) do
+      if tech.enabled then
+        for _, effect in pairs(tech.effects) do
+          if effect.type == "unlock-recipe" and effect.recipe then
+            local list = recipe_technologies[effect.recipe]
+            if not list then
+              list = {}
+              recipe_technologies[effect.recipe] = list
+            end
+            list[#list + 1] = tech.name
+          end
+        end
+      end
+    end
+    for _, list in pairs(recipe_technologies) do
+      table.sort(list)
+    end
+  end
+  return recipe_technologies[recipe_name] or {}
+end
+
+-- A locked recipe names the technology a player would see on it, and a
+-- trigger technology's action (oil-processing when a pumpjack extracts crude).
+local function locked_recipe_message(recipe_name)
+  local techs = technologies_unlocking(recipe_name)
+  if #techs == 0 then
+    return recipe_name .. " is not unlocked yet"
+  end
+  local parts = {}
+  local labs = {}
+  for _, name in ipairs(techs) do
+    local trigger = prototypes.technology[name].research_trigger
+    if trigger then
+      parts[#parts + 1] = string.format("%s unlocks it when you %s", name, trigger_text(trigger))
+    else
+      labs[#labs + 1] = name
+    end
+  end
+  if #labs > 0 then
+    parts[#parts + 1] = "research " .. table.concat(labs, " or ")
+  end
+  return recipe_name .. " is not unlocked yet; " .. table.concat(parts, "; ")
+end
+
 -- Choose what an assembling machine makes, as a player does in its window.
--- Ingredients it held that the new recipe doesn't use come back to the
--- inventory, spilled at the body's feet if it is full.
+-- A chemical plant and an oil refinery are assembling machines too
+-- (chemistry and oil-processing). Ingredients it held that the new recipe
+-- doesn't use come back to the inventory, spilled at the body's feet if it
+-- is full.
 local function set_recipe(params)
   local character = body()
   local entity = reachable_entity(character, params)
   if entity.type ~= "assembling-machine" then
-    reject(entity.name .. " has no recipe to choose; only assembling machines do")
+    reject(
+      entity.name
+        .. " has no recipe to choose; only assembling machines do, including a chemical plant or an oil refinery"
+    )
   end
   local name = string_param(params, "recipe")
   local prototype = prototypes.recipe[name]
@@ -2211,7 +2304,7 @@ local function set_recipe(params)
   end
   ---@cast prototype LuaRecipePrototype
   if not character.force.recipes[name].enabled then
-    reject(name .. " is not unlocked yet")
+    reject(locked_recipe_message(name))
   end
   -- The game takes a recipe the machine can't make without an error and
   -- leaves it with none (probed), so the mod checks the categories.
@@ -2246,21 +2339,6 @@ local function set_recipe(params)
 end
 
 -- Research ---------------------------------------------------------------------
-
--- What unlocks a technology that labs don't research, in words.
-local function trigger_text(trigger)
-  if trigger.type == "craft-item" then
-    local item = trigger.item
-    return string.format(
-      "craft %d %s",
-      trigger.count or 1,
-      type(item) == "table" and item.name or item
-    )
-  elseif trigger.type == "mine-entity" then
-    return "mine " .. table.concat(trigger.entities or {}, " or ")
-  end
-  return trigger.type
-end
 
 local function queued_names(force)
   local queued = {}
@@ -2627,7 +2705,7 @@ local function craft(params)
   ---@cast prototype LuaRecipePrototype
   local recipe = character.force.recipes[params.recipe]
   if not recipe.enabled then
-    reject(params.recipe .. " is not unlocked yet")
+    reject(locked_recipe_message(params.recipe))
   end
   local by_hand = false
   for _, category in pairs(prototype.categories) do
@@ -2723,7 +2801,7 @@ local function inventory(params)
       bad_params("items must be a list of item names")
     end
     if not prototypes.item[name] then
-      reject("there is no item called " .. name)
+      reject_unless_item(name)
     end
     items[#items + 1] = { name = name, count = main.get_item_count(name) }
   end

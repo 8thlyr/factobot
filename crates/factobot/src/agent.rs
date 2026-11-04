@@ -60,7 +60,8 @@ pub enum Command {
         items: Vec<String>,
     },
     /// Resource patches and water on the explored map, nearest first: ore,
-    /// stone, coal, oil, water. Walking reveals the area around the agent.
+    /// stone, coal, crude oil, water. Walking reveals the area around the
+    /// agent. Crude oil is not mined: a pumpjack on a well pumps it into a pipe.
     #[command(after_help = "Examples:\n  fac map")]
     Map,
     /// Walk to a position along a planned route, at running speed. One walk
@@ -91,6 +92,10 @@ pub enum Command {
     /// in reach: see `reach` in `fac observe`. Resources, trees and rocks
     /// need `mine` reach (2.7 tiles to their edge), so walk up to them with
     /// `--within 2` first; fish, buildings and items need `interact` reach.
+    /// Crude oil (`crude-oil` on `fac map`) is not mined by hand. The error
+    /// says to place a pumpjack on the well; the pumpjack pumps into a pipe.
+    /// The pumpjack recipe stays locked until `oil-gathering` is researched,
+    /// and the craft error names that technology.
     #[command(
         after_help = "Examples:\n  fac walk 11.3,-58.6 --within 2 --wait\n  fac mine 11.3,-58.6            # a tree: mines it down\n  fac mine -74.5,-6.5 --count 10 --wait\n  fac mine 58.1,1.8 --wait        # a fish from `fac observe`\n  fac mine 3,4 --wait             # pick up your stone furnace\n\nA new walk, mine or line replaces the running one."
     )]
@@ -110,9 +115,16 @@ pub enum Command {
     /// are used before any are crafted: the job's `used` lists what it
     /// took. The job's `eta_tick` says when it should be done. Crafting runs
     /// alongside walking and mining, so you can walk and build while it
-    /// runs instead of waiting for it.
+    /// runs instead of waiting for it. A locked recipe's error names the
+    /// technology that unlocks it (`fac research TECH` queues it,
+    /// `fac research TECH --show` looks it up). Refineries, chemical plants,
+    /// plastic bars, sulfur, advanced circuits and chemical science packs
+    /// stay locked until that technology is researched. `oil-processing`,
+    /// which unlocks the refinery, the chemical plant and
+    /// `basic-oil-processing`, is not researched in labs: it unlocks when a
+    /// pumpjack extracts crude oil.
     #[command(
-        after_help = "Examples:\n  fac craft iron-gear-wheel --count 4\n  fac craft stone-furnace --wait"
+        after_help = "Examples:\n  fac craft iron-gear-wheel --count 4\n  fac craft stone-furnace --wait\n  fac craft pumpjack                         # locked until oil-gathering\n  fac craft advanced-circuit --count 2       # locked until advanced-circuit\n  fac craft chemical-science-pack --count 2  # needs oil products; the error names the technology"
     )]
     Craft {
         /// Recipe name, e.g. iron-gear-wheel.
@@ -190,7 +202,9 @@ pub enum Command {
     /// parts' ingredients and a rocket's payload into a rocket silo. The
     /// building takes only what it can use. Asking for more than you carry
     /// puts in what you have and the result's `short` says how many were
-    /// missing; carrying none is an error.
+    /// missing; carrying none is an error. Fluids such as crude-oil,
+    /// petroleum-gas and water are not items. The error says to move them
+    /// through pipes; `fac inspect` then shows `fluids` and `pipes_to`.
     #[command(
         after_help = "Examples:\n  fac insert 3,4 coal 5\n  fac insert 3,4 coal --count 5   # the same\n  fac insert 3,4 iron-ore         # all you carry\n  fac insert 3,4 coal 50          # carrying 20: inserted 20, short 30\n  fac insert 12.5,0.5 productivity-module 4\n  fac insert 12.5,0.5 raw-fish 1  # the rocket's payload"
     )]
@@ -261,10 +275,20 @@ pub enum Command {
         #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
         at: (f64, f64),
     },
-    /// Choose what an assembling machine in reach makes. Ingredients inside
-    /// that the new recipe doesn't use come back to your inventory, or are
-    /// dropped at your feet if it is full.
-    #[command(after_help = "Examples:\n  fac recipe 10.5,4.5 iron-gear-wheel")]
+    /// Choose what a machine in reach makes. Assembling machines, chemical
+    /// plants and oil refineries all count: a chemical plant and an oil
+    /// refinery are assembling machines. Ingredients inside that the new recipe
+    /// doesn't use come back to your inventory, or are dropped at your feet
+    /// if it is full. A locked recipe's error names the technology, as
+    /// `fac craft` does. If this machine can't make the recipe, the error
+    /// names the crafting category (`chemistry` for plastic and sulfur,
+    /// `oil-processing` for basic and advanced oil processing). Then
+    /// `fac inspect`: `fluid_ingredient_shortage` means a pipe is missing
+    /// from that recipe's fluid port, and `pipes_to` lists the pipes that
+    /// did join.
+    #[command(
+        after_help = "Examples:\n  fac recipe 10.5,4.5 iron-gear-wheel\n  fac recipe 0.5,0.5 basic-oil-processing   # an oil refinery\n  fac recipe 4.5,-6.5 plastic-bar           # a chemical plant\n  fac recipe 8.5,4.5 advanced-circuit       # an assembling machine\n  fac recipe 8.5,6.5 chemical-science-pack"
+    )]
     Recipe {
         /// Position as X,Y.
         #[arg(value_parser = parse_pair, allow_hyphen_values = true)]
@@ -283,7 +307,12 @@ pub enum Command {
     /// needed. Labs need power and science packs. Some early technologies
     /// instead unlock when you craft or mine something; if the technology is
     /// one, or a missing prerequisite is one, nothing is queued and the
-    /// message names what to craft or mine.
+    /// message names what to craft or mine. Chemical science
+    /// (`chemical-science-pack`) needs `advanced-circuit` and
+    /// `sulfur-processing`, which need oil. `oil-processing` unlocks when a
+    /// pumpjack extracts crude oil, not in labs; until then queueing
+    /// `plastics` or `chemical-science-pack` names that trigger and queues
+    /// nothing.
     #[command(
         after_help = "Examples:\n  fac research\n  fac research automation\n  fac research automation --cancel\n  fac research chemical-science-pack --show   # look it up without queueing\n  fac research --researched                   # also list what is researched\n\n--show gives a technology's state (researched, current, queued, available or\nlocked), cost, unlocks, prerequisites, `needs` (every prerequisite still to\nresearch, each after its own prerequisites) and `leads_to`. `needs` can include\ntechnologies that unlock by an action rather than labs; --show on one gives its\n`trigger`."
     )]
@@ -514,5 +543,87 @@ mod tests {
     fn long_help_holds_the_guidance() {
         let long_about = Cli::command().get_long_about().unwrap().to_string();
         assert!(long_about.contains(GUIDANCE));
+    }
+
+    #[test]
+    fn oil_path_help_names_the_pumpjack_and_the_recipes() {
+        let cmd = Cli::command();
+        let about = |name: &str| {
+            cmd.find_subcommand(name)
+                .unwrap_or_else(|| panic!("no {name}"))
+                .get_about()
+                .unwrap_or_else(|| panic!("{name} has no about"))
+                .to_string()
+        };
+        let after = |name: &str| {
+            cmd.find_subcommand(name)
+                .unwrap()
+                .get_after_help()
+                .unwrap_or_else(|| panic!("{name} has no after_help"))
+                .to_string()
+        };
+        assert!(about("map").contains("pumpjack"), "{}", about("map"));
+        assert!(about("mine").contains("pumpjack"), "{}", about("mine"));
+        assert!(about("mine").contains("oil-gathering"), "{}", about("mine"));
+        assert!(
+            about("craft").contains("oil-processing"),
+            "{}",
+            about("craft")
+        );
+        assert!(
+            about("craft").contains("chemical science"),
+            "{}",
+            about("craft")
+        );
+        assert!(
+            about("recipe").contains("chemical plant"),
+            "{}",
+            about("recipe")
+        );
+        assert!(
+            about("recipe").contains("oil refinery"),
+            "{}",
+            about("recipe")
+        );
+        assert!(
+            about("recipe").contains("fluid_ingredient_shortage"),
+            "{}",
+            about("recipe")
+        );
+        assert!(
+            after("craft").contains("chemical-science-pack"),
+            "{}",
+            after("craft")
+        );
+        assert!(
+            after("craft").contains("advanced-circuit"),
+            "{}",
+            after("craft")
+        );
+        assert!(
+            after("recipe").contains("basic-oil-processing"),
+            "{}",
+            after("recipe")
+        );
+        assert!(
+            after("recipe").contains("plastic-bar"),
+            "{}",
+            after("recipe")
+        );
+        assert!(
+            about("research").contains("oil-processing"),
+            "{}",
+            about("research")
+        );
+        assert!(
+            about("research").contains("chemical-science-pack"),
+            "{}",
+            about("research")
+        );
+        assert!(
+            about("insert").contains("petroleum-gas"),
+            "{}",
+            about("insert")
+        );
     }
 }
