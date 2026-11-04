@@ -1409,6 +1409,55 @@ def test_a_long_handed_inserter_over_a_curves_feeder_works_it_as_an_end(
     assert lanes_at(world, 3.5, 0.5) == {outer: [{"name": "iron-plate", "count": 2}], inner: []}
 
 
+def test_an_inserter_takes_the_near_lane_of_an_underground_belt_or_splitter(
+    world: World,
+) -> None:
+    world.lua("storage.agent.character.teleport{0, -4}")
+    give(world, "burner-inserter", 4)
+    # An underground entrance and exit and a splitter running east, with
+    # iron on their left lanes and copper on their right.
+    east(world, "underground-belt", -4.5, 0.5, ", type='input'")
+    east(world, "underground-belt", -1.5, 0.5, ", type='output'")
+    east(world, "splitter", 3.5, 0)
+    for name, x, y, lines in (
+        ("underground-belt", -4.5, 0.5, (1, 2)),
+        ("underground-belt", -1.5, 0.5, (1, 2)),
+        ("splitter", 3.5, 0, (1, 2, 3, 4)),
+    ):
+        for line in lines:
+            item = "iron-plate" if line % 2 else "copper-plate"
+            on_lane(world, name, x, y, line, item, 2)
+    # Inserters north of the entrance and of the splitter's north half, and
+    # south of the exit and of the splitter's south half, each dropping into
+    # a chest beyond it.
+    picks = [
+        (-4.5, -0.5, "south", -1.5, "underground-belt", -4.5, 0.5, "left", "iron-plate"),
+        (-1.5, 1.5, "north", 2.5, "underground-belt", -1.5, 0.5, "right", "copper-plate"),
+        (3.5, -1.5, "south", -2.5, "splitter", 3.5, 0, "left", "iron-plate"),
+        (3.5, 1.5, "north", 2.5, "splitter", 3.5, 0, "right", "copper-plate"),
+    ]
+    for x, y, direction, chest_y, name, from_x, from_y, lane, _ in picks:
+        put(world, "wooden-chest", x, chest_y)
+        picking = world.agent.call(
+            "place", {"item": "burner-inserter", "x": x, "y": y, "direction": direction}
+        )
+        assert picking["picks_from"] == {
+            "name": name,
+            "position": {"x": from_x, "y": from_y},
+            "lane": lane,
+        }
+        fuel(world, "burner-inserter", x, y)
+    for _ in range(40):
+        world.run_ticks(5)
+        if all(items_in(world, "wooden-chest", p[0], p[3], "chest") for p in picks):
+            break
+    # Each chest holds only what its inserter took first: one a swing ahead
+    # of the others may have taken a second from the same lane.
+    for x, _, _, chest_y, *_, first in picks:
+        chest = world.agent.call("inspect", {"x": x, "y": chest_y})
+        assert {item["name"] for item in inventory(chest, "chest")} == {first}
+
+
 def test_a_drill_on_a_curve_fills_the_outer_lane_from_its_side(world: World) -> None:
     for x in range(-8, 10):
         for y in range(-8, -1):
@@ -1663,6 +1712,41 @@ def test_mixed_lanes_show_in_observe_and_place_warns_of_them(world: World) -> No
     names = {side: {entry["name"] for entry in items} for side, items in run["lanes"].items()}
     assert names["left"] == {"copper-plate"}
     assert {"iron-plate", "stone", "copper-plate", "iron-ore"} <= names["right"]
+
+
+def test_an_inserter_taking_from_an_assembler_warns_of_a_lane_its_product_would_mix_on(
+    world: World,
+) -> None:
+    put(world, "electric-energy-interface", 5, -6)
+    put(world, "medium-electric-pole", 2.5, -3.5)
+    world.lua("storage.agent.character.teleport{5, -1.5}")
+    for x in range(-4, 4):
+        east(world, "transport-belt", x + 0.5, -0.5)
+    on_lane(world, "transport-belt", -2.5, -0.5, 2, "copper-plate", 1)
+    put(world, "assembling-machine-1", 0.5, -3.5)
+    world.lua(
+        "local m = game.surfaces[1].find_entity('assembling-machine-1', {0.5, -3.5}) "
+        "m.set_recipe('iron-gear-wheel') m.insert{name = 'iron-plate', count = 10}"
+    )
+    give(world, "inserter", 1)
+
+    placed = world.agent.call(
+        "place", {"item": "inserter", "x": 0.5, "y": -1.5, "direction": "north"}
+    )
+    assert placed["picks_from"]["name"] == "assembling-machine-1"
+    assert placed["warnings"][0].startswith(
+        "it drops iron-gear-wheel onto the right lane of the transport-belt at 0.5, -0.5,"
+        " which already carries copper-plate"
+    )
+    # The machine's gears do land on that lane, behind the copper.
+    world.run_ticks(600)
+    run = next(
+        e
+        for e in world.agent.call("observe")["entities"]
+        if e.get("from") == {"x": -3.5, "y": -0.5}
+    )
+    names = {side: {entry["name"] for entry in items} for side, items in run["lanes"].items()}
+    assert names == {"left": set(), "right": {"copper-plate", "iron-gear-wheel"}}
 
 
 def test_the_mixed_lane_warning_sees_only_belts_within_32_tiles(world: World) -> None:
