@@ -4,7 +4,7 @@ Read this when you start the oil phase, and again before building purple, yellow
 
 ## Oil
 
-`oil-processing` finishes only when a powered pumpjack extracts crude. Until `fac research oil-processing --show` says researched, Q4 queues nothing and the rejection names `mine crude-oil`.
+`oil-processing` finishes only when a powered pumpjack extracts crude. Until `fac research oil-processing --show` says researched, Q4 queues nothing and the rejection names `oil-processing` and says it unlocks when you extract crude-oil with a pumpjack.
 
 1. Run research.md's Q2 check so `oil-gathering` is ahead of `electric-energy-distribution-1` in `fac research`'s `queue`. Craft pumpjacks (5 steel, 10 gears, 5 circuits, 10 pipes each) when `oil-gathering` is researched, and big poles once `electric-energy-distribution-1` is researched. On seed 1 the poles are the tested line in seed-1.md. Until that line joins the shore grid, the field shows `not_plugged_in_electric_network`.
 2. Place pumpjacks on the richest wells (seed-1.md lists them; elsewhere `fac map` shows `crude-oil` and `fac inspect` on a well shows its amount) and pipe the crude. If the poles are not researched yet, place the jacks and pipes, keep building the base, and power them the moment `fac research electric-energy-distribution-1 --show` says researched. Do not queue Q4 in that gap.
