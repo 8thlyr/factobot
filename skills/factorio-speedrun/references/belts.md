@@ -13,7 +13,7 @@ A belt has two lanes, `left` and `right` facing the way items travel. On a belt 
           south
 ```
 
-Each lane holds 4 items a tile and moves 7.5 items/s on a transport-belt (15 for the whole belt). The lanes never mix on their own. Items on a lane move in single file: an item that no machine along the belt takes stops at the belt's end, and the lane behind it stops too until you take it off. That is how one stray stone drill or brick furnace stops a plate belt. Keep one item on each lane and put two on one lane only on purpose, with something at the end that takes both.
+Each lane holds 4 items a tile and moves 7.5 items/s on a transport-belt (15 for the whole belt). The lanes never mix on their own. Items on a lane move in single file: an item that no machine along the belt takes piles up at the belt's end. A source that keeps dropping one, such as a stone drill or brick furnace beside a plate belt, fills that lane backwards from the end until the machines along it starve. Keep one item on each lane and put two on one lane only on purpose, with something at the end that takes both.
 
 | What | Which lane |
 |---|---|
