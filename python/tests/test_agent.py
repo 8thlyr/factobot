@@ -1798,6 +1798,18 @@ def test_research_blocks_on_a_prerequisite_unlocked_by_a_trigger(world: World) -
     assert world.agent.call("research")["queue"] == []
 
 
+def test_a_trigger_on_ore_the_character_cannot_mine_names_the_drill(world: World) -> None:
+    # Uranium ore needs sulfuric acid, so a hand cannot mine it; only a
+    # drill with a fluid input can.
+    message = rejected(world, "research", {"tech": "uranium-processing"})
+
+    assert message == (
+        "rejected: uranium-processing is not researched in labs; "
+        "it unlocks when you extract uranium-ore with an electric-mining-drill"
+    )
+    assert world.agent.call("research")["queue"] == []
+
+
 def test_research_queues_none_when_the_prerequisites_do_not_fit(world: World) -> None:
     research(world, "electronics", "steam-power", "automation-science-pack")
     for tech in ["automation", "logistics", "gun-turret", "military"]:
