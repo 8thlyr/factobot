@@ -1111,8 +1111,8 @@ def main(argv: list[str] | None = None) -> int:
         default=1800,
         metavar="SECONDS",
         help="seconds the agent may run before it is stopped, not counting world boot. "
-        "0 ends the run at once and is not unlimited; a long run needs a large count "
-        "such as 999999999 [default: 1800]",
+        "0 ends the run at once and is not unlimited; there is no unlimited value, so a "
+        "run that should keep going uses a large count such as 999999999 [default: 1800]",
     )
     parser.add_argument(
         "--out",
