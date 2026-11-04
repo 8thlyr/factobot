@@ -33,11 +33,11 @@ Each lane holds 4 items a tile and moves 7.5 items/s on a transport-belt (15 for
 
 An inserter takes only what the machine it feeds uses, so an assembler beside a two-lane belt takes what it needs from either lane.
 
-You don't have to work the lanes out. `fac place` and `fac inspect` on a drill or inserter show `drops_into` with the `lane` its output lands on, and an inserter's `picks_from` shows the `lane` it takes from first. `fac place` on a belt says what it does to the belt it points into: `continues` it, `sideloads` onto one `lane` of it (with `blocked_lane` on an underground belt), or `curves` it; `fac rotate` says the same. A belt that is a curve shows `turns` (left or right) in `fac inspect`. `fac observe` gives every belt run its `lanes`, so two items on one lane show at a glance. And `warnings` in `fac place` says when a drill or inserter would drop an item onto a lane that already carries another, or a drill stands over two resources. A `--to` line lists no buildings, so place a feeder belt's last tile with plain `fac place` to see `sideloads` or `curves`.
+You don't have to work the lanes out. `fac place` and `fac inspect` on a drill or inserter show `drops_into` with the `lane` its output lands on, and an inserter's `picks_from` shows the `lane` it takes from first. `fac place` on a belt says what it does to the belt it points into: `continues` it, `sideloads` onto one `lane` of it (with `blocked_lane` on an underground belt), or `curves` it; `fac rotate` says the same. A belt that is a curve shows `turns` (left or right) in `fac inspect`. `fac observe` gives every belt run its `lanes`, so two items on one lane show at a glance. And `warnings` in `fac place` says when a drill or inserter would drop an item onto a lane that already carries another within 32 tiles of you, or a drill stands over two resources. A `--to` line lists no buildings, so place a feeder belt's last tile with plain `fac place` to see `sideloads` or `curves`.
 
 ## Two drill rows fill both lanes (tested)
 
-Electric drills on both sides of an ore belt, each row facing the belt. Each drill drops onto its near lane, so the north row fills the left lane and the south row the right one: 8 drills, 4 ore/s, about half of what a belt carries.
+Electric drills on both sides of an ore belt, each row facing the belt. Each drill drops onto its near lane, so the north row fills the left lane and the south row the right one: 8 drills, 4 ore/s, about a quarter of the 15 items/s a transport-belt carries.
 
 ```
   y -1.5    [D v][D v][D v][D v]     electric drills facing south: left lane
@@ -102,7 +102,7 @@ fac place transport-belt 20.5,-0.5 --direction south   # curves: the tile at 20.
 fac place transport-belt 19.5,0.5 --direction east     # continues: the tile is straight again
 ```
 
-The belt behind the tile straightens it, and the feeder then sideloads. To merge two feeders into the very start of a trunk with nothing behind it, point them into that first tile from both sides at once: with an input on each side the tile stays straight and each feeder sideloads its near lane.
+The belt behind the tile straightens it, and the feeder then sideloads. To merge two feeders into the very start of a trunk with nothing behind it, point them into that first tile from both sides, and place both feeders' last tiles before items reach them: the first one's `fac place` says `curves`, since the tile curves until the second goes down, and with an input on each side the tile then stays straight and each feeder sideloads its near lane (the second one's `fac place` says `sideloads`).
 
 ## Iron on one lane, copper on the other (tested)
 
@@ -190,5 +190,5 @@ The north belt then carries only copper and the south belt only iron: the splitt
 - Decide what each lane carries before you lay a belt, and write it down with the coordinates.
 - Check `drops_into.lane` on every drill and inserter you place onto a belt, and read `warnings`.
 - Feed each consumer's lane on purpose: an inserter fills the far lane, a drill the near one; to fill the other lane, build on the other side of the belt or sideload it.
-- Point a feeder at a trunk tile with belt behind it, and check that `fac place` on its last tile says `sideloads`, not `curves`.
+- Point a feeder at a trunk tile with belt behind it, and check that `fac place` on its last tile says `sideloads`, not `curves`. The one exception is the first of two feeders merging into a trunk's first tile from both sides, which says `curves` until the second is down; the second must say `sideloads`.
 - After a line runs, `fac observe` its belts: a run whose lane lists two items where you planned one is contaminated. Find the machine whose `drops_into` names that lane, move it, then `fac take` the stray items off the belt.

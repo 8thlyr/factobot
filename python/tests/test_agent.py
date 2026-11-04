@@ -1295,6 +1295,13 @@ def test_a_placed_belt_says_whether_it_sideloads_curves_or_continues(world: Worl
     behind = place(-0.5, 4.5, "east")
     assert behind["continues"] == {"name": "transport-belt", "position": {"x": 0.5, "y": 4.5}}
     assert "turns" not in world.agent.call("inspect", {"x": 0.5, "y": 4.5})
+    # Two feeders into a first tile from both sides: the first curves it
+    # until the second goes down, which straightens it and sideloads.
+    for x in (-3.5, -2.5, -1.5):
+        east(world, "transport-belt", x, -6.5)
+    assert "curves" in place(-3.5, -7.5, "south")
+    assert place(-3.5, -5.5, "north")["sideloads"]["lane"] == "right"
+    assert "turns" not in world.agent.call("inspect", {"x": -3.5, "y": -6.5})
 
     # Into the side of an underground entrance only the lane over its belt
     # half gets on; the lane over the tunnel half is blocked.
@@ -1394,6 +1401,34 @@ def test_mixed_lanes_show_in_observe_and_place_warns_of_them(world: World) -> No
     names = {side: {entry["name"] for entry in items} for side, items in run["lanes"].items()}
     assert names["left"] == {"copper-plate"}
     assert {"iron-plate", "stone", "copper-plate", "iron-ore"} <= names["right"]
+
+
+def test_the_mixed_lane_warning_sees_only_belts_within_32_tiles(world: World) -> None:
+    world.lua("storage.agent.character.teleport{0, -3}")
+    for x in range(-6, 46):
+        east(world, "transport-belt", x + 0.5, 0.5)
+    # Iron plates on the right lane 44 tiles away along the belt: out of sight.
+    on_lane(world, "transport-belt", 44.5, 0.5, 2, "iron-plate", 1)
+    for x in (0.5, 2.5):
+        put(world, "wooden-chest", x, -1.5)
+        world.lua(
+            f"game.surfaces[1].find_entity('wooden-chest', {{{x}, -1.5}})"
+            ".insert{name='copper-plate', count=10}"
+        )
+    give(world, "inserter", 2)
+
+    def place(x: float) -> dict[str, Any]:
+        return world.agent.call(
+            "place", {"item": "inserter", "x": x, "y": -0.5, "direction": "north"}
+        )
+
+    assert "warnings" not in place(0.5)
+    # The same lane 20 tiles away is in sight.
+    on_lane(world, "transport-belt", 20.5, 0.5, 2, "iron-plate", 1)
+    assert place(2.5)["warnings"][0].startswith(
+        "it drops copper-plate onto the right lane of the transport-belt at 2.5, 0.5,"
+        " which already carries iron-plate"
+    )
 
 
 def test_take_picks_items_off_a_belt_in_reach(world: World) -> None:

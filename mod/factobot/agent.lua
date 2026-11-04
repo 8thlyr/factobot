@@ -1490,9 +1490,12 @@ local function keeps_lanes(from, to)
 end
 
 -- The belts joined to a belt with its lanes kept, up and down from it,
--- through underground belts: one lane the length of the belt.
+-- through underground belts: one lane the length of the belt, as far as a
+-- player at `here` sees it. Each way stops at the first belt farther than
+-- OBSERVE_MAX_RADIUS from there, the most `inspect` and `observe` see
+-- (decision 36).
 local BELT_WALK_MAX = 200
-local function lane_belts(belt)
+local function lane_belts(belt, here)
   local found, seen = { belt }, { [belt.unit_number] = true }
   local function walk(from, downstream)
     for _ = 1, BELT_WALK_MAX do
@@ -1510,7 +1513,11 @@ local function lane_belts(belt)
           end
         end
       end
-      if not nextb or seen[nextb.unit_number] then
+      if
+        not nextb
+        or seen[nextb.unit_number]
+        or distance(here, nextb.position) > OBSERVE_MAX_RADIUS
+      then
         return
       end
       seen[nextb.unit_number] = true
@@ -2138,9 +2145,10 @@ end
 -- Why a drill's or inserter's output would share a belt lane with other
 -- items, where what it drops is known before it runs: a drill over two
 -- resources drops both, and a lane that already carries something else,
--- anywhere along it, mixes. A lane moves in single file, so an item no
--- machine along it takes stops at its end and holds up the rest.
-local function mixed_lane_warning(entity, view)
+-- anywhere along it within sight of `character`, mixes. A lane moves in
+-- single file, so an item no machine along it takes stops at its end and
+-- holds up the rest.
+local function mixed_lane_warning(entity, view, character)
   local lane = view.drops_into and view.drops_into.lane
   if not lane then
     return nil
@@ -2167,7 +2175,7 @@ local function mixed_lane_warning(entity, view)
   for _, name in ipairs(drops) do
     dropped[name] = true
   end
-  for _, belt in ipairs(lane_belts(target)) do
+  for _, belt in ipairs(lane_belts(target, character.position)) do
     local left, right = lane_contents(belt)
     for _, entry in ipairs(lane == "left" and left or right) do
       if not dropped[entry.name] then
@@ -2219,7 +2227,7 @@ local function place(params)
   -- What a player sees at once from the arrows of the building's ghost: an
   -- output that lands on the ground, an inserter with nothing to take from,
   -- items that would share a belt lane with others.
-  local warnings = { mixed_lane_warning(entity, view) }
+  local warnings = { mixed_lane_warning(entity, view, character) }
   if view.drops_at then
     warnings[#warnings + 1] = string.format(
       "its output lands on the ground at %s, %s: no belt or building is there to take it",
