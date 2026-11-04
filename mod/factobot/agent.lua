@@ -1086,7 +1086,7 @@ local function mine(params)
     or (category and not hand_categories[category])
   then
     -- Crude oil is a fluid resource. A player pumps it with a pumpjack;
-    -- the character's mining categories don't include it (decision 65).
+    -- the character's mining categories don't include it (decision 66).
     if entity.name == "crude-oil" then
       reject(
         "crude-oil can't be mined by hand; place a pumpjack on the well (it pumps crude into a pipe)"
@@ -1200,7 +1200,7 @@ local function string_param(params, key)
 end
 
 -- A fluid is not an item: a player pipes crude oil, petroleum and water,
--- and never carries them (decision 65).
+-- and never carries them (decision 66).
 local function reject_unless_item(name)
   if prototypes.item[name] then
     return
@@ -2243,7 +2243,7 @@ local function extracting_drills(resource_name)
 end
 
 -- What unlocks a technology that labs don't research, in words. A resource
--- the character can't mine by hand names the drill instead (decision 65:
+-- the character can't mine by hand names the drill instead (decision 66:
 -- oil-processing fires when a pumpjack extracts crude).
 local function trigger_text(trigger)
   if trigger.type == "craft-item" then
@@ -2274,7 +2274,7 @@ end
 
 -- Technologies that unlock each recipe, from prototype effects. Built once:
 -- prototypes don't change during a game. Enabled technologies only, so a
--- technology the scenario turns off is not named (decision 65).
+-- technology the scenario turns off is not named (decision 66).
 local recipe_technologies
 local function technologies_unlocking(recipe_name)
   if not recipe_technologies then
