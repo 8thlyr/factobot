@@ -1,4 +1,4 @@
-# Daemon protocol, version 2
+# Daemon protocol, version 3
 
 Every factobot client (the `fac` CLI, the Python package, the MCP server) talks to the daemon with this protocol. The Rust types in `crates/factobot/src/protocol.rs` are the reference implementation; change both together and bump the version on any breaking change.
 
@@ -27,7 +27,7 @@ The daemon creates a missing socket directory with mode 0700. It appends every c
 ## Request
 
 ```json
-{"v": 2, "id": 7, "method": "status", "params": null}
+{"v": 3, "id": 7, "method": "status", "params": null}
 ```
 
 | Field | Type | Meaning |
@@ -40,8 +40,8 @@ The daemon creates a missing socket directory with mode 0700. It appends every c
 ## Response
 
 ```json
-{"v": 2, "id": 7, "ok": true, "result": {}}
-{"v": 2, "id": 7, "ok": false, "error": {"code": "unknown_method", "message": "unknown method \"jump\""}}
+{"v": 3, "id": 7, "ok": true, "result": {}}
+{"v": 3, "id": 7, "ok": false, "error": {"code": "unknown_method", "message": "unknown method \"jump\""}}
 ```
 
 | Error code | Meaning |
@@ -60,7 +60,7 @@ No params. Returns:
 
 ```json
 {
-  "daemon": {"version": "0.1.0", "protocol": 2},
+  "daemon": {"version": "0.1.0", "protocol": 3},
   "game": {
     "tick": 227,
     "tick_paused": false,
