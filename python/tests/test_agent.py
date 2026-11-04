@@ -1243,9 +1243,11 @@ def test_an_inserter_drops_onto_the_far_lane_and_takes_from_the_near_one(world: 
         world.run_ticks(5)
         if all(items_in(world, "wooden-chest", x, 2.5, "chest") for x, _, _ in picks):
             break
+    # Each chest holds only what its inserter took first: one a swing ahead
+    # of the other may have taken a second from the same lane.
     for x, _, first in picks:
         chest = world.agent.call("inspect", {"x": x, "y": 2.5})
-        assert inventory(chest, "chest") == [{"name": first, "count": 1}]
+        assert {item["name"] for item in inventory(chest, "chest")} == {first}
 
 
 def test_a_drill_drops_onto_the_near_lane(world: World) -> None:
@@ -1344,9 +1346,11 @@ def test_an_inserter_on_a_curve_drops_onto_the_far_lane_and_takes_from_the_near_
         world.run_ticks(5)
         if all(items_in(world, "wooden-chest", cx, cy, "chest") for _, _, _, cx, cy, _, _ in picks):
             break
+    # Each chest holds only what its inserter took first: one a swing ahead
+    # of the other may have taken a second from the same lane.
     for _, _, _, chest_x, chest_y, _, first in picks:
         chest = world.agent.call("inspect", {"x": chest_x, "y": chest_y})
-        assert inventory(chest, "chest") == [{"name": first, "count": 1}]
+        assert {item["name"] for item in inventory(chest, "chest")} == {first}
 
 
 def test_a_long_handed_inserter_over_a_curves_feeder_works_it_as_an_end(world: World) -> None:
