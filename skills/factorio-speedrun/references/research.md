@@ -29,7 +29,7 @@ Issue each batch as one burst of calls when its condition holds: issue as many a
 | Q1 | First lab powered and holding 10 hand-crafted red packs | `automation`, `electric-mining-drill`, `logistic-science-pack`, `steel-processing`, `logistics` |
 | Q2 | Q1 down to 1 or 2 technologies | `automation-2`, `research-speed-1` (opt), `engine`, `fluid-handling`, `oil-gathering`, `advanced-material-processing`, `electric-energy-distribution-1` |
 | Q3 | Q2 down to 1 or 2 technologies; go place a pumpjack meanwhile | `radar`, `research-speed-2` (opt), `toolbelt` (opt), `logistics-2`, `railway`, `concrete`, `solar-energy` |
-| Q4 | Right after `oil-processing` fires | `plastics`, `advanced-circuit`, `sulfur-processing`, `chemical-science-pack`, `battery`, `modules`, `productivity-module` |
+| Q4 | `fac research oil-processing --show` says researched (a pumpjack `fac inspect` shows `working` with `crude-oil` in `fluids`; endgame.md) | `plastics`, `advanced-circuit`, `sulfur-processing`, `chemical-science-pack`, `battery`, `modules`, `productivity-module` |
 | Q5 | Q4 down to 1 or 2, while building refinery, red circuits and blue | `speed-module`, `flammables`, `electric-energy-accumulators`, `mining-productivity-1` (opt, skip if blue is nearly ready) |
 | Q6 | First blue packs reach the labs | `advanced-material-processing-2`, `production-science-pack`, `processing-unit`, `productivity-module-2`, `speed-module-2`, `advanced-oil-processing`, `lubricant` |
 | Q7 | Q6 down to 1 or 2; build purple now | `electric-engine`, `robotics`, `low-density-structure`, `utility-science-pack`, `rocket-fuel` |
@@ -39,6 +39,16 @@ Issue each batch as one burst of calls when its condition holds: issue as many a
 The queue is first in, first out, and labs work only on its head. A red-only technology at the head holds back every green technology behind it, and labs starved of red stall the whole queue. So `logistic-science-pack` comes right after `electric-mining-drill`: its recipe gates every green assembler you place. `radar` is needed only by `rocket-silo`, so it waits for Q3. `fast-inserter` (opt) goes in whenever a slot is free and one inserter has to move more than 0.86 items/s. In a test run with the older order (`logistics` and `steel-processing` ahead of `logistic-science-pack`, then `radar` and `fast-inserter` ahead of `automation-2`), the two red techs took 13 minutes on a starved red supply before `logistic-science-pack` started, and the labs then spent 5 more minutes on radar and fast inserter while green packs waited. A second run with the same order repeated it: `logistic-science-pack` started only at 23:32, and 52 green packs sat in chests from 31:16 to 35:41 behind `radar` and `fast-inserter`.
 
 Keep Q2's order: `electric-energy-distribution-1` (3,600 lab-s) goes after `oil-gathering`. In a test run `fluid-handling` and `oil-gathering` were rejected because `engine` wasn't queued yet; re-added a minute later, they landed behind `electric-energy-distribution-1`, which took 10 minutes on six labs, and `oil-gathering` was still at 95% at 60:00. After any rejection, `fac research` shows the order; `--cancel` the technology that jumped ahead and queue it again at the end.
+
+Hard check, as soon as the Q2 calls return. `fac research` prints `queue` as names, the current technology first. `oil-gathering` must appear before `electric-energy-distribution-1`. If `oil-gathering` is already ahead and the poles are absent, `fac research electric-energy-distribution-1` appends them. Run the cancel only when the poles sit earlier, or when `oil-gathering` is missing and the poles are already in `queue`:
+
+```
+fac research electric-energy-distribution-1 --cancel
+fac research oil-gathering
+fac research electric-energy-distribution-1
+```
+
+Skip a call that rejects because that technology is already out of the queue or already in it, then run `fac research` again. The pass is `oil-gathering` ahead of the poles. If `fac research oil-gathering` rejects for a missing prerequisite, `fac research oil-gathering --show` lists `needs` (`engine`, then `fluid-handling`); queue that name, then `oil-gathering`, then the poles. Cancelling the poles drops technologies behind them that depend on them. Q2 has none.
 
 If `oil-processing` fires while the tail of Q3 (`railway`, `concrete`, `solar-energy`) still has more than about 10 minutes left and green packs are short, cancel those three, queue Q4, and re-queue them in Q5.
 
