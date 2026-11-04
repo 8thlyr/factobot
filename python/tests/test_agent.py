@@ -2986,6 +2986,9 @@ def without(entry: dict[str, Any], key: str) -> dict[str, Any]:
 
 
 def test_stats_shows_what_is_made_and_used_per_minute(world: World) -> None:
+    # The fixture clears item statistics; fluids earlier tests moved would
+    # show up here too.
+    world.lua("game.forces.player.get_fluid_production_statistics(game.surfaces[1]).clear()")
     eei_grid(world)
     put(world, "assembling-machine-1", 2.5, -3.5)
     machine = "game.surfaces[1].find_entity('assembling-machine-1', {2.5, -3.5})"
@@ -3031,6 +3034,22 @@ def test_stats_shows_what_is_made_and_used_per_minute(world: World) -> None:
     assert "there is no item or fluid called gear" in rejected(world, "stats", {"items": ["gear"]})
     shown = cli(world, "stats", "iron-gear-wheel")
     assert shown["result"]["items"][0]["made"] == 12
+    assert world.agent.call("stats")["idle"] == []
+
+    # Over 10 minutes later the gears and plates are idle, and a wooden
+    # chest crafted now is not.
+    world.lua("game.speed = 1000")
+    try:
+        world.run_ticks(36600)
+    finally:
+        world.lua("game.speed = 1")
+    give(world, "wood", 2)
+    chest = world.agent.call("craft", {"recipe": "wooden-chest", "count": 1})
+    world.run_ticks(60)
+    assert job(world, chest["id"])["state"] == "done"
+    later = world.agent.call("stats")
+    assert [entry["name"] for entry in later["items"]] == ["wood", "wooden-chest"]
+    assert later["idle"] == ["iron-gear-wheel", "iron-plate"]
 
 
 def test_a_starved_machine_names_the_ingredient_it_is_short_of(world: World) -> None:
