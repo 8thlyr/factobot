@@ -203,6 +203,7 @@ def test_preset_with_a_skill_is_resumed_until_the_rocket_launches(
     if preset == "omp":
         assert resumed[-1] == message
         assert resumed[resumed.index("--skills") + 1] == "zebra"
+        assert resumed[resumed.index("--tools") + 1] == "bash,read"
     else:
         assert resumed[resumed.index("-p") + 1] == message
         assert resumed[resumed.index("--setting-sources") + 1] == "user,local"
