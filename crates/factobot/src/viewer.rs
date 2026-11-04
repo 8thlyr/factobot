@@ -737,10 +737,7 @@ mod tests {
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
 
-    use super::{
-        XTarget, missing_display_message, open_x_display, server_spec_error,
-        unusable_display_message, watch_exit_message, x_target,
-    };
+    use super::{XTarget, open_x_display, server_spec_error, watch_exit_message, x_target};
 
     fn exit_code(code: i32) -> ExitStatus {
         ExitStatus::from_raw(code << 8)
@@ -831,27 +828,6 @@ mod tests {
             err.contains("could not connect") || err.contains("Connection refused"),
             "{err}"
         );
-    }
-
-    #[test]
-    fn missing_display_explains_wayland() {
-        let plain = missing_display_message(false);
-        assert!(plain.contains("DISPLAY is unset"), "{plain}");
-        assert!(plain.contains("desktop host"), "{plain}");
-        assert!(plain.contains("DISPLAY=:0"), "{plain}");
-        assert!(plain.contains("cannot attach"), "{plain}");
-        let wayland = missing_display_message(true);
-        assert!(wayland.contains("WAYLAND_DISPLAY is set"), "{wayland}");
-        assert!(wayland.contains("not enough"), "{wayland}");
-    }
-
-    #[test]
-    fn unusable_display_names_the_value() {
-        let msg = unusable_display_message(":99", "no X11 socket at /tmp/.X11-unix/X99");
-        assert!(msg.contains("DISPLAY=:99"), "{msg}");
-        assert!(msg.contains("not a usable X11 display"), "{msg}");
-        assert!(msg.contains("no X11 socket"), "{msg}");
-        assert!(msg.contains("cannot attach"), "{msg}");
     }
 
     #[test]

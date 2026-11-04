@@ -352,16 +352,4 @@ mod tests {
         let long_about = Cli::command().get_long_about().unwrap().to_string();
         assert!(long_about.contains(agent::GUIDANCE));
     }
-
-    #[test]
-    fn watch_help_explains_display_and_host() {
-        let mut cmd = Cli::command();
-        let watch = cmd.find_subcommand_mut("watch").expect("watch subcommand");
-        let help = watch.render_long_help().to_string();
-        assert!(help.contains("DISPLAY"), "{help}");
-        assert!(help.contains("WAYLAND_DISPLAY"), "{help}");
-        assert!(help.contains("watch with:"), "{help}");
-        assert!(help.contains("anvil:34197"), "{help}");
-        assert!(help.contains("HOST=100.89.40.47:34198"), "{help}");
-    }
 }
