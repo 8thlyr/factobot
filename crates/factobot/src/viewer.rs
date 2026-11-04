@@ -350,13 +350,22 @@ pub async fn require_window_display() -> Result<String> {
 
 #[derive(Debug)]
 enum XTarget {
-    Local(u16),
-    Tcp { host: String, port: u16 },
+    /// The socket `/tmp/.X11-unix/XN`, then TCP on `tcp_port` when set.
+    Local {
+        number: u16,
+        tcp_port: Option<u16>,
+    },
+    Tcp {
+        host: String,
+        port: u16,
+    },
 }
 
 /// `DISPLAY` as an X server to connect to. A local display (`:0`, `unix:0`)
-/// is the socket `/tmp/.X11-unix/XN`. A display with a host is TCP on port
-/// `6000 + N`, which is how an SSH X11 forward is reached.
+/// is the socket `/tmp/.X11-unix/XN`; a bare `:N` falls back to TCP on
+/// `localhost:6000+N` when that socket refuses, as libxcb does. A display
+/// with a host is TCP on port `6000 + N`, which is how an SSH X11 forward is
+/// reached.
 fn x_target(display: &str) -> Result<XTarget, String> {
     let display = display.trim();
     let (host, rest) = if let Some(rest) = display.strip_prefix('[') {
@@ -376,6 +385,7 @@ fn x_target(display: &str) -> Result<XTarget, String> {
     let number: u16 = number
         .parse()
         .map_err(|_| format!("display number in {display:?} is out of range"))?;
+    let port = u16::try_from(6000u32 + u32::from(number)).ok();
     let (protocol, host) = match host.split_once('/') {
         Some((protocol, host)) => (protocol, host.to_owned()),
         None => ("", host),
@@ -386,10 +396,15 @@ fn x_target(display: &str) -> Result<XTarget, String> {
         || host == "unix"
         || host == "local";
     if local {
-        return Ok(XTarget::Local(number));
+        // libxcb (`_xcb_open`) tries TCP only when DISPLAY names neither a
+        // protocol nor a host.
+        let bare = protocol.is_empty() && host.is_empty();
+        return Ok(XTarget::Local {
+            number,
+            tcp_port: port.filter(|_| bare),
+        });
     }
-    let port = u16::try_from(6000u32 + u32::from(number))
-        .map_err(|_| format!("display number in {display:?} is out of range"))?;
+    let port = port.ok_or_else(|| format!("display number in {display:?} is out of range"))?;
     Ok(XTarget::Tcp { host, port })
 }
 
@@ -398,46 +413,55 @@ fn x_target(display: &str) -> Result<XTarget, String> {
 /// same `XAUTHORITY` this process has.
 fn open_x_display(display: &str) -> Result<(), String> {
     match x_target(display)? {
-        XTarget::Local(number) => {
-            let path = PathBuf::from(format!("/tmp/.X11-unix/X{number}"));
-            // On Linux, libxcb tries the abstract socket `@/tmp/.X11-unix/XN`
-            // before the file, so a server is reachable even where `/tmp` is
-            // private (a sandbox, a container sharing the host's network).
-            if connect_abstract(&path) {
-                return Ok(());
+        XTarget::Local { number, tcp_port } => match (connect_local(number), tcp_port) {
+            (Err(problem), Some(port)) => {
+                connect_tcp("localhost", port).map_err(|tcp| format!("{problem}, and {tcp}"))
             }
-            if !path.exists() {
-                return Err(format!(
-                    "no X11 socket at {} or its abstract name",
-                    path.display()
-                ));
-            }
-            std::os::unix::net::UnixStream::connect(&path)
-                .map(|_| ())
-                .map_err(|err| format!("could not connect to {} ({err})", path.display()))
-        }
-        XTarget::Tcp { host, port } => {
-            let formatted = if host.contains(':') {
-                format!("[{host}]:{port}")
-            } else {
-                format!("{host}:{port}")
-            };
-            let addrs = formatted
-                .to_socket_addrs()
-                .map_err(|err| format!("could not resolve {formatted} ({err})"))?;
-            let mut failure = None;
-            for addr in addrs {
-                match std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3)) {
-                    Ok(_) => return Ok(()),
-                    Err(err) => failure = Some(err),
-                }
-            }
-            Err(match failure {
-                Some(err) => format!("could not connect to {formatted} ({err})"),
-                None => format!("could not resolve {formatted}"),
-            })
+            (local, _) => local,
+        },
+        XTarget::Tcp { host, port } => connect_tcp(&host, port),
+    }
+}
+
+fn connect_local(number: u16) -> Result<(), String> {
+    let path = PathBuf::from(format!("/tmp/.X11-unix/X{number}"));
+    // On Linux, libxcb tries the abstract socket `@/tmp/.X11-unix/XN`
+    // before the file, so a server is reachable even where `/tmp` is
+    // private (a sandbox, a container sharing the host's network).
+    if connect_abstract(&path) {
+        return Ok(());
+    }
+    if !path.exists() {
+        return Err(format!(
+            "no X11 socket at {} or its abstract name",
+            path.display()
+        ));
+    }
+    std::os::unix::net::UnixStream::connect(&path)
+        .map(|_| ())
+        .map_err(|err| format!("could not connect to {} ({err})", path.display()))
+}
+
+fn connect_tcp(host: &str, port: u16) -> Result<(), String> {
+    let formatted = if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    let addrs = formatted
+        .to_socket_addrs()
+        .map_err(|err| format!("could not resolve {formatted} ({err})"))?;
+    let mut failure = None;
+    for addr in addrs {
+        match std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3)) {
+            Ok(_) => return Ok(()),
+            Err(err) => failure = Some(err),
         }
     }
+    Err(match failure {
+        Some(err) => format!("could not connect to {formatted} ({err})"),
+        None => format!("could not resolve {formatted}"),
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -743,15 +767,44 @@ mod tests {
         ExitStatus::from_raw(code << 8)
     }
 
+    /// The first display number in `numbers` with no X socket file whose TCP
+    /// port (6000 + number) `hold` can take, and what `hold` returned.
+    /// Panics when there is none, so a busy host fails the test loudly.
+    fn free_display<T>(numbers: std::ops::Range<u16>, hold: impl Fn(u16) -> Option<T>) -> (u16, T) {
+        numbers
+            .clone()
+            .find_map(|number| {
+                if std::path::Path::new(&format!("/tmp/.X11-unix/X{number}")).exists() {
+                    return None;
+                }
+                hold(6000 + number).map(|held| (number, held))
+            })
+            .unwrap_or_else(|| panic!("no free X display number in {numbers:?}"))
+    }
+
+    /// Hold 127.0.0.1:`port` with a socket that never listens: nothing else
+    /// can take the port, and every connection to it is refused.
+    fn refusing_port(port: u16) -> Option<tokio::net::TcpSocket> {
+        let socket = tokio::net::TcpSocket::new_v4().ok()?;
+        socket.bind(([127, 0, 0, 1], port).into()).ok()?;
+        Some(socket)
+    }
+
+    fn listening_port(port: u16) -> Option<std::net::TcpListener> {
+        std::net::TcpListener::bind(("127.0.0.1", port)).ok()
+    }
+
     #[test]
     fn x_display_targets() {
-        assert!(matches!(x_target(":0").unwrap(), XTarget::Local(0)));
-        assert!(matches!(x_target(":0.0").unwrap(), XTarget::Local(0)));
-        assert!(matches!(x_target("unix:1").unwrap(), XTarget::Local(1)));
-        assert!(matches!(
-            x_target("unix/localhost:2").unwrap(),
-            XTarget::Local(2)
-        ));
+        let local = |display| match x_target(display).unwrap() {
+            XTarget::Local { number, tcp_port } => (number, tcp_port),
+            other => panic!("expected a local display, got {other:?}"),
+        };
+        assert_eq!(local(":0"), (0, Some(6000)));
+        assert_eq!(local(":0.0"), (0, Some(6000)));
+        assert_eq!(local("unix:1"), (1, None));
+        assert_eq!(local("unix/localhost:2"), (2, None));
+        assert_eq!(local(":65535"), (65535, None));
         match x_target("localhost:10.0").unwrap() {
             XTarget::Tcp { host, port } => {
                 assert_eq!(host, "localhost");
@@ -770,13 +823,24 @@ mod tests {
     }
 
     #[test]
-    fn missing_local_display_names_the_socket() {
-        let number = (200..400)
-            .rev()
-            .find(|number| !std::path::Path::new(&format!("/tmp/.X11-unix/X{number}")).exists());
-        let number = number.expect("a free X display number");
+    fn missing_local_display_names_the_socket_and_the_tcp_port() {
+        let (number, _held) = free_display(280..320, refusing_port);
         let err = open_x_display(&format!(":{number}")).unwrap_err();
         assert!(err.contains(&format!("/tmp/.X11-unix/X{number}")), "{err}");
+        assert!(
+            err.contains(&format!("could not connect to localhost:{}", 6000 + number)),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn bare_local_display_falls_back_to_tcp() {
+        let (number, _listener) = free_display(320..360, listening_port);
+        let bare = open_x_display(&format!(":{number}"));
+        assert!(bare.is_ok(), "{bare:?}");
+        // An explicit unix display never tries TCP, as in libxcb.
+        let unix = open_x_display(&format!("unix:{number}")).unwrap_err();
+        assert!(!unix.contains("localhost"), "{unix}");
     }
 
     #[cfg(target_os = "linux")]
