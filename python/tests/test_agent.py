@@ -611,6 +611,11 @@ def test_a_locked_recipe_does_not_name_a_technology_turned_off_at_runtime(world:
     )
 
 
+def test_a_locked_recipe_no_technology_unlocks_names_none(world: World) -> None:
+    # No technology unlocks the hidden loader recipe.
+    assert rejected(world, "craft", {"recipe": "loader"}) == "rejected: loader is not unlocked yet"
+
+
 def test_water_shows_on_the_map_and_up_close(world: World) -> None:
     world.lua(
         "local t = {} for x = 6, 9 do for y = 0, 3 do "
