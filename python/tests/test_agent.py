@@ -1252,9 +1252,111 @@ def test_a_drill_drops_onto_the_near_lane(world: World) -> None:
         assert on_belt["left" if lane == "right" else "right"] == []
 
 
+def curve(world: World, x: float, y: float, turns: str = "left") -> None:
+    """A belt at x, y running east with nothing behind it, fed from the north
+    so it turns left (inner lane left, outer sides west and south) or from the
+    south so it turns right (inner lane right, outer sides west and north).
+    Either way it leads out east."""
+    east(world, "transport-belt", x, y)
+    if turns == "left":
+        facing(world, "transport-belt", x, y - 1, "south")
+    else:
+        facing(world, "transport-belt", x, y + 1, "north")
+    assert world.agent.call("inspect", {"x": x, "y": y})["turns"] == turns
+
+
+def test_an_inserter_on_a_curve_drops_onto_the_far_lane_and_takes_from_the_near_one(
+    world: World,
+) -> None:
+    world.lua("storage.agent.character.teleport{0, -3}")
+    give(world, "burner-inserter", 4)
+    # Dropping from the outer side south of a curve fills its inner lane;
+    # dropping from the end it leads to fills the outer lane.
+    drops = [(-6.5, 1.5, "south", -6.5, 2.5, "left"), (-1.5, 0.5, "east", -0.5, 0.5, "right")]
+    for x, y, direction, chest_x, chest_y, lane in drops:
+        belt_x = x if direction == "south" else x - 1
+        curve(world, belt_x, 0.5)
+        put(world, "wooden-chest", chest_x, chest_y)
+        world.lua(
+            f"game.surfaces[1].find_entity('wooden-chest', {{{chest_x}, {chest_y}}})"
+            ".insert{name='iron-plate', count=2}"
+        )
+        placed = world.agent.call(
+            "place", {"item": "burner-inserter", "x": x, "y": y, "direction": direction}
+        )
+        assert placed["drops_into"] == {
+            "name": "transport-belt",
+            "position": {"x": belt_x, "y": 0.5},
+            "lane": lane,
+        }
+        fuel(world, "burner-inserter", x, y)
+    world.run_ticks(300)
+    assert lanes_at(world, -6.5, 0.5) == {"left": [{"name": "iron-plate", "count": 2}], "right": []}
+    assert lanes_at(world, -2.5, 0.5) == {"left": [], "right": [{"name": "iron-plate", "count": 2}]}
+
+    # Taking from the outer side it takes the outer lane first (copper);
+    # from the end the curve leads to, the inner lane (iron).
+    picks = [(2.5, 1.5, "north", 2.5, 2.5, "right", "copper-plate")]
+    picks.append((7.5, 0.5, "west", 8.5, 0.5, "left", "iron-plate"))
+    for x, y, direction, chest_x, chest_y, lane, _ in picks:
+        belt_x = x if direction == "north" else x - 1
+        curve(world, belt_x, 0.5)
+        on_lane(world, "transport-belt", belt_x, 0.5, 1, "iron-plate", 2)
+        on_lane(world, "transport-belt", belt_x, 0.5, 2, "copper-plate", 2)
+        put(world, "wooden-chest", chest_x, chest_y)
+        picking = world.agent.call(
+            "place", {"item": "burner-inserter", "x": x, "y": y, "direction": direction}
+        )
+        assert picking["picks_from"]["lane"] == lane
+        fuel(world, "burner-inserter", x, y)
+    for _ in range(40):
+        world.run_ticks(5)
+        if all(items_in(world, "wooden-chest", cx, cy, "chest") for _, _, _, cx, cy, _, _ in picks):
+            break
+    for _, _, _, chest_x, chest_y, _, first in picks:
+        chest = world.agent.call("inspect", {"x": chest_x, "y": chest_y})
+        assert inventory(chest, "chest") == [{"name": first, "count": 1}]
+
+
+def test_a_drill_on_a_curve_fills_the_outer_lane_from_its_side(world: World) -> None:
+    for x in range(-8, 10):
+        for y in range(-8, -1):
+            put(world, "iron-ore", x + 0.5, y + 0.5, ", amount=1000")
+    put(world, "electric-energy-interface", -1, 0)
+    put(world, "medium-electric-pole", -1.5, -2.5)
+    world.lua("storage.agent.character.teleport{1, -1}")
+    give(world, "electric-mining-drill", 2)
+    give(world, "burner-mining-drill", 1)
+    # An electric drill beside a curve's outer side fills the outer lane. At
+    # the end the curve leads to, an electric drill's drop point is on the
+    # centre line, so it fills the inner lane, while a burner drill facing
+    # west drops just north of the line, onto the left lane: the outer lane
+    # of a right turn.
+    cases = [
+        ("electric-mining-drill", -5.5, -3.5, "north", -5.5, "left", "right"),
+        ("electric-mining-drill", 2.5, -5.5, "west", 0.5, "left", "left"),
+        ("burner-mining-drill", 8, -6, "west", 6.5, "right", "left"),
+    ]
+    for item, x, y, direction, belt_x, turns, lane in cases:
+        curve(world, belt_x, -5.5, turns)
+        placed = world.agent.call("place", {"item": item, "x": x, "y": y, "direction": direction})
+        assert placed["drops_into"] == {
+            "name": "transport-belt",
+            "position": {"x": belt_x, "y": -5.5},
+            "lane": lane,
+        }
+        if item == "burner-mining-drill":
+            fuel(world, item, x, y)
+    world.run_ticks(600)
+    for *_, belt_x, _, lane in cases:
+        on_belt = lanes_at(world, belt_x, -5.5)
+        assert on_belt[lane] and on_belt[lane][0]["name"] == "iron-ore"
+        assert on_belt["left" if lane == "right" else "right"] == []
+
+
 def test_a_placed_belt_says_whether_it_sideloads_curves_or_continues(world: World) -> None:
     world.lua("storage.agent.character.teleport{2, -3}")
-    give(world, "transport-belt", 10)
+    give(world, "transport-belt", 12)
     for x in (0.5, 1.5, 2.5, 3.5):
         east(world, "transport-belt", x, 0.5)
 
@@ -1321,6 +1423,25 @@ def test_a_placed_belt_says_whether_it_sideloads_curves_or_continues(world: Worl
         "right": [],
     }
     assert lanes_at(world, 6.5, -0.5) == {"left": [{"name": "iron-plate", "count": 1}], "right": []}
+
+    # Into the side of an underground exit the tunnel half is the one behind
+    # it, so the other lane is the blocked one.
+    east(world, "underground-belt", 6.5, 4.5, ", type='output'")
+    out_of_tunnel = place(6.5, 3.5, "south")
+    assert out_of_tunnel["sideloads"] == {
+        "name": "underground-belt",
+        "position": {"x": 6.5, "y": 4.5},
+        "lane": "left",
+        "blocked_lane": "right",
+    }
+    on_lane(world, "transport-belt", 6.5, 3.5, 1, "iron-plate", 1)
+    on_lane(world, "transport-belt", 6.5, 3.5, 2, "copper-plate", 1)
+    world.run_ticks(120)
+    assert lanes_at(world, 6.5, 4.5) == {"left": [{"name": "iron-plate", "count": 1}], "right": []}
+    assert lanes_at(world, 6.5, 3.5) == {
+        "left": [],
+        "right": [{"name": "copper-plate", "count": 1}],
+    }
 
     # Turning a belt to face another's side says the same.
     for x in (8.5, 9.5, 10.5):
