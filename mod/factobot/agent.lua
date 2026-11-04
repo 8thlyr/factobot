@@ -2242,17 +2242,56 @@ local function extracting_drills(resource_name)
   return drills
 end
 
+-- The crafting categories of the recipes that make an item, or nil when the
+-- character can hand-craft one of them. A craft-item trigger counts every
+-- item the force produces, so an item only a machine makes (copper-plate in a
+-- furnace) is made, not crafted with `fac craft`.
+local function machine_categories(item_name)
+  local hand = prototypes.entity["character"].crafting_categories or {}
+  local seen, categories = {}, {}
+  for _, recipe in pairs(prototypes.recipe) do
+    local makes = false
+    for _, product in pairs(recipe.products or {}) do
+      makes = makes or (product.type == "item" and product.name == item_name)
+    end
+    if makes and not recipe.hidden then
+      for _, category in pairs(recipe.categories) do
+        if hand[category] and not recipe.hidden_from_player_crafting then
+          return nil
+        end
+        if not seen[category] then
+          seen[category] = true
+          categories[#categories + 1] = category
+        end
+      end
+    end
+  end
+  if #categories == 0 then
+    return nil
+  end
+  table.sort(categories)
+  return categories
+end
+
 -- What unlocks a technology that labs don't research, in words. A resource
 -- the character can't mine by hand names the drill instead (decision 66:
--- oil-processing fires when a pumpjack extracts crude).
+-- oil-processing fires when a pumpjack extracts crude), and an item the
+-- character can't hand-craft names the machine's crafting category.
 local function trigger_text(trigger)
   if trigger.type == "craft-item" then
     local item = trigger.item
-    return string.format(
-      "craft %d %s",
-      trigger.count or 1,
-      type(item) == "table" and item.name or item
-    )
+    local name = type(item) == "table" and item.name or item
+    local count = trigger.count or 1
+    local categories = machine_categories(name)
+    if categories then
+      return string.format(
+        "make %d %s in a machine (%s)",
+        count,
+        name,
+        table.concat(categories, ", ")
+      )
+    end
+    return string.format("craft %d %s", count, name)
   elseif trigger.type == "mine-entity" then
     local actions = {}
     for _, entity in ipairs(trigger.entities or {}) do

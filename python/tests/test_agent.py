@@ -573,7 +573,10 @@ def test_crafts_lost_with_the_body_end_and_later_crafts_still_finish(
 @pytest.mark.parametrize(
     ("recipe", "reason"),
     [
-        ("inserter", "electronics unlocks it when you craft 10 copper-plate"),
+        (
+            "inserter",
+            "electronics unlocks it when you make 10 copper-plate in a machine (smelting)",
+        ),
         ("iron-plate", "needs a machine"),
         ("iron-gear-wheel", "can hand-craft 0"),
         ("pumpjack", "research oil-gathering"),
@@ -1671,12 +1674,12 @@ def test_research_needs_a_powered_lab(world: World) -> None:
 
 
 def test_research_follows_the_tech_tree(world: World) -> None:
-    assert "unlocks when you craft 50 iron-plate" in rejected(
+    assert "unlocks when you make 50 iron-plate in a machine (smelting)" in rejected(
         world, "research", {"tech": "steam-power"}
     )
     assert (
         "automation needs electronics, which is not researched in labs;"
-        " it unlocks when you craft 10 copper-plate"
+        " it unlocks when you make 10 copper-plate in a machine (smelting)"
         in rejected(world, "research", {"tech": "automation"})
     )
     assert world.agent.call("research")["queue"] == []
