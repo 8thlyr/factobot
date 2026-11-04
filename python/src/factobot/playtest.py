@@ -1089,7 +1089,9 @@ def main(argv: list[str] | None = None) -> int:
         "--timeout",
         type=float,
         default=1800,
-        help="seconds the agent may run before it is stopped, not counting world boot",
+        help="seconds the agent may run before it is stopped, not counting world boot. "
+        "0 stops the agent at once; there is no unlimited value, so a run that should "
+        "keep going uses a large number such as 999999999",
     )
     parser.add_argument(
         "--out",
