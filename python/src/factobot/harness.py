@@ -47,7 +47,10 @@ def find_fac() -> Path:
         return Path(explicit)
     if found := shutil.which("fac"):
         return Path(found)
+    # python/src/factobot/harness.py -> the checkout root, when this is one.
     repo = Path(__file__).resolve().parents[3]
+    if not (repo / "Cargo.toml").exists():
+        raise FileNotFoundError("no fac binary: set FACTOBOT_FAC or put fac on PATH")
     if (built := repo / "target" / "debug" / "fac").exists():
         return built
     raise FileNotFoundError(
