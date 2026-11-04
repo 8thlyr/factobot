@@ -867,29 +867,18 @@ mod tests {
 
     #[test]
     fn open_tcp_display_is_usable() {
-        let Some((number, listener)) = (200..240).find_map(|number| {
-            let port = 6000 + number;
-            std::net::TcpListener::bind(("127.0.0.1", port))
-                .ok()
-                .map(|listener| (number, listener))
-        }) else {
-            return;
-        };
+        let (number, _listener) = free_display(200..240, listening_port);
         let result = open_x_display(&format!("127.0.0.1:{number}"));
-        drop(listener);
         assert!(result.is_ok(), "{result:?}");
     }
 
     #[test]
     fn closed_tcp_display_is_unusable() {
-        let Some(number) = (240..280)
-            .find(|number| std::net::TcpListener::bind(("127.0.0.1", 6000 + number)).is_ok())
-        else {
-            return;
-        };
+        // The port stays bound, not listening, until the probe is done.
+        let (number, _held) = free_display(240..280, refusing_port);
         let err = open_x_display(&format!("127.0.0.1:{number}")).unwrap_err();
         assert!(
-            err.contains("could not connect") || err.contains("Connection refused"),
+            err.starts_with(&format!("could not connect to 127.0.0.1:{}", 6000 + number)),
             "{err}"
         );
     }
