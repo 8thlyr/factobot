@@ -55,16 +55,50 @@ SCREEN = (1920, 1080)
 TILE_PX = 32  # at zoom 1
 
 
-def warning_yellow(image: Image.Image, box: tuple[float, float, float, float]) -> int:
-    """Pixels in `box` of the yellow of a warning icon (the unplugged plug),
-    whatever the daylight: no blue, green about 0.78 of red."""
-    left, top, right, bottom = (round(edge) for edge in box)
-    data = image.crop((left, top, right, bottom)).convert("RGB").tobytes()
-    return sum(
-        1
-        for r, g, b in zip(data[0::3], data[1::3], data[2::3], strict=True)
-        if b < 25 and r > 120 and abs(g - 0.78 * r) < 0.1 * r
+def on_screen(
+    position: tuple[float, float], center: dict[str, float], zoom: float
+) -> tuple[float, float]:
+    """Where map `position` lands in a SCREEN-sized shot centred on `center` at `zoom`."""
+    return (
+        SCREEN[0] / 2 + (position[0] - center["x"]) * TILE_PX * zoom,
+        SCREEN[1] / 2 + (position[1] - center["y"]) * TILE_PX * zoom,
     )
+
+
+def warning_yellow(
+    path: Path, machine: tuple[float, float], center: dict[str, float], zoom: float
+) -> list[tuple[int, int]]:
+    """Pixels of the yellow of a warning icon (the unplugged plug), whatever
+    the daylight (no blue, green about 0.78 of red), within two tiles of where
+    `machine` lands in the shot at `path`."""
+    x, y = on_screen(machine, center, zoom)
+    reach = 2 * TILE_PX * zoom
+    left, top, right, bottom = (
+        round(edge) for edge in (x - reach, y - reach, x + reach, y + reach)
+    )
+    data = Image.open(path).crop((left, top, right, bottom)).convert("RGB").tobytes()
+    return [
+        (left + i % (right - left), top + i // (right - left))
+        for i, (r, g, b) in enumerate(zip(data[0::3], data[1::3], data[2::3], strict=True))
+        if b < 25 and r > 120 and abs(g - 0.78 * r) < 0.1 * r
+    ]
+
+
+def assert_warning_icon_at(
+    path: Path, machine: tuple[float, float], center: dict[str, float], zoom: float
+) -> None:
+    """The shot at `path`, centred on `center` at `zoom`, shows the warning
+    icon of the 3x3 machine at `machine` where its offset from the centre puts it."""
+    pixels = warning_yellow(path, machine, center, zoom)
+    assert len(pixels) > 150 * zoom**2
+    # The icon's yellow is centred a quarter of a tile above the machine's
+    # centre; a shot centred a tile off would put it a whole tile away.
+    icon = (
+        sum(x for x, _ in pixels) / len(pixels),
+        sum(y for _, y in pixels) / len(pixels),
+    )
+    expected = on_screen(machine, center, zoom)
+    assert math.dist(icon, expected) < 0.4 * TILE_PX * zoom, (icon, expected)
 
 
 def fac_in_sandbox(world: World, home: Path, script: str) -> list[dict[str, object]]:
@@ -89,7 +123,8 @@ def test_fac_screenshot_shows_the_agents_screen(tmp_path: Path) -> None:
     with start_world(seed=5, camera=True) as world:
         world.pause()
         here = world.agent.call("observe", {"radius": 1})["position"]
-        world.lua(f"storage.agent.character.teleport{{{here['x'] + 0.3}, {here['y'] - 0.6}}}")
+        # Several tiles from where it spawned, and off the tile grid.
+        world.lua(f"storage.agent.character.teleport{{{here['x'] + 4.3}, {here['y'] - 3.6}}}")
         body = world.lua("storage.agent.character.position")
         # An assembler in no pole's supply area, up and to the left of the agent.
         machine = (math.floor(body["x"]) - 19.5, math.floor(body["y"]) - 9.5)
@@ -123,16 +158,13 @@ def test_fac_screenshot_shows_the_agents_screen(tmp_path: Path) -> None:
                 "y": pytest.approx(body["y"] + half[1], abs=0.01),
             },
         }
-        image = Image.open(home / "work" / f"screenshot-{tick}.png")
-        assert image.size == SCREEN
+        png = home / "work" / f"screenshot-{tick}.png"
+        assert Image.open(png).size == SCREEN
 
-        # The image is centred on the body: the machine's 3x3 tiles are where
-        # its offset from the body puts them, with the plug icon a player sees
-        # over an unplugged machine.
-        x = SCREEN[0] / 2 + (machine[0] - body["x"]) * TILE_PX
-        y = SCREEN[1] / 2 + (machine[1] - body["y"]) * TILE_PX
-        box = (x - 1.5 * TILE_PX, y - 1.5 * TILE_PX, x + 1.5 * TILE_PX, y + 1.5 * TILE_PX)
-        assert warning_yellow(image, box) > 150
+        # The image is centred on the body: the plug icon a player sees over
+        # an unplugged machine is where the machine's offset from the body
+        # puts it, to within a fraction of a tile.
+        assert_warning_icon_at(png, machine, body, zoom=1)
 
         # Powered, the same machine shows no warning: the yellow was the icon.
         world.lua(
@@ -146,7 +178,7 @@ def test_fac_screenshot_shows_the_agents_screen(tmp_path: Path) -> None:
         world.run_ticks(60)
         powered = world.agent.screenshot(tmp_path / "powered.png")
         assert powered["center"] == center
-        assert warning_yellow(Image.open(tmp_path / "powered.png"), box) < 15
+        assert len(warning_yellow(tmp_path / "powered.png", machine, body, zoom=1)) < 15
 
         # A player zooms out as far as the map the body has revealed, and in to 3.
         far = world.agent.screenshot(tmp_path / "far.png", zoom=0.5)
