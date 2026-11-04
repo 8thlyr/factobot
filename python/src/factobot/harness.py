@@ -42,12 +42,17 @@ def _free_port(kind: int) -> int:
 
 
 def find_fac() -> Path:
-    """`FACTOBOT_FAC`, else `fac` on PATH."""
+    """`FACTOBOT_FAC`, else `fac` on PATH, else this checkout's `target/debug/fac`."""
     if explicit := os.environ.get("FACTOBOT_FAC"):
         return Path(explicit)
     if found := shutil.which("fac"):
         return Path(found)
-    raise FileNotFoundError("no fac binary: set FACTOBOT_FAC or put fac on PATH")
+    repo = Path(__file__).resolve().parents[3]
+    if (built := repo / "target" / "debug" / "fac").exists():
+        return built
+    raise FileNotFoundError(
+        f"no fac binary: set FACTOBOT_FAC, put fac on PATH, or run cargo build in {repo}"
+    )
 
 
 def find_agent_fac() -> Path:
