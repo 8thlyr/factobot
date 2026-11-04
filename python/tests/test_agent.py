@@ -1547,6 +1547,56 @@ def test_a_placed_belt_says_whether_it_sideloads_curves_or_continues(world: Worl
     }
 
 
+def test_a_placed_underground_exit_says_whether_it_sideloads_curves_or_continues(
+    world: World,
+) -> None:
+    world.lua("storage.agent.character.teleport{6, 4}")
+    give(world, "underground-belt", 3)
+    for y in (0.5, 4.5, 8.5):
+        for x in (1.5, 2.5, 3.5):
+            east(world, "transport-belt", x, y)
+
+    def exit_at(x: float, y: float, direction: str) -> dict[str, Any]:
+        placed = world.agent.call(
+            "place",
+            {
+                "item": "underground-belt",
+                "x": x,
+                "y": y,
+                "direction": direction,
+                "belt_type": "output",
+            },
+        )
+        # Iron on the exit's left lane, copper on its right.
+        on_lane(world, "underground-belt", x, y, 1, "iron-plate", 1)
+        on_lane(world, "underground-belt", x, y, 2, "copper-plate", 1)
+        return placed
+
+    iron = [{"name": "iron-plate", "count": 1}]
+    copper = [{"name": "copper-plate", "count": 1}]
+    # End on, each lane stays on its side.
+    continued = exit_at(0.5, 0.5, "east")
+    assert continued["continues"] == {"name": "transport-belt", "position": {"x": 1.5, "y": 0.5}}
+    # Into the side of a belt with a belt behind it, both lanes go onto the
+    # near lane.
+    sideloaded = exit_at(2.5, 3.5, "south")
+    assert sideloaded["sideloads"] == {
+        "name": "transport-belt",
+        "position": {"x": 2.5, "y": 4.5},
+        "lane": "left",
+    }
+    # Into the side of a belt's first tile, that tile turns into a curve and
+    # carries both lanes on round it.
+    curved = exit_at(1.5, 7.5, "south")
+    assert curved["curves"] == {"name": "transport-belt", "position": {"x": 1.5, "y": 8.5}}
+    assert world.agent.call("inspect", {"x": 1.5, "y": 8.5})["turns"] == "left"
+
+    world.run_ticks(120)
+    assert lanes_at(world, 3.5, 0.5) == {"left": iron, "right": copper}
+    assert lanes_at(world, 3.5, 4.5) == {"left": copper + iron, "right": []}
+    assert lanes_at(world, 3.5, 8.5) == {"left": iron, "right": copper}
+
+
 def test_mixed_lanes_show_in_observe_and_place_warns_of_them(world: World) -> None:
     world.lua("storage.agent.character.teleport{0, -3}")
     put(world, "electric-energy-interface", -9, 3)
