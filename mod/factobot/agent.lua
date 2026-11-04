@@ -1766,6 +1766,36 @@ local function belt_room(entity)
   return room
 end
 
+-- Whether a drill that hasn't run is short of the fluid its ore needs:
+-- `true` when every resource under it that it can mine needs more of a
+-- fluid (sulfuric acid for uranium ore) than the drill holds for one
+-- mining cycle, `nil` when some do and some don't, since which one it
+-- mines first isn't known before it runs (probed on 2.1.24: one iron tile
+-- among uranium mined uranium, one uranium tile among iron mined iron),
+-- and `false` when none does. A drill joined to a pipe holds what the
+-- pipe's fluid segment shares with it from the tick it is placed.
+local function drill_short_of_fluid(entity)
+  local categories = entity.prototype.resource_categories or {}
+  local short, fed = false, false
+  for _, found in
+    pairs(entity.surface.find_entities_filtered({ area = entity.mining_area, type = "resource" }))
+  do
+    if categories[found.prototype.resource_category] then
+      local mineable = found.prototype.mineable_properties
+      local fluid = mineable.required_fluid
+      if fluid and entity.get_fluid_count(fluid) < mineable.fluid_amount then
+        short = true
+      else
+        fed = true
+      end
+    end
+  end
+  if short and fed then
+    return nil
+  end
+  return short
+end
+
 -- The status a building just placed shows once its network's next electric
 -- update has filled its energy buffer. Until then the engine says
 -- `no_power` (probed on 2.1.24: a drill placed beside a 6.3 MW grid
@@ -1778,7 +1808,10 @@ end
 -- furnaces, labs and inserters). A drill that hasn't run has no mining
 -- target and reads `waiting_for_space_in_destination` that way, but
 -- always starts mining (probed, even into a full chest), so it is
--- `working`, or `low_power` on a network short of power.
+-- `working`, or `low_power` on a network short of power, unless its ore
+-- needs a fluid it holds too little of: then it is
+-- `missing_required_fluid` (probed: a drill on uranium ore with less than
+-- 10 sulfuric acid showed it one tick later, one with 10 `working`).
 local function settled_status(entity)
   local status = status_name(entity)
   local network = entity.electric_network
@@ -1791,6 +1824,13 @@ local function settled_status(entity)
   end
   local share = flow.maximum_consumption > 0 and math.min(flow.consumption_satisfaction, 1) or 1
   if entity.type == "mining-drill" then
+    local short = drill_short_of_fluid(entity)
+    if short == nil then
+      return status
+    end
+    if short then
+      return "missing_required_fluid"
+    end
     return share < 1 and "low_power" or "working"
   end
   local before = entity.energy

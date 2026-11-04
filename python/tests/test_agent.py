@@ -3119,6 +3119,41 @@ def test_a_machine_placed_on_a_powered_network_shows_its_status_once_powered(
     assert world.agent.call("inspect", {"x": -6.5, "y": -9.5})["status"] == "no_recipe"
 
 
+def test_a_drill_placed_on_ore_that_needs_acid_works_only_with_acid(world: World) -> None:
+    research(world, "uranium-mining")
+    eei_grid(world)
+    for x in range(1, 5):
+        for y in range(-9, 0):
+            put(world, "uranium-ore", x + 0.5, y + 0.5, ", amount=1000")
+    # A drill on iron loads the grid, so its generator offers power.
+    for x in range(-3, 0):
+        for y in range(-4, -1):
+            put(world, "iron-ore", x + 0.5, y + 0.5, ", amount=1000")
+    put(world, "electric-mining-drill", -1.5, -2.5, ", direction=defines.direction.south")
+    put(world, "pipe", 4.5, -6.5)
+    world.lua(
+        "game.surfaces[1].find_entity('pipe', {4.5, -6.5})"
+        ".insert_fluid{name = 'sulfuric-acid', amount = 100}"
+    )
+    give(world, "electric-mining-drill", 2)
+    world.run_ticks(60)
+
+    # Uranium ore needs sulfuric acid: a drill without it can't mine, and
+    # one joined to the pipe holding acid can.
+    dry = world.agent.call(
+        "place", {"item": "electric-mining-drill", "x": 2.5, "y": -2.5, "direction": "south"}
+    )
+    fed = world.agent.call(
+        "place", {"item": "electric-mining-drill", "x": 2.5, "y": -6.5, "direction": "north"}
+    )
+    assert dry["power"]["capacity_kw"] > 0
+    assert dry["status"] == "missing_required_fluid"
+    assert fed["status"] == "working"
+    world.run_ticks(1)
+    assert world.agent.call("inspect", {"x": 2.5, "y": -2.5})["status"] == "missing_required_fluid"
+    assert world.agent.call("inspect", {"x": 2.5, "y": -6.5})["status"] == "working"
+
+
 def test_a_placed_drill_or_inserter_says_where_its_output_goes(world: World) -> None:
     for x in range(-5, 5):
         for y in range(-5, 3):
