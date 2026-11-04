@@ -40,7 +40,7 @@ The queue is first in, first out, and labs work only on its head. A red-only tec
 
 Keep Q2's order: `electric-energy-distribution-1` (3,600 lab-s) goes after `oil-gathering`. In a test run `fluid-handling` and `oil-gathering` were rejected because `engine` wasn't queued yet; re-added a minute later, they landed behind `electric-energy-distribution-1`, which took 10 minutes on six labs, and `oil-gathering` was still at 95% at 60:00. After any rejection, `fac research` shows the order; `--cancel` the technology that jumped ahead and queue it again at the end.
 
-Hard check, as soon as the Q2 calls return. `fac research` prints `queue` as names, the current technology first. `oil-gathering` must appear before `electric-energy-distribution-1`. If `oil-gathering` is already ahead and the poles are absent, `fac research electric-energy-distribution-1` appends them. Run the cancel only when the poles sit earlier, or when `oil-gathering` is missing and the poles are already in `queue`:
+Hard check, as soon as the Q2 calls return. `fac research` prints `queue` as names, the current technology first. `oil-gathering` must be in it, ahead of `electric-energy-distribution-1` if the poles are in it too. With Q1 still holding 1 or 2, the 7 slots take only the first 5 or 6 of Q2, so the last calls (`electric-energy-distribution-1`, and `advanced-material-processing` too when Q1 holds 2) reject with `has 0 free; nothing was queued`. That is expected: once `fac research` shows fewer than 7 in `queue`, issue them again in Q2's order, the poles last. `fac research oil-gathering` queues any of `automation-2`, `engine` and `fluid-handling` it still needs ahead of itself, so it rejects only when it is already queued or researched, or when the queue has no room for it and those. Run the cancel only when the poles sit earlier than `oil-gathering`, or when `oil-gathering` is missing and the poles are already in `queue`:
 
 ```
 fac research electric-energy-distribution-1 --cancel
@@ -48,7 +48,7 @@ fac research oil-gathering
 fac research electric-energy-distribution-1
 ```
 
-Skip a call that rejects because that technology is already out of the queue or already in it, then run `fac research` again. The pass is `oil-gathering` ahead of the poles. If `fac research oil-gathering` rejects for a missing prerequisite, `fac research oil-gathering --show` lists `needs` (`engine`, then `fluid-handling`); queue that name, then `oil-gathering`, then the poles. Cancelling the poles drops technologies behind them that depend on them. Q2 has none.
+Skip a call that rejects because that technology is already researched or already in the queue. A call that rejects with `nothing was queued` for slots waits until the queue drains, then runs again in the same order. Then run `fac research` again. The pass is `oil-gathering` in `queue`, ahead of the poles once they are in it. Cancelling the poles drops technologies behind them that depend on them. Q2 has none.
 
 If `oil-processing` fires while the tail of Q3 (`railway`, `concrete`, `solar-energy`) still has more than about 10 minutes left and green packs are short, cancel those three, queue Q4, and re-queue them in Q5.
 
