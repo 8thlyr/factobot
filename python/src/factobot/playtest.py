@@ -1107,7 +1107,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--camera",
         action="store_true",
-        help="also start a camera client, which gives the agent `fac screenshot` (decision 66)",
+        help="also start a camera client, which gives the agent `fac screenshot` (decision 67)",
     )
     parser.add_argument(
         "--timeout",
