@@ -70,7 +70,7 @@ description = "Persistent world with a camera whose game port listens on this ho
 run = "cargo build && target/debug/fac daemon --camera --listen $(tailscale ip -4) --seed ${SEED:-1}"
 
 [tasks.watch]
-description = "Watch a world served on another host in a window here: HOST=anvil mise run watch"
+description = "Watch a world in a window on this X11 display (DISPLAY; a Wayland-only session is not enough): HOST=<address>:<port> mise run watch, the line the run printed (default anvil:34197)"
 run = "cargo build && target/debug/fac watch ${HOST:-anvil}"
 
 [tasks.playtest]
