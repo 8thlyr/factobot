@@ -2980,259 +2980,266 @@ end
 
 -- Research ---------------------------------------------------------------------
 
-local function queued_names(force)
-  local queued = {}
-  for _, tech in pairs(force.research_queue or {}) do
-    queued[tech.name] = true
-  end
-  return queued
-end
-
--- Prerequisites neither researched nor in the queue. The engine queues a
--- technology behind its queued prerequisites (probed), as a player can.
-local function missing_prerequisites(tech, queued)
-  local missing = {}
-  for name, prerequisite in pairs(tech.prerequisites) do
-    if not prerequisite.researched and not queued[name] then
-      missing[#missing + 1] = name
+-- These helpers exist only for `research`. Scoping them here drops their
+-- locals before the later commands, which keeps the chunk within the 200
+-- local limit.
+local research
+do
+  local function queued_names(force)
+    local queued = {}
+    for _, tech in pairs(force.research_queue or {}) do
+      queued[tech.name] = true
     end
+    return queued
   end
-  table.sort(missing)
-  return missing
-end
 
--- Technologies that have this one as a prerequisite: where it leads, as
--- the tech tree screen shows.
-local function leads_to(tech)
-  local names = {}
-  for name, successor in pairs(tech.successors) do
-    if successor.enabled then
-      names[#names + 1] = name
+  -- Prerequisites neither researched nor in the queue. The engine queues a
+  -- technology behind its queued prerequisites (probed), as a player can.
+  local function missing_prerequisites(tech, queued)
+    local missing = {}
+    for name, prerequisite in pairs(tech.prerequisites) do
+      if not prerequisite.researched and not queued[name] then
+        missing[#missing + 1] = name
+      end
     end
+    table.sort(missing)
+    return missing
   end
-  table.sort(names)
-  return names
-end
 
-local function tech_view(tech)
-  local prototype = tech.prototype
-  local unlocks = {}
-  for _, effect in pairs(prototype.effects) do
-    if effect.type == "unlock-recipe" then
-      unlocks[#unlocks + 1] = effect.recipe
-    end
-  end
-  local view = { name = tech.name, unlocks = unlocks, leads_to = leads_to(tech) }
-  if prototype.research_trigger then
-    view.trigger = trigger_text(prototype.research_trigger)
-  else
-    -- Science packs per unit by name: every base-game technology takes one
-    -- of each (checked on 2.1.24), so a count shows only when it isn't 1.
-    local packs = {}
-    for _, ingredient in pairs(tech.research_unit_ingredients) do
-      packs[#packs + 1] = ingredient.amount == 1 and ingredient.name
-        or string.format("%d %s", ingredient.amount, ingredient.name)
-    end
-    view.cost = {
-      units = tech.research_unit_count,
-      packs = packs,
-      seconds_per_unit = round(tech.research_unit_energy / 60),
-    }
-  end
-  return view
-end
-
--- What is being researched and what is queued behind it.
-local function queue_view(force)
-  local queue = {}
-  for _, tech in pairs(force.research_queue or {}) do
-    queue[#queue + 1] = tech.name
-  end
-  local current = force.current_research
-  return {
-    current = current and { name = current.name, progress = round(force.research_progress) } or nil,
-    queue = queue,
-  }
-end
-
--- The queue, what can be researched next, and how many technologies are
--- researched; their names only when asked for.
-local function research_status(force, list_researched)
-  local available, researched = {}, {}
-  local queued = queued_names(force)
-  for _, tech in pairs(force.technologies) do
-    if tech.researched then
-      researched[#researched + 1] = tech.name
-    elseif tech.enabled and #missing_prerequisites(tech, queued) == 0 then
-      available[#available + 1] = tech_view(tech)
-    end
-  end
-  table.sort(researched)
-  table.sort(available, function(a, b)
-    return a.name < b.name
-  end)
-  local view = queue_view(force)
-  view.available = available
-  view.researched = #researched
-  if list_researched then
-    view.researched_names = researched
-  end
-  return view
-end
-
--- Prerequisites, all the way back, that are neither researched nor queued,
--- each after its own prerequisites: the order to queue them in. It can
--- include trigger technologies, which unlock by an action, not by queueing.
-local function still_needed(tech, queued)
-  local order, seen = {}, {}
-  local function visit(current)
+  -- Technologies that have this one as a prerequisite: where it leads, as
+  -- the tech tree screen shows.
+  local function leads_to(tech)
     local names = {}
-    for name in pairs(current.prerequisites) do
-      names[#names + 1] = name
+    for name, successor in pairs(tech.successors) do
+      if successor.enabled then
+        names[#names + 1] = name
+      end
     end
     table.sort(names)
-    for _, name in ipairs(names) do
-      local prerequisite = current.prerequisites[name]
-      if not seen[name] and not prerequisite.researched and not queued[name] then
-        seen[name] = true
-        visit(prerequisite)
-        order[#order + 1] = name
+    return names
+  end
+
+  local function tech_view(tech)
+    local prototype = tech.prototype
+    local unlocks = {}
+    for _, effect in pairs(prototype.effects) do
+      if effect.type == "unlock-recipe" then
+        unlocks[#unlocks + 1] = effect.recipe
       end
     end
+    local view = { name = tech.name, unlocks = unlocks, leads_to = leads_to(tech) }
+    if prototype.research_trigger then
+      view.trigger = trigger_text(prototype.research_trigger)
+    else
+      -- Science packs per unit by name: every base-game technology takes one
+      -- of each (checked on 2.1.24), so a count shows only when it isn't 1.
+      local packs = {}
+      for _, ingredient in pairs(tech.research_unit_ingredients) do
+        packs[#packs + 1] = ingredient.amount == 1 and ingredient.name
+          or string.format("%d %s", ingredient.amount, ingredient.name)
+      end
+      view.cost = {
+        units = tech.research_unit_count,
+        packs = packs,
+        seconds_per_unit = round(tech.research_unit_energy / 60),
+      }
+    end
+    return view
   end
-  visit(tech)
-  return order
-end
 
--- One technology as the tech tree screen shows it, without queueing it:
--- whether it is researched, queued, available or locked, its cost, what it
--- unlocks, its prerequisites, what is still needed before it and where it
--- leads.
-local function show_tech(force, tech)
-  local queued = queued_names(force)
-  local view = tech_view(tech)
-  local current = force.current_research
-  if tech.researched then
-    view.state = "researched"
-  elseif current and current.name == tech.name then
-    view.state = "current"
-  elseif queued[tech.name] then
-    view.state = "queued"
-  elseif #missing_prerequisites(tech, queued) == 0 then
-    view.state = "available"
-  else
-    view.state = "locked"
+  -- What is being researched and what is queued behind it.
+  local function queue_view(force)
+    local queue = {}
+    for _, tech in pairs(force.research_queue or {}) do
+      queue[#queue + 1] = tech.name
+    end
+    local current = force.current_research
+    return {
+      current = current and { name = current.name, progress = round(force.research_progress) }
+        or nil,
+      queue = queue,
+    }
   end
-  local prerequisites = {}
-  for name in pairs(tech.prerequisites) do
-    prerequisites[#prerequisites + 1] = name
-  end
-  table.sort(prerequisites)
-  view.prerequisites = prerequisites
-  view.needs = still_needed(tech, queued)
-  return view
-end
 
--- The engine's research queue holds at most this many technologies, the
--- current one included (probed on 2.1.24: add_research refuses an eighth).
-local RESEARCH_QUEUE_MAX = 7
-
--- With no technology named, what is being researched and what can be.
--- Naming one adds it to the end of the research queue, as clicking it does,
--- behind any prerequisites not yet researched or queued;
--- `cancel` takes it out of the queue, and the engine drops with it the
--- technologies queued behind it (probed); `show` describes it without
--- touching the queue. Changing the queue returns the queue alone.
-local function research(params)
-  local force = body().force
-  local name = optional_string_param(params, "tech")
-  if not name then
-    return research_status(force, params.researched == true)
-  end
-  local tech = force.technologies[name]
-  if not tech then
-    reject("no technology called " .. name)
-  end
-  ---@cast tech LuaTechnology
-  if params.show then
-    return show_tech(force, tech)
-  end
-  if params.cancel then
-    local queue, found = {}, false
-    for _, queued in pairs(force.research_queue or {}) do
-      if queued.name == name then
-        found = true
-      else
-        queue[#queue + 1] = queued.name
+  -- The queue, what can be researched next, and how many technologies are
+  -- researched; their names only when asked for.
+  local function research_status(force, list_researched)
+    local available, researched = {}, {}
+    local queued = queued_names(force)
+    for _, tech in pairs(force.technologies) do
+      if tech.researched then
+        researched[#researched + 1] = tech.name
+      elseif tech.enabled and #missing_prerequisites(tech, queued) == 0 then
+        available[#available + 1] = tech_view(tech)
       end
     end
-    if not found then
-      reject(name .. " is not in the research queue")
+    table.sort(researched)
+    table.sort(available, function(a, b)
+      return a.name < b.name
+    end)
+    local view = queue_view(force)
+    view.available = available
+    view.researched = #researched
+    if list_researched then
+      view.researched_names = researched
     end
-    force.research_queue = queue
-    return queue_view(force)
+    return view
   end
-  if tech.researched then
-    reject(name .. " is already researched")
+
+  -- Prerequisites, all the way back, that are neither researched nor queued,
+  -- each after its own prerequisites: the order to queue them in. It can
+  -- include trigger technologies, which unlock by an action, not by queueing.
+  local function still_needed(tech, queued)
+    local order, seen = {}, {}
+    local function visit(current)
+      local names = {}
+      for name in pairs(current.prerequisites) do
+        names[#names + 1] = name
+      end
+      table.sort(names)
+      for _, name in ipairs(names) do
+        local prerequisite = current.prerequisites[name]
+        if not seen[name] and not prerequisite.researched and not queued[name] then
+          seen[name] = true
+          visit(prerequisite)
+          order[#order + 1] = name
+        end
+      end
+    end
+    visit(tech)
+    return order
   end
-  local queued = queued_names(force)
-  if queued[name] then
-    reject(name .. " is already in the research queue")
+
+  -- One technology as the tech tree screen shows it, without queueing it:
+  -- whether it is researched, queued, available or locked, its cost, what it
+  -- unlocks, its prerequisites, what is still needed before it and where it
+  -- leads.
+  local function show_tech(force, tech)
+    local queued = queued_names(force)
+    local view = tech_view(tech)
+    local current = force.current_research
+    if tech.researched then
+      view.state = "researched"
+    elseif current and current.name == tech.name then
+      view.state = "current"
+    elseif queued[tech.name] then
+      view.state = "queued"
+    elseif #missing_prerequisites(tech, queued) == 0 then
+      view.state = "available"
+    else
+      view.state = "locked"
+    end
+    local prerequisites = {}
+    for name in pairs(tech.prerequisites) do
+      prerequisites[#prerequisites + 1] = name
+    end
+    table.sort(prerequisites)
+    view.prerequisites = prerequisites
+    view.needs = still_needed(tech, queued)
+    return view
   end
-  local trigger = tech.prototype.research_trigger
-  if trigger then
-    reject(
-      string.format(
-        "%s is not researched in labs; it unlocks when you %s",
-        name,
-        trigger_text(trigger)
-      )
-    )
-  end
-  -- Like the tech screen, queue the missing prerequisites first, each after
-  -- its own, then the technology; all of them or none.
-  local order = still_needed(tech, queued)
-  for _, needed in ipairs(order) do
-    local needed_trigger = force.technologies[needed].prototype.research_trigger
-    if needed_trigger then
+
+  -- The engine's research queue holds at most this many technologies, the
+  -- current one included (probed on 2.1.24: add_research refuses an eighth).
+  local RESEARCH_QUEUE_MAX = 7
+
+  -- With no technology named, what is being researched and what can be.
+  -- Naming one adds it to the end of the research queue, as clicking it does,
+  -- behind any prerequisites not yet researched or queued;
+  -- `cancel` takes it out of the queue, and the engine drops with it the
+  -- technologies queued behind it (probed); `show` describes it without
+  -- touching the queue. Changing the queue returns the queue alone.
+  function research(params)
+    local force = body().force
+    local name = optional_string_param(params, "tech")
+    if not name then
+      return research_status(force, params.researched == true)
+    end
+    local tech = force.technologies[name]
+    if not tech then
+      reject("no technology called " .. name)
+    end
+    ---@cast tech LuaTechnology
+    if params.show then
+      return show_tech(force, tech)
+    end
+    if params.cancel then
+      local queue, found = {}, false
+      for _, queued in pairs(force.research_queue or {}) do
+        if queued.name == name then
+          found = true
+        else
+          queue[#queue + 1] = queued.name
+        end
+      end
+      if not found then
+        reject(name .. " is not in the research queue")
+      end
+      force.research_queue = queue
+      return queue_view(force)
+    end
+    if tech.researched then
+      reject(name .. " is already researched")
+    end
+    local queued = queued_names(force)
+    if queued[name] then
+      reject(name .. " is already in the research queue")
+    end
+    local trigger = tech.prototype.research_trigger
+    if trigger then
       reject(
         string.format(
-          "%s needs %s, which is not researched in labs; it unlocks when you %s",
+          "%s is not researched in labs; it unlocks when you %s",
           name,
-          needed,
-          trigger_text(needed_trigger)
+          trigger_text(trigger)
         )
       )
     end
-  end
-  order[#order + 1] = name
-  local free = RESEARCH_QUEUE_MAX - #(force.research_queue or {})
-  if #order > free then
-    reject(
-      string.format(
-        "queueing %s takes %d slot%s (%s) but the research queue holds at most %d technologies and has %d free; nothing was queued",
-        name,
-        #order,
-        #order == 1 and "" or "s",
-        table.concat(order, ", "),
-        RESEARCH_QUEUE_MAX,
-        free
-      )
-    )
-  end
-  -- The engine can still refuse one, a disabled technology for one; put the
-  -- queue back as it was so a refusal queues nothing.
-  local before = {}
-  for _, queued_tech in pairs(force.research_queue or {}) do
-    before[#before + 1] = queued_tech.name
-  end
-  for _, needed in ipairs(order) do
-    if not force.add_research(needed) then
-      force.research_queue = before
-      reject("the research queue would not take " .. needed .. "; nothing was queued")
+    -- Like the tech screen, queue the missing prerequisites first, each after
+    -- its own, then the technology; all of them or none.
+    local order = still_needed(tech, queued)
+    for _, needed in ipairs(order) do
+      local needed_trigger = force.technologies[needed].prototype.research_trigger
+      if needed_trigger then
+        reject(
+          string.format(
+            "%s needs %s, which is not researched in labs; it unlocks when you %s",
+            name,
+            needed,
+            trigger_text(needed_trigger)
+          )
+        )
+      end
     end
+    order[#order + 1] = name
+    local free = RESEARCH_QUEUE_MAX - #(force.research_queue or {})
+    if #order > free then
+      reject(
+        string.format(
+          "queueing %s takes %d slot%s (%s) but the research queue holds at most %d technologies and has %d free; nothing was queued",
+          name,
+          #order,
+          #order == 1 and "" or "s",
+          table.concat(order, ", "),
+          RESEARCH_QUEUE_MAX,
+          free
+        )
+      )
+    end
+    -- The engine can still refuse one, a disabled technology for one; put the
+    -- queue back as it was so a refusal queues nothing.
+    local before = {}
+    for _, queued_tech in pairs(force.research_queue or {}) do
+      before[#before + 1] = queued_tech.name
+    end
+    for _, needed in ipairs(order) do
+      if not force.add_research(needed) then
+        force.research_queue = before
+        reject("the research queue would not take " .. needed .. "; nothing was queued")
+      end
+    end
+    return queue_view(force)
   end
-  return queue_view(force)
 end
 
 -- Crafting -------------------------------------------------------------------
@@ -3547,279 +3554,285 @@ local function running_jobs()
   return list
 end
 
--- Left out of `observe`: what is left of trees and buildings (stumps,
--- remnants) is scenery and blocks nothing.
-local SCENERY = { corpse = true, ["rail-remnants"] = true }
--- Machines whose status a player sees as an icon over them (no fuel, no
--- power, output full); `observe` shows it for these.
-local MACHINES = {
-  ["assembling-machine"] = true,
-  furnace = true,
-  ["rocket-silo"] = true,
-  ["mining-drill"] = true,
-  inserter = true,
-  lab = true,
-  boiler = true,
-  generator = true,
-  ["burner-generator"] = true,
-  ["offshore-pump"] = true,
-  pump = true,
-  radar = true,
-  beacon = true,
-  reactor = true,
-}
+-- `observe` folds belts into runs and lists stalled machines. Its helpers
+-- are scoped here so their locals are gone before `map` and the job
+-- commands, which keeps the chunk within the 200 local limit.
+local observe
+do
+  -- Left out of `observe`: what is left of trees and buildings (stumps,
+  -- remnants) is scenery and blocks nothing.
+  local SCENERY = { corpse = true, ["rail-remnants"] = true }
+  -- Machines whose status a player sees as an icon over them (no fuel, no
+  -- power, output full); `observe` shows it for these.
+  local MACHINES = {
+    ["assembling-machine"] = true,
+    furnace = true,
+    ["rocket-silo"] = true,
+    ["mining-drill"] = true,
+    inserter = true,
+    lab = true,
+    boiler = true,
+    generator = true,
+    ["burner-generator"] = true,
+    ["offshore-pump"] = true,
+    pump = true,
+    radar = true,
+    beacon = true,
+    reactor = true,
+  }
 
--- Straight belt runs as one entry each: belts of one name facing one way,
--- each feeding the next tile along that way. A single belt stays an
--- ordinary entry; a run of two or more gives its first and last tile in
--- the direction items travel, and how many tiles it has. `lanes` adds up
--- what lies on the run's tiles per lane (left out when there is nothing),
--- and `fill` is their count over the most the run's tiles hold, 1 for a
--- belt packed full.
-local function belt_runs(belts, here)
-  local at = {}
-  for _, belt in ipairs(belts) do
-    at[belt.position.x .. "," .. belt.position.y] = belt
-  end
-  local function next_of(belt, sign)
-    local step = STEPS[belt.direction]
-    local other = step
-      and at[(belt.position.x + sign * step.x) .. "," .. (belt.position.y + sign * step.y)]
-    if other and other.name == belt.name and other.direction == belt.direction then
-      return other
+  -- Straight belt runs as one entry each: belts of one name facing one way,
+  -- each feeding the next tile along that way. A single belt stays an
+  -- ordinary entry; a run of two or more gives its first and last tile in
+  -- the direction items travel, and how many tiles it has. `lanes` adds up
+  -- what lies on the run's tiles per lane (left out when there is nothing),
+  -- and `fill` is their count over the most the run's tiles hold, 1 for a
+  -- belt packed full.
+  local function belt_runs(belts, here)
+    local at = {}
+    for _, belt in ipairs(belts) do
+      at[belt.position.x .. "," .. belt.position.y] = belt
     end
-  end
-  local entries, used = {}, {}
-  local function run_from(first)
-    local run, belt = {}, first
-    while belt and not used[belt] do
-      used[belt] = true
-      run[#run + 1] = belt
-      belt = next_of(belt, 1)
+    local function next_of(belt, sign)
+      local step = STEPS[belt.direction]
+      local other = step
+        and at[(belt.position.x + sign * step.x) .. "," .. (belt.position.y + sign * step.y)]
+      if other and other.name == belt.name and other.direction == belt.direction then
+        return other
+      end
     end
-    local nearest, left, right, count, room = math.huge, {}, {}, 0, 0
-    for _, tile in ipairs(run) do
-      nearest = math.min(nearest, distance(here, tile.position))
-      room = room + tile.room
-      for _, pair in ipairs({ { tile.left, left }, { tile.right, right } }) do
-        for _, entry in ipairs(pair[1]) do
-          pair[2][#pair[2] + 1] = entry
-          count = count + entry.count
+    local entries, used = {}, {}
+    local function run_from(first)
+      local run, belt = {}, first
+      while belt and not used[belt] do
+        used[belt] = true
+        run[#run + 1] = belt
+        belt = next_of(belt, 1)
+      end
+      local nearest, left, right, count, room = math.huge, {}, {}, 0, 0
+      for _, tile in ipairs(run) do
+        nearest = math.min(nearest, distance(here, tile.position))
+        room = room + tile.room
+        for _, pair in ipairs({ { tile.left, left }, { tile.right, right } }) do
+          for _, entry in ipairs(pair[1]) do
+            pair[2][#pair[2] + 1] = entry
+            count = count + entry.count
+          end
         end
       end
-    end
-    local entry = {
-      name = first.name,
-      type = first.type,
-      direction = DIRECTION_NAMES[first.direction],
-      distance = nearest,
-      lanes = count > 0 and { left = item_list(left), right = item_list(right) } or nil,
-      fill = round(count / room),
-    }
-    if #run == 1 then
-      entry.position = point(first.position)
-    else
-      entry.from = point(first.position)
-      entry.to = point(run[#run].position)
-      entry.tiles = #run
-    end
-    entries[#entries + 1] = entry
-  end
-  -- Runs start at a belt nothing of the run feeds; what is left over is a loop.
-  for _, belt in ipairs(belts) do
-    if not next_of(belt, -1) then
-      run_from(belt)
-    end
-  end
-  for _, belt in ipairs(belts) do
-    if not used[belt] then
-      run_from(belt)
-    end
-  end
-  return entries
-end
-
-local MACHINE_TYPES = {}
-for name in pairs(MACHINES) do
-  MACHINE_TYPES[#MACHINE_TYPES + 1] = name
-end
-table.sort(MACHINE_TYPES)
-
--- Statuses of a machine doing what it is there for. An inserter also
--- waits between swings in a block that works, for the machine it takes
--- from to finish or the one it feeds to use up what it holds; when the
--- block is held up, that machine shows it.
-local FINE = { working = true, normal = true }
-local INSERTER_WAITING =
-  { waiting_for_source_items = true, waiting_for_space_in_destination = true }
-
--- Only the agent's machines within the radius that aren't working, nearest
--- first, so stalled machines in a big block aren't cut off behind the
--- working ones nearer the agent, as walking along it and looking for the
--- icons over them shows a player.
-local function problems(character, radius)
-  local here = character.position
-  local found = character.surface.find_entities_filtered({
-    position = here,
-    radius = radius,
-    type = MACHINE_TYPES,
-    force = character.force,
-  })
-  local stalled = {}
-  for _, entity in pairs(found) do
-    local status = status_name(entity)
-    if not FINE[status] and not (entity.type == "inserter" and INSERTER_WAITING[status]) then
-      stalled[#stalled + 1] = {
-        name = entity.name,
-        type = entity.type,
-        position = point(entity.position),
-        direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
-        status = status,
-        missing = missing_ingredients_of(entity, status),
-        distance = distance(here, entity.position),
-      }
-    end
-  end
-  table.sort(stalled, function(a, b)
-    return a.distance < b.distance
-  end)
-  local shown = {}
-  for i = 1, math.min(#stalled, OBSERVE_MAX_ENTITIES) do
-    shown[i] = stalled[i]
-    shown[i].distance = nil
-  end
-  return {
-    position = point(here),
-    radius = radius,
-    machines = #found,
-    entities = shown,
-    entities_not_shown = #stalled - #shown,
-  }
-end
-
-local function observe(params)
-  local character = body()
-  if params.problems ~= nil and type(params.problems) ~= "boolean" then
-    bad_params("problems must be true or false")
-  end
-  if params.problems then
-    return problems(
-      character,
-      number_param(params, "radius", OBSERVE_MAX_RADIUS, 1, OBSERVE_MAX_RADIUS)
-    )
-  end
-  local radius = number_param(params, "radius", OBSERVE_RADIUS, 1, OBSERVE_MAX_RADIUS)
-  local here = character.position
-  local surface = character.surface
-
-  local entities, belts = {}, {}
-  local found = surface.find_entities_filtered({ position = here, radius = radius })
-  local resources = {}
-  for _, entity in pairs(found) do
-    if entity.type == "resource" then
-      local summary = resources[entity.name]
-      if not summary then
-        summary = { name = entity.name, tiles = 0, amount = 0 }
-        resources[entity.name] = summary
-      end
-      summary.tiles = summary.tiles + 1
-      summary.amount = summary.amount + entity.amount
-      local away = distance(here, entity.position)
-      if not summary.distance or away < summary.distance then
-        summary.distance = away
-        summary.nearest = point(entity.position)
-      end
-    elseif entity.type == "transport-belt" then
-      belts[#belts + 1] = {
-        name = entity.name,
-        type = entity.type,
-        position = entity.position,
-        direction = entity.direction,
-        room = belt_room(entity),
-      }
-      belts[#belts].left, belts[#belts].right = lane_contents(entity)
-    elseif entity ~= character and not SCENERY[entity.type] then
-      local status = MACHINES[entity.type] and status_name(entity) or nil
       local entry = {
-        name = entity.name,
-        type = entity.type,
-        position = point(entity.position),
-        direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
-        status = status,
-        missing = missing_ingredients_of(entity, status),
-        distance = distance(here, entity.position),
-        -- An item on the ground is an `item-on-ground`; this says which item.
-        item = entity.type == "item-entity" and entity.stack.name or nil,
+        name = first.name,
+        type = first.type,
+        direction = DIRECTION_NAMES[first.direction],
+        distance = nearest,
+        lanes = count > 0 and { left = item_list(left), right = item_list(right) } or nil,
+        fill = round(count / room),
       }
-      if entity.type == "underground-belt" then
-        entry.underground, entry.paired_with = underground_ends(entity)
+      if #run == 1 then
+        entry.position = point(first.position)
+      else
+        entry.from = point(first.position)
+        entry.to = point(run[#run].position)
+        entry.tiles = #run
       end
-      if LANED[entity.type] then
-        entry.lanes = belt_lanes(entity)
-      end
-      entities[#entities + 1] = entry
+      entries[#entries + 1] = entry
     end
-  end
-  for _, run in ipairs(belt_runs(belts, here)) do
-    entities[#entities + 1] = run
-  end
-  table.sort(entities, function(a, b)
-    return a.distance < b.distance
-  end)
-  local shown = {}
-  for i = 1, math.min(#entities, OBSERVE_MAX_ENTITIES) do
-    local entity = entities[i]
-    entity.distance = nil -- the list is nearest first
-    shown[i] = entity
-  end
-  local resource_list = {}
-  for _, summary in pairs(resources) do
-    summary.distance = round(summary.distance)
-    resource_list[#resource_list + 1] = summary
-  end
-  -- Water is where an offshore pump goes, so it is listed with the resources.
-  local water = surface.find_tiles_filtered({
-    position = here,
-    radius = radius,
-    collision_mask = "water_tile",
-  })
-  if #water > 0 then
-    local nearest, nearest_away
-    for _, tile in pairs(water) do
-      local centre = { x = tile.position.x + 0.5, y = tile.position.y + 0.5 }
-      local away = distance(here, centre)
-      if not nearest_away or away < nearest_away then
-        nearest, nearest_away = centre, away
+    -- Runs start at a belt nothing of the run feeds; what is left over is a loop.
+    for _, belt in ipairs(belts) do
+      if not next_of(belt, -1) then
+        run_from(belt)
       end
     end
-    resource_list[#resource_list + 1] =
-      { name = "water", tiles = #water, nearest = point(nearest), distance = round(nearest_away) }
-  end
-  table.sort(resource_list, function(a, b)
-    return a.distance < b.distance
-  end)
-
-  local crafting = {}
-  for _, entry in pairs(character.crafting_queue or {}) do
-    crafting[#crafting + 1] =
-      { recipe = entry.recipe, count = entry.count, prerequisite = entry.prerequisite }
+    for _, belt in ipairs(belts) do
+      if not used[belt] then
+        run_from(belt)
+      end
+    end
+    return entries
   end
 
-  return {
-    position = point(here),
-    reach = {
-      build = character.build_distance,
-      interact = character.reach_distance,
-      mine = character.resource_reach_distance,
-    },
-    inventory = inventory_list(character),
-    crafting = crafting,
-    jobs = running_jobs(),
-    radius = radius,
-    entities = shown,
-    entities_not_shown = #entities - #shown,
-    resources = resource_list,
-  }
+  local MACHINE_TYPES = {}
+  for name in pairs(MACHINES) do
+    MACHINE_TYPES[#MACHINE_TYPES + 1] = name
+  end
+  table.sort(MACHINE_TYPES)
+
+  -- Statuses of a machine doing what it is there for. An inserter also
+  -- waits between swings in a block that works, for the machine it takes
+  -- from to finish or the one it feeds to use up what it holds; when the
+  -- block is held up, that machine shows it.
+  local FINE = { working = true, normal = true }
+  local INSERTER_WAITING =
+    { waiting_for_source_items = true, waiting_for_space_in_destination = true }
+
+  -- Only the agent's machines within the radius that aren't working, nearest
+  -- first, so stalled machines in a big block aren't cut off behind the
+  -- working ones nearer the agent, as walking along it and looking for the
+  -- icons over them shows a player.
+  local function problems(character, radius)
+    local here = character.position
+    local found = character.surface.find_entities_filtered({
+      position = here,
+      radius = radius,
+      type = MACHINE_TYPES,
+      force = character.force,
+    })
+    local stalled = {}
+    for _, entity in pairs(found) do
+      local status = status_name(entity)
+      if not FINE[status] and not (entity.type == "inserter" and INSERTER_WAITING[status]) then
+        stalled[#stalled + 1] = {
+          name = entity.name,
+          type = entity.type,
+          position = point(entity.position),
+          direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
+          status = status,
+          missing = missing_ingredients_of(entity, status),
+          distance = distance(here, entity.position),
+        }
+      end
+    end
+    table.sort(stalled, function(a, b)
+      return a.distance < b.distance
+    end)
+    local shown = {}
+    for i = 1, math.min(#stalled, OBSERVE_MAX_ENTITIES) do
+      shown[i] = stalled[i]
+      shown[i].distance = nil
+    end
+    return {
+      position = point(here),
+      radius = radius,
+      machines = #found,
+      entities = shown,
+      entities_not_shown = #stalled - #shown,
+    }
+  end
+
+  function observe(params)
+    local character = body()
+    if params.problems ~= nil and type(params.problems) ~= "boolean" then
+      bad_params("problems must be true or false")
+    end
+    if params.problems then
+      return problems(
+        character,
+        number_param(params, "radius", OBSERVE_MAX_RADIUS, 1, OBSERVE_MAX_RADIUS)
+      )
+    end
+    local radius = number_param(params, "radius", OBSERVE_RADIUS, 1, OBSERVE_MAX_RADIUS)
+    local here = character.position
+    local surface = character.surface
+
+    local entities, belts = {}, {}
+    local found = surface.find_entities_filtered({ position = here, radius = radius })
+    local resources = {}
+    for _, entity in pairs(found) do
+      if entity.type == "resource" then
+        local summary = resources[entity.name]
+        if not summary then
+          summary = { name = entity.name, tiles = 0, amount = 0 }
+          resources[entity.name] = summary
+        end
+        summary.tiles = summary.tiles + 1
+        summary.amount = summary.amount + entity.amount
+        local away = distance(here, entity.position)
+        if not summary.distance or away < summary.distance then
+          summary.distance = away
+          summary.nearest = point(entity.position)
+        end
+      elseif entity.type == "transport-belt" then
+        belts[#belts + 1] = {
+          name = entity.name,
+          type = entity.type,
+          position = entity.position,
+          direction = entity.direction,
+          room = belt_room(entity),
+        }
+        belts[#belts].left, belts[#belts].right = lane_contents(entity)
+      elseif entity ~= character and not SCENERY[entity.type] then
+        local status = MACHINES[entity.type] and status_name(entity) or nil
+        local entry = {
+          name = entity.name,
+          type = entity.type,
+          position = point(entity.position),
+          direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
+          status = status,
+          missing = missing_ingredients_of(entity, status),
+          distance = distance(here, entity.position),
+          -- An item on the ground is an `item-on-ground`; this says which item.
+          item = entity.type == "item-entity" and entity.stack.name or nil,
+        }
+        if entity.type == "underground-belt" then
+          entry.underground, entry.paired_with = underground_ends(entity)
+        end
+        if LANED[entity.type] then
+          entry.lanes = belt_lanes(entity)
+        end
+        entities[#entities + 1] = entry
+      end
+    end
+    for _, run in ipairs(belt_runs(belts, here)) do
+      entities[#entities + 1] = run
+    end
+    table.sort(entities, function(a, b)
+      return a.distance < b.distance
+    end)
+    local shown = {}
+    for i = 1, math.min(#entities, OBSERVE_MAX_ENTITIES) do
+      local entity = entities[i]
+      entity.distance = nil -- the list is nearest first
+      shown[i] = entity
+    end
+    local resource_list = {}
+    for _, summary in pairs(resources) do
+      summary.distance = round(summary.distance)
+      resource_list[#resource_list + 1] = summary
+    end
+    -- Water is where an offshore pump goes, so it is listed with the resources.
+    local water = surface.find_tiles_filtered({
+      position = here,
+      radius = radius,
+      collision_mask = "water_tile",
+    })
+    if #water > 0 then
+      local nearest, nearest_away
+      for _, tile in pairs(water) do
+        local centre = { x = tile.position.x + 0.5, y = tile.position.y + 0.5 }
+        local away = distance(here, centre)
+        if not nearest_away or away < nearest_away then
+          nearest, nearest_away = centre, away
+        end
+      end
+      resource_list[#resource_list + 1] =
+        { name = "water", tiles = #water, nearest = point(nearest), distance = round(nearest_away) }
+    end
+    table.sort(resource_list, function(a, b)
+      return a.distance < b.distance
+    end)
+
+    local crafting = {}
+    for _, entry in pairs(character.crafting_queue or {}) do
+      crafting[#crafting + 1] =
+        { recipe = entry.recipe, count = entry.count, prerequisite = entry.prerequisite }
+    end
+
+    return {
+      position = point(here),
+      reach = {
+        build = character.build_distance,
+        interact = character.reach_distance,
+        mine = character.resource_reach_distance,
+      },
+      inventory = inventory_list(character),
+      crafting = crafting,
+      jobs = running_jobs(),
+      radius = radius,
+      entities = shown,
+      entities_not_shown = #entities - #shown,
+      resources = resource_list,
+    }
+  end
 end
 
 -- Resource patches and water in explored chunks, grouped by touching chunks,
