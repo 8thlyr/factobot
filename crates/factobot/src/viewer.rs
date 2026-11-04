@@ -344,7 +344,7 @@ fn read_window_display() -> Result<String> {
     Ok(display)
 }
 
-async fn require_window_display() -> Result<String> {
+pub async fn require_window_display() -> Result<String> {
     tokio::task::spawn_blocking(read_window_display).await?
 }
 

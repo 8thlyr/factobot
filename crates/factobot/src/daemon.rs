@@ -68,8 +68,12 @@ struct Game {
 
 impl Game {
     /// Start the server, then each viewer, and wait until every viewer has
-    /// joined as a spectator.
+    /// joined as a spectator. A window viewer with no usable X11 display
+    /// fails here, before Factorio starts (decision 65).
     async fn start(config: &ServerConfig, viewers: &Viewers) -> Result<Self> {
+        if viewers.kinds.contains(&viewer::Kind::Viewer) {
+            viewer::require_window_display().await?;
+        }
         let (server, rcon) = Server::start(config).await?;
         let mut game = Self {
             server,
