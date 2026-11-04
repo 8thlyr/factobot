@@ -3201,6 +3201,53 @@ def test_a_drill_placed_on_ore_that_needs_acid_works_only_with_acid(world: World
     assert world.agent.call("inspect", {"x": 2.5, "y": -6.5})["status"] == "working"
 
 
+def test_a_drill_with_too_little_acid_or_over_mixed_ore_shows_what_the_game_shows(
+    world: World,
+) -> None:
+    research(world, "uranium-mining")
+    eei_grid(world)
+    for x in range(1, 5):
+        for y in range(-9, 0):
+            put(world, "uranium-ore", x + 0.5, y + 0.5, ", amount=1000")
+    # One iron tile among the uranium under the south drill only.
+    put(world, "iron-ore", 0.5, -0.5, ", amount=1000")
+    # A drill on iron loads the grid, so its generator offers power.
+    for x in range(-3, 0):
+        for y in range(-4, -1):
+            put(world, "iron-ore", x + 0.5, y + 0.5, ", amount=1000")
+    put(world, "electric-mining-drill", -1.5, -2.5, ", direction=defines.direction.south")
+    put(world, "pipe", 4.5, -6.5)
+    world.lua(
+        "game.surfaces[1].find_entity('pipe', {4.5, -6.5})"
+        ".insert_fluid{name = 'sulfuric-acid', amount = 4}"
+    )
+    give(world, "electric-mining-drill", 2)
+    world.run_ticks(60)
+
+    # The pipe shares its 4 acid with the drill joined to it: some acid,
+    # but less than the 10 one mining cycle of uranium takes.
+    trickle = world.agent.call(
+        "place", {"item": "electric-mining-drill", "x": 2.5, "y": -6.5, "direction": "north"}
+    )
+    held = world.lua(
+        "game.surfaces[1].find_entity('electric-mining-drill', {2.5, -6.5})"
+        ".get_fluid_count('sulfuric-acid')"
+    )
+    assert 0 < held < 10
+    assert trickle["status"] == "missing_required_fluid"
+    # Over uranium and iron, which ore a dry drill mines first isn't known
+    # before it runs, so place keeps the engine's no_power.
+    mixed = world.agent.call(
+        "place", {"item": "electric-mining-drill", "x": 2.5, "y": -2.5, "direction": "south"}
+    )
+    assert mixed["power"]["capacity_kw"] > 0
+    assert mixed["status"] == "no_power"
+    world.run_ticks(1)
+    assert world.agent.call("inspect", {"x": 2.5, "y": -6.5})["status"] == "missing_required_fluid"
+    # Here it picked the uranium.
+    assert world.agent.call("inspect", {"x": 2.5, "y": -2.5})["status"] == "missing_required_fluid"
+
+
 def test_a_placed_drill_or_inserter_says_where_its_output_goes(world: World) -> None:
     for x in range(-5, 5):
         for y in range(-5, 3):
