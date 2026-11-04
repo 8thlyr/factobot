@@ -1787,6 +1787,34 @@ def test_the_mixed_lane_warning_sees_only_belts_within_32_tiles(world: World) ->
         clear(at)
 
 
+def test_the_mixed_lane_warning_stops_at_a_splitter(world: World) -> None:
+    world.lua("storage.agent.character.teleport{0, -3}")
+    # A splitter feeding a belt from behind, with copper plate on the left
+    # lane of its other (north) output, line 5.
+    east(world, "splitter", 3.5, 0)
+    for x in (4.5, 5.5, 6.5):
+        east(world, "transport-belt", x, 0.5)
+        east(world, "transport-belt", x, -0.5)
+    on_lane(world, "splitter", 3.5, 0, 5, "copper-plate", 1)
+    put(world, "wooden-chest", 5.5, 2.5)
+    world.lua(
+        "game.surfaces[1].find_entity('wooden-chest', {5.5, 2.5})"
+        ".insert{name='iron-plate', count=10}"
+    )
+    give(world, "inserter", 1)
+
+    # The inserter drops iron onto the left lane of the south belt, where
+    # the splitter's north output never goes: no warning.
+    placed = world.agent.call(
+        "place", {"item": "inserter", "x": 5.5, "y": 1.5, "direction": "south"}
+    )
+    assert placed["drops_into"]["lane"] == "left"
+    assert "warnings" not in placed
+    world.run_ticks(120)
+    assert lanes_at(world, 6.5, -0.5)["left"] == [{"name": "copper-plate", "count": 1}]
+    assert all(lanes_at(world, x, 0.5)["left"] == [] for x in (4.5, 5.5, 6.5))
+
+
 def test_take_picks_items_off_a_belt_in_reach(world: World) -> None:
     east(world, "transport-belt", 3.5, 0.5)
     east(world, "underground-belt", 4.5, 0.5, ", type='input'")

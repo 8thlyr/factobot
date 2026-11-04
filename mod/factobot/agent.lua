@@ -1514,9 +1514,11 @@ end
 
 -- Whether items go from one belt onto the next with each lane on its side:
 -- end on, or around a curve the first one feeds. A sideload merges lanes
--- and a splitter shares them out, so neither counts.
+-- and a splitter shares them out, so neither counts, whichever way the
+-- walk meets the splitter.
 local function keeps_lanes(from, to)
   return LANED[to.type]
+    and from.type ~= "splitter"
     and to.type ~= "splitter"
     and (to.direction == from.direction or curve_inner(to) ~= nil)
 end
