@@ -1,0 +1,32 @@
+version: 2
+updates:
+  # needs-review starts the review loop on each Dependabot PR; without it review-gate never
+  # reports and the required check leaves the PR blocked.
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "needs-review"
+    groups:
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    # Workflows pin actions to major tags (actions/checkout@v7), so only major bumps ever change a
+    # pin. Don't ignore semver-major here or this entry never opens a PR.
+    labels:
+      - "needs-review"
