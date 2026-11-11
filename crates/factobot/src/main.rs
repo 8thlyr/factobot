@@ -41,7 +41,7 @@ enum Command {
     /// and stop the server. Harness use only.
     #[command(
         hide = true,
-        after_help = "Examples:\n  fac daemon\n  fac daemon --seed 42 --camera\n  fac daemon --seed 42 --viewer          # watch in a window on $DISPLAY\n  fac daemon --listen 100.89.40.47        # let `fac watch` join from that network\n  fac daemon --save tests/worlds/start.zip\n  fac daemon --run-dir /tmp/fb-1 --rcon-port 27016 --game-port 34198 --socket /tmp/fb-1/fac.sock"
+        after_help = "Examples:\n  fac daemon\n  fac daemon --seed 42 --camera\n  fac daemon --seed 42 --viewer          # watch in a window on $DISPLAY\n  fac daemon --listen 192.0.2.10        # let `fac watch` join from that network\n  fac daemon --save tests/worlds/start.zip\n  fac daemon --run-dir /tmp/fb-1 --rcon-port 27016 --game-port 34198 --socket /tmp/fb-1/fac.sock"
     )]
     Daemon {
         /// Extracted Factorio headless build.
@@ -72,7 +72,7 @@ enum Command {
         #[arg(long)]
         camera: bool,
         /// Keep a spectator client open in a window on the current display.
-        /// On jcnuc that needs the Hyprland session's DISPLAY and WAYLAND_DISPLAY.
+        /// On a Hyprland desktop that needs the session's DISPLAY and WAYLAND_DISPLAY.
         #[arg(long)]
         viewer: bool,
         /// Extracted graphical Factorio build, for --camera and --viewer.
@@ -81,7 +81,7 @@ enum Command {
     },
     /// Watch a daemon's game from another machine: open a spectator window
     /// on this display, joined to SERVER. DISPLAY must name a display the X
-    /// server accepts. On jcnuc that is the Hyprland session's DISPLAY=:0,
+    /// server accepts. On a Hyprland desktop that is the session's DISPLAY=:0,
     /// and WAYLAND_DISPLAY must be that session's socket, or the window
     /// cannot attach. The daemon must listen on an address this machine
     /// reaches (`fac daemon --listen`), and this checkout's mod must match
@@ -92,7 +92,7 @@ enum Command {
     /// Returns when the window closes. Harness use only.
     #[command(
         hide = true,
-        after_help = "Examples:\n  fac watch anvil\n  fac watch 100.89.40.47:34198\n  HOST=100.89.40.47:34198 mise run watch\n  fac watch anvil --name factobot-watch-laptop\n\nRun this where DISPLAY is set, such as a terminal on jcnuc's desktop. On jcnuc also set WAYLAND_DISPLAY to the Hyprland socket, or the window cannot attach. A missing DISPLAY fails before Factorio starts."
+        after_help = "Examples:\n  fac watch anvil\n  fac watch 192.0.2.10:34198\n  HOST=192.0.2.10:34198 mise run watch\n  fac watch anvil --name factobot-watch-laptop\n\nRun this where DISPLAY is set, such as a terminal on that machine's desktop. On a Hyprland desktop also set WAYLAND_DISPLAY to the Hyprland socket, or the window cannot attach. A missing DISPLAY fails before Factorio starts."
     )]
     Watch {
         /// Server as `host` or `host:port` (port 34197 by default).

@@ -4,8 +4,10 @@
 
 | Host | Role | Checkout |
 |---|---|---|
-| jcnuc | Day-to-day development; Hyprland desktop for watching the game | `~/projects/factobot` |
-| anvil | Long eval runs and parallel environments | `~/projects/factobot` |
+| Desktop (`jcnuc` in these docs) | Day-to-day development; Hyprland desktop for watching the game | `~/projects/factobot` |
+| Server (`anvil` in these docs, also the CI runner) | Long eval runs and parallel environments | `~/projects/factobot` |
+
+Any Linux machine can take either role. The rest of this page uses the two names for the roles.
 
 ## Setup
 
@@ -20,7 +22,7 @@ mise run check                      # everything CI runs
 
 `mise tasks` lists the rest: `fmt`, `lint`, `test`, `test-live`, `luals-types`, `dev`, `playtest`, `agent-view`. `lint` generates lua-language-server types for the pinned Factorio API with FMTK (into `target/factorio-luals`), so a misspelled field or method on a game object fails lint before it reaches the game.
 
-Screenshots, the live viewer and the camera tests also need Xvfb and Mesa (`sudo pacman -S --needed xorg-server-xvfb mesa` on Arch) and the graphical client: `mise run fetch-factorio -- --client` (needs `FACTORIO_TOKEN`). The CI runner on anvil has a copy of the client in `/home/actions-factobot/.cache/factobot/factorio/`; refresh it there when `FACTORIO_VERSION` changes.
+Screenshots, the live viewer and the camera tests also need Xvfb and Mesa (`sudo pacman -S --needed xorg-server-xvfb mesa` on Arch) and the graphical client: `mise run fetch-factorio -- --client` (needs `FACTORIO_TOKEN`). The CI runner keeps a copy of the client in its runner user's `~/.cache/factobot/factorio/`; refresh it there when `FACTORIO_VERSION` changes.
 
 Playtests and the sandbox tests in `mise run check` also need bubblewrap, slirp4netns, nsenter (util-linux), iproute2 and nftables (`sudo pacman -S --needed bubblewrap slirp4netns util-linux iproute2 nftables` on Arch).
 
@@ -73,7 +75,7 @@ The daemon can keep two graphical spectator clients connected, and other machine
 - `--viewer` opens a normal window on the current display. A missing or unusable `DISPLAY` fails before Factorio starts. `mise run dev` (on jcnuc, from a terminal on the desktop) starts a persistent world with a viewer and a camera; pan with WASD, zoom with the mouse wheel. Viewers reconnect after `fac dev reload`.
 - `fac watch HOST` opens that window on another machine, joined to a daemon started with `--listen <address>`. The daemon's game port then listens on that address instead of localhost (Factorio binds one address, so its own camera and viewer connect there too); RCON stays on localhost. To watch a world on anvil from jcnuc, run `mise run serve` on anvil (it listens on anvil's tailnet address) and `mise run watch` from a terminal on jcnuc's desktop (`HOST=` picks another server). If `DISPLAY` is unset or the X server does not accept a connection, `fac watch` exits before Factorio starts. `HOST` defaults to `anvil`, and a missing port defaults to 34197, which is not the port a playtest or rocket run prints. Both checkouts must have the same `mod/factobot`, file for file, or Factorio refuses the join with a mod mismatch. The window does not follow a `fac dev reload`; run `mise run watch` again.
 
-`mise run watch` and `mise run dev` open Factorio's window on jcnuc's Hyprland session. The client attaches only when that session's display variables are in the environment that starts it. A terminal opened on the desktop already has them. Any other shell on that host, such as ssh, a user service, or an agent session that did not inherit the desktop, has to export them first, or the client cannot attach: `DISPLAY=:0` and `WAYLAND_DISPLAY` set to the session's socket. The socket is the `wayland-*` name in `/run/user/$(id -u)/`, often `wayland-1`. `DISPLAY=:0 WAYLAND_DISPLAY=wayland-1 HOST=<address>:<port> mise run watch` joins a world whose address the run printed on stderr. The same two variables go in front of `mise run dev`.
+`mise run watch` and `mise run dev` open Factorio's window on the desktop's Hyprland session. The client attaches only when that session's display variables are in the environment that starts it. A terminal opened on the desktop already has them. Any other shell on that host, such as ssh, a user service, or an agent session that did not inherit the desktop, has to export them first, or the client cannot attach: `DISPLAY=:0` and `WAYLAND_DISPLAY` set to the session's socket. The socket is the `wayland-*` name in `/run/user/$(id -u)/`, often `wayland-1`. `DISPLAY=:0 WAYLAND_DISPLAY=wayland-1 HOST=<address>:<port> mise run watch` joins a world whose address the run printed on stderr. The same two variables go in front of `mise run dev`.
 
 Clients load in about 5 s from a shared sprite atlas cache, kept in `atlas-cache/` beside the client's `bin/`; each cache is 1.1 GB to 1.6 GB. Without it, loading sprites takes about 45 s of every CPU thread, and minutes on a loaded machine; that once pushed a `fac watch` join past its 180 s limit in CI. Factorio builds a different atlas for each renderer and rejects one built by another, so the camera (llvmpipe under Xvfb) publishes to `atlas-cache/xvfb/` and windowed clients (the viewer and `fac watch`) to `atlas-cache/window/`. A client tries its own kind's cache first, then the other kind's (a window under `xvfb-run` renders like the camera); if both are missing or rejected, it builds one and publishes it to its own kind's directory, replacing the cache there. A rejected cache of the other kind stays, since the renderer that built it may still use it. The daemon's camera and viewer publish once they have joined; `fac watch` publishes when you close its window, if it got as far as loading the game, so quitting it with Ctrl-C publishes nothing. So the caches fill themselves, once per machine, renderer and Factorio version, and a Mesa or GPU change costs one rebuild. If a mod ever ships images, clients skip the cache. Their logs are in `<run dir>/factobot-camera/` and `<run dir>/factobot-viewer/`, and for `fac watch` in `~/.local/state/factobot/watch/<name>/`.
 

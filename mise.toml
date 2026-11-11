@@ -62,7 +62,7 @@ run = [
 ]
 
 [tasks.dev]
-description = "Persistent dev world with a viewer window on this display and a camera; SEED=n picks the map. On jcnuc, outside a terminal on its desktop, set DISPLAY=:0 and the Hyprland session's WAYLAND_DISPLAY, or the viewer cannot attach"
+description = "Persistent dev world with a viewer window on this display and a camera; SEED=n picks the map. On a Hyprland desktop, outside a terminal on that desktop, set DISPLAY=:0 and the session's WAYLAND_DISPLAY, or the viewer cannot attach"
 run = "cargo build && target/debug/fac daemon --viewer --camera --seed ${SEED:-1}"
 
 [tasks.serve]
