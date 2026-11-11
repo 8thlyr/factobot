@@ -2259,6 +2259,41 @@ def test_the_hud_counts_the_warning_icons_in_view(world: World) -> None:
     assert "warnings" not in hud_after(world)
 
 
+def test_a_machine_shows_which_pipe_is_which(world: World) -> None:
+    # A chemical plant making sulfur, facing east: water goes in at its
+    # north-east port and petroleum at its south-east one. One pipe is laid.
+    world.lua(
+        "game.forces.player.technologies['sulfur-processing'].researched = true "
+        "local s = game.surfaces[1] "
+        "local plant = s.create_entity{name = 'chemical-plant', position = {10.5, 0.5}, "
+        "direction = defines.direction.east, force = 'player'} "
+        "plant.set_recipe('sulfur') "
+        "s.create_entity{name = 'pipe', position = {12.5, -0.5}, force = 'player'}"
+    )
+
+    east = world.agent.call("inspect", {"x": 10.5, "y": 0.5})["ports"]
+    assert east == [
+        {
+            "flow": "input",
+            "fluid": "water",
+            "pipe_at": {"x": 12.5, "y": -0.5},
+            "joined_to": {"name": "pipe", "position": {"x": 12.5, "y": -0.5}},
+        },
+        {"flow": "input", "fluid": "petroleum-gas", "pipe_at": {"x": 12.5, "y": 1.5}},
+    ]
+
+    # Turned a quarter turn, the ports turn with it and the pipe is on none.
+    world.lua("storage.agent.character.teleport{6, 0}")
+    world.agent.call("rotate", {"x": 10.5, "y": 0.5})
+    south = world.agent.call("inspect", {"x": 10.5, "y": 0.5})["ports"]
+    assert south == [
+        {"flow": "input", "fluid": "water", "pipe_at": {"x": 11.5, "y": 2.5}},
+        {"flow": "input", "fluid": "petroleum-gas", "pipe_at": {"x": 9.5, "y": 2.5}},
+    ]
+    # A pipe has no sides.
+    assert "ports" not in world.agent.call("inspect", {"x": 12.5, "y": -0.5})
+
+
 def test_a_machine_no_generator_reaches_shows_it_is_unplugged(world: World) -> None:
     # The assembler east of the pole is in its supply area; the one west of
     # it is 0.3 tiles outside, as the speedrun test's inserter was.

@@ -1869,6 +1869,41 @@ local function settled_status(entity)
   return status
 end
 
+-- Where a machine's pipes go, as the arrows and fluid icons on it show in
+-- alt mode (decision 80): for each pipe connection, whether fluid goes
+-- `input`, `output` or both ways there (`input-output`: it passes through),
+-- the fluid the recipe puts on it, the tile its pipe goes on, and what is
+-- joined there now. Only for machines whose pipes have sides that turn with
+-- them; nil for pipes, tanks and the rest.
+local function fluid_ports(entity)
+  local type = entity.type
+  if
+    not (
+      type == "assembling-machine"
+      or type == "mining-drill"
+      or type == "boiler"
+      or type == "generator"
+    )
+  then
+    return nil
+  end
+  local ports = {}
+  for index = 1, entity.fluids_count do
+    local filter = entity.get_fluid_filter(index)
+    local held = entity.get_fluid(index)
+    for _, connection in pairs(entity.get_fluid_box_pipe_connections(index) or {}) do
+      local target = connection.target
+      ports[#ports + 1] = {
+        flow = connection.flow_direction,
+        fluid = filter and filter.name or held and held.name or nil,
+        pipe_at = point(connection.target_position),
+        joined_to = target and { name = target.name, position = point(target.position) } or nil,
+      }
+    end
+  end
+  return ports
+end
+
 -- What an entity looks like up close: what it holds, what it is doing, what
 -- it goes through, and where its output goes. `status` stands in for the
 -- entity's own when given.
@@ -1969,6 +2004,7 @@ local function entity_view(entity, status)
       end
     end
     view.pipes_to = joined
+    view.ports = fluid_ports(entity)
   end
   return view
 end
@@ -4202,13 +4238,6 @@ end
 
 -- HUD ------------------------------------------------------------------------
 
--- How long research may stand still, or the agent stay silent, before the
--- HUD says so, and how few free inventory slots it warns at.
-local RESEARCH_STALL_TICKS = 2 * 60 * 60
-local SILENCE_TICKS = 3 * 60 * 60
-local FEW_FREE_SLOTS = 8
-local HUD_RADIUS = 32 -- how far the HUD looks for poles and warning icons
-
 -- Remember the tick research last moved: a new technology or more progress.
 local function watch_research(s, force)
   local current = force.current_research
@@ -4220,112 +4249,123 @@ local function watch_research(s, force)
   end
 end
 
--- Electric networks with poles in view that get less power than they ask for.
-local function short_networks(character)
-  local short = {}
-  local seen = {}
-  local poles = character.surface.find_entities_filtered({
-    type = "electric-pole",
-    force = character.force,
-    position = character.position,
-    radius = HUD_RADIUS,
-  })
-  for _, pole in ipairs(poles) do
-    local id = pole.electric_network_id
-    if id and not seen[id] then
-      seen[id] = true
-      local power = network_power(pole)
-      if power and power.satisfaction and power.satisfaction < 0.995 then
-        short[#short + 1] = string.format(
-          "low power on the network of the pole at %s, %s: its machines ask for %d kW and its "
-            .. "generators give %d kW, so everything on it runs at %d%%",
-          pole.position.x,
-          pole.position.y,
-          power.demand_kw,
-          power.capacity_kw,
-          math.floor(power.satisfaction * 100)
-        )
+-- The rest of the HUD is scoped here, which keeps the chunk within the 200
+-- local limit.
+do
+  -- How long research may stand still, or the agent stay silent, before the
+  -- HUD says so, and how few free inventory slots it warns at.
+  local RESEARCH_STALL_TICKS = 2 * 60 * 60
+  local SILENCE_TICKS = 3 * 60 * 60
+  local FEW_FREE_SLOTS = 8
+  local HUD_RADIUS = 32 -- how far the HUD looks for poles and warning icons
+
+  -- Electric networks with poles in view that get less power than they ask for.
+  local function short_networks(character)
+    local short = {}
+    local seen = {}
+    local poles = character.surface.find_entities_filtered({
+      type = "electric-pole",
+      force = character.force,
+      position = character.position,
+      radius = HUD_RADIUS,
+    })
+    for _, pole in ipairs(poles) do
+      local id = pole.electric_network_id
+      if id and not seen[id] then
+        seen[id] = true
+        local power = network_power(pole)
+        if power and power.satisfaction and power.satisfaction < 0.995 then
+          short[#short + 1] = string.format(
+            "low power on the network of the pole at %s, %s: its machines ask for %d kW and its "
+              .. "generators give %d kW, so everything on it runs at %d%%",
+            pole.position.x,
+            pole.position.y,
+            power.demand_kw,
+            power.capacity_kw,
+            math.floor(power.satisfaction * 100)
+          )
+        end
       end
     end
-  end
-  return short
-end
-
--- What a player's screen always shows, sent with every answer to an agent
--- method (decision 75): the game clock, free inventory slots and the research
--- bar, plus `warnings` for what a player could not miss: game time that
--- passed since the last command, an inventory about to fill, research standing
--- still, too little power on a network in view, and the warning icons over
--- machines in view.
-function M.hud()
-  local s = storage.agent
-  local character = s and s.character
-  if not (character and character.valid) then
-    return nil
-  end
-  local tick = game.tick
-  local warnings = {}
-
-  local silent = s.last_call_tick and tick - s.last_call_tick or 0
-  s.last_call_tick = tick
-  if silent >= SILENCE_TICKS then
-    warnings[#warnings + 1] = string.format(
-      "%d minutes of game time passed since your last command: the factory ran on its own, "
-        .. "so check research, power and fuel before you carry on",
-      math.floor(silent / 3600)
-    )
+    return short
   end
 
-  local inventory = character.get_main_inventory()
-  local free = inventory.count_empty_stacks()
-  if free <= FEW_FREE_SLOTS then
-    warnings[#warnings + 1] = string.format(
-      "only %d of %d inventory slots are free: a take that does not fit fails, so put what "
-        .. "you do not need into a chest",
-      free,
-      #inventory
-    )
-  end
+  -- What a player's screen always shows, sent with every answer to an agent
+  -- method (decision 75): the game clock, free inventory slots and the research
+  -- bar, plus `warnings` for what a player could not miss: game time that
+  -- passed since the last command, an inventory about to fill, research standing
+  -- still, too little power on a network in view, and the warning icons over
+  -- machines in view.
+  function M.hud()
+    local s = storage.agent
+    local character = s and s.character
+    if not (character and character.valid) then
+      return nil
+    end
+    local tick = game.tick
+    local warnings = {}
 
-  local force = character.force
-  local current = force.current_research
-  local has_lab = character.surface.count_entities_filtered({
-    type = "lab",
-    force = force,
-    limit = 1,
-  }) > 0
-  local research = "none"
-  if current then
-    research = string.format("%s %d%%", current.name, math.floor(force.research_progress * 100))
-    local seen = s.research_seen
-    local still = seen and seen.name == current.name and tick - seen.tick or 0
-    if has_lab and still >= RESEARCH_STALL_TICKS then
+    local silent = s.last_call_tick and tick - s.last_call_tick or 0
+    s.last_call_tick = tick
+    if silent >= SILENCE_TICKS then
       warnings[#warnings + 1] = string.format(
-        "research has not moved for %d minutes: the labs lack science packs or power",
-        math.floor(still / 3600)
+        "%d minutes of game time passed since your last command: the factory ran on its own, "
+          .. "so check research, power and fuel before you carry on",
+        math.floor(silent / 3600)
       )
     end
-  elseif has_lab then
-    warnings[#warnings + 1] = "no research is queued: the labs are idle"
-  end
 
-  for _, warning in ipairs(short_networks(character)) do
-    warnings[#warnings + 1] = warning
-  end
-  warnings[#warnings + 1] = icons_in_view(character, HUD_RADIUS)
+    local inventory = character.get_main_inventory()
+    local free = inventory.count_empty_stacks()
+    if free <= FEW_FREE_SLOTS then
+      warnings[#warnings + 1] = string.format(
+        "only %d of %d inventory slots are free: a take that does not fit fails, so put what "
+          .. "you do not need into a chest",
+        free,
+        #inventory
+      )
+    end
 
-  local seconds = math.floor(tick / 60)
-  return {
-    time = string.format(
-      "%d:%02d:%02d",
-      math.floor(seconds / 3600),
-      math.floor(seconds / 60) % 60,
-      seconds % 60
-    ),
-    free_slots = free,
-    research = research,
-    warnings = #warnings > 0 and warnings or nil,
-  }
+    local force = character.force
+    local current = force.current_research
+    local has_lab = character.surface.count_entities_filtered({
+      type = "lab",
+      force = force,
+      limit = 1,
+    }) > 0
+    local research = "none"
+    if current then
+      research = string.format("%s %d%%", current.name, math.floor(force.research_progress * 100))
+      local seen = s.research_seen
+      local still = seen and seen.name == current.name and tick - seen.tick or 0
+      if has_lab and still >= RESEARCH_STALL_TICKS then
+        warnings[#warnings + 1] = string.format(
+          "research has not moved for %d minutes: the labs lack science packs or power",
+          math.floor(still / 3600)
+        )
+      end
+    elseif has_lab then
+      warnings[#warnings + 1] = "no research is queued: the labs are idle"
+    end
+
+    for _, warning in ipairs(short_networks(character)) do
+      warnings[#warnings + 1] = warning
+    end
+    warnings[#warnings + 1] = icons_in_view(character, HUD_RADIUS)
+
+    local seconds = math.floor(tick / 60)
+    return {
+      time = string.format(
+        "%d:%02d:%02d",
+        math.floor(seconds / 3600),
+        math.floor(seconds / 60) % 60,
+        seconds % 60
+      ),
+      free_slots = free,
+      research = research,
+      warnings = #warnings > 0 and warnings or nil,
+    }
+  end
 end
 
 -- Every tick: steer the walk, watch the mining, count finished crafts, and
