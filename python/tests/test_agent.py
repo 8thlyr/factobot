@@ -2325,6 +2325,15 @@ def test_a_machine_shows_which_pipe_is_which(world: World) -> None:
         {"flow": "input", "fluid": "petroleum-gas", "pipe_at": {"x": 12.5, "y": 1.5}},
     ]
 
+    # Petroleum in the pipe on the water port: joined, and wrong.
+    world.lua(
+        "game.surfaces[1].find_entity('pipe', {12.5, -0.5})"
+        ".insert_fluid{name = 'petroleum-gas', amount = 50}"
+    )
+    wrong = world.agent.call("inspect", {"x": 10.5, "y": 0.5})["ports"][0]
+    assert wrong["joined_to"]["fluid"] == "petroleum-gas"
+    assert wrong["problem"] == "the pipe there holds petroleum-gas, and this port is for water"
+
     # Turned a quarter turn, the ports turn with it and the pipe is on none.
     world.lua("storage.agent.character.teleport{6, 0}")
     world.agent.call("rotate", {"x": 10.5, "y": 0.5})
@@ -2335,6 +2344,60 @@ def test_a_machine_shows_which_pipe_is_which(world: World) -> None:
     ]
     # A pipe has no sides.
     assert "ports" not in world.agent.call("inspect", {"x": 12.5, "y": -0.5})
+
+
+def test_a_pipe_to_ground_says_whether_it_has_a_partner(world: World) -> None:
+    give(world, "pipe-to-ground", 4)
+    # Both facing the same way, as a dragged line would lay them: no pair.
+    first = world.agent.call(
+        "place", {"item": "pipe-to-ground", "x": 3.5, "y": 5.5, "direction": "west"}
+    )
+    same = world.agent.call(
+        "place", {"item": "pipe-to-ground", "x": 8.5, "y": 5.5, "direction": "west"}
+    )
+    for piece in (first, same):
+        assert "paired_with" not in piece
+        (warning,) = piece["warnings"]
+        assert warning.startswith("its underground end joins nothing yet")
+        assert "at most 10 tiles away, facing the opposite way" in warning
+
+    world.agent.call("rotate", {"x": 8.5, "y": 5.5})
+    world.agent.call("rotate", {"x": 8.5, "y": 5.5})
+    assert world.agent.call("inspect", {"x": 8.5, "y": 5.5})["paired_with"] == {"x": 3.5, "y": 5.5}
+    assert world.agent.call("inspect", {"x": 3.5, "y": 5.5})["paired_with"] == {"x": 8.5, "y": 5.5}
+
+    line = {"item": "pipe-to-ground", "x": 3.5, "y": 7.5, "to_x": 8.5, "to_y": 7.5}
+    assert "a pipe-to-ground goes one end at a time" in rejected(world, "place_line", line)
+
+
+def test_placing_a_faster_machine_on_a_slower_one_swaps_them(world: World) -> None:
+    world.lua("game.forces.player.technologies['automation-2'].researched = true")
+    put(world, "assembling-machine-1", 5.5, 0.5)
+    world.lua(
+        "local m = game.surfaces[1].find_entity('assembling-machine-1', {5.5, 0.5}) "
+        "m.set_recipe('iron-gear-wheel') m.insert{name = 'iron-plate', count = 7}"
+    )
+    give(world, "assembling-machine-2", 1)
+
+    placed = world.agent.call("place", {"item": "assembling-machine-2", "x": 5.5, "y": 0.5})
+
+    assert placed["replaced"] == "assembling-machine-1"
+    assert placed["recipe"] == "iron-gear-wheel"
+    standing = world.lua(
+        "(function() local found = {} "
+        "for _, e in pairs(game.surfaces[1].find_entities_filtered{position = {5.5, 0.5}}) do "
+        "found[#found + 1] = e.name end return found end)()"
+    )
+    assert standing == ["assembling-machine-2"]
+    held = world.agent.call(
+        "inventory", {"items": ["assembling-machine-1", "assembling-machine-2", "iron-plate"]}
+    )
+    assert [i["count"] for i in held["inventory"]] == [1, 0, 0]
+    kept = world.lua(
+        "game.surfaces[1].find_entity('assembling-machine-2', {5.5, 0.5})"
+        ".get_item_count('iron-plate')"
+    )
+    assert kept == 7
 
 
 def test_a_machine_no_generator_reaches_shows_it_is_unplugged(world: World) -> None:

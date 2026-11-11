@@ -1869,6 +1869,9 @@ local function settled_status(entity)
   return status
 end
 
+-- What carries one fluid and has no sides of its own.
+local PIPING = { pipe = true, ["pipe-to-ground"] = true, ["storage-tank"] = true, pump = true }
+
 -- Where a machine's pipes go, as the arrows and fluid icons on it show in
 -- alt mode (decision 80): for each pipe connection, whether fluid goes
 -- `input`, `output` or both ways there (`input-output`: it passes through),
@@ -1887,21 +1890,60 @@ local function fluid_ports(entity)
   then
     return nil
   end
+  -- A pumpjack's box has no filter and is empty until it pumps: the fluid is
+  -- what the well under it gives.
+  local mined
+  if type == "mining-drill" then
+    local well = entity.mining_target
+    for _, product in pairs(well and well.prototype.mineable_properties.products or {}) do
+      if product.type == "fluid" then
+        mined = product.name
+      end
+    end
+  end
   local ports = {}
   for index = 1, entity.fluids_count do
     local filter = entity.get_fluid_filter(index)
     local held = entity.get_fluid(index)
+    local fluid = filter and filter.name or held and held.name or mined
     for _, connection in pairs(entity.get_fluid_box_pipe_connections(index) or {}) do
       local target = connection.target
+      local joined, problem
+      if target then
+        -- What the pipe there holds, when it is a pipe, tank or pump: one
+        -- fluid, which the port takes or it doesn't.
+        local holds = PIPING[target.type] and next(target.get_fluid_contents()) or nil
+        joined = { name = target.name, position = point(target.position), fluid = holds }
+        if holds and fluid and holds ~= fluid then
+          problem = string.format(
+            "the %s there holds %s, and this port is for %s",
+            target.name,
+            holds,
+            fluid
+          )
+        end
+      end
       ports[#ports + 1] = {
         flow = connection.flow_direction,
-        fluid = filter and filter.name or held and held.name or nil,
+        fluid = fluid,
         pipe_at = point(connection.target_position),
-        joined_to = target and { name = target.name, position = point(target.position) } or nil,
+        joined_to = joined,
+        problem = problem,
       }
     end
   end
   return ports
+end
+
+-- The other end of a pipe-to-ground's underground run, or nil when no
+-- partner faces it within range.
+local function pipe_partner(entity)
+  for _, connection in pairs(entity.get_fluid_box_pipe_connections(1) or {}) do
+    if connection.connection_type == "underground" and connection.target then
+      return point(connection.target.position)
+    end
+  end
+  return nil
 end
 
 -- What an entity looks like up close: what it holds, what it is doing, what
@@ -2005,6 +2047,9 @@ local function entity_view(entity, status)
     end
     view.pipes_to = joined
     view.ports = fluid_ports(entity)
+    if entity.type == "pipe-to-ground" then
+      view.paired_with = pipe_partner(entity)
+    end
   end
   return view
 end
@@ -2156,8 +2201,9 @@ end
 -- Put one building from the inventory at a snapped position in build reach,
 -- as a click does. Returns the entity and whether it already stood there,
 -- or nil, why not, and "standing" when the agent is in the way or "none"
--- when it carries none of the item.
----@return LuaEntity?, boolean?, string?, string?
+-- when it carries none of the item; last, the name of a building it took
+-- the place of.
+---@return LuaEntity?, boolean?, string?, string?, string?
 local function build(character, item_name, prototype, position, direction, belt_type, box)
   local surface = character.surface
   -- The same building already standing there, as a player sees when the
@@ -2214,12 +2260,26 @@ local function build(character, item_name, prototype, position, direction, belt_
   spec.build_check_type = nil
   spec.raise_built = true
   spec.type = belt_type
+  -- A building of the same kind and size standing there is swapped for this
+  -- one, as a player's click does (an assembler for a faster one, a stone
+  -- furnace for a steel one): it keeps its recipe and contents, and the old
+  -- building goes to the inventory. Without this the new one would be
+  -- created on top of it.
+  local replaced
+  local group = prototype.fast_replaceable_group
+  for _, old in pairs(group and surface.find_entities_filtered({ position = position }) or {}) do
+    if old.prototype.fast_replaceable_group == group and old.name ~= prototype.name then
+      replaced = old.name
+    end
+  end
+  spec.fast_replace = true
+  spec.character = character
   local entity = surface.create_entity(spec)
   if not entity then
     return nil, nil, string.format("can't place %s at %s, %s", item_name, position.x, position.y)
   end
   character.remove_item({ name = item_name, count = 1 })
-  return entity, false
+  return entity, false, nil, nil, replaced
 end
 
 -- The item named by `item` and the building it places.
@@ -2350,7 +2410,7 @@ local function place(params)
   local position = snapped(prototype, direction, position_param(params))
   local box = placed_box(prototype, position, direction)
   check_build_reach(character, item_name, position, box)
-  local entity, already, problem =
+  local entity, already, problem, _, replaced =
     build(character, item_name, prototype, position, direction, belt_type, box)
   if not entity then
     reject(problem)
@@ -2358,6 +2418,7 @@ local function place(params)
   ---@cast entity LuaEntity
   local view = with_belt_link(entity_view(entity, settled_status(entity)), entity)
   view.already_there = already or nil
+  view.replaced = replaced
   if not already then
     view.enclosed = enclosed_by(character, entity)
   end
@@ -2395,6 +2456,13 @@ local function place(params)
   if entity.type == "generator" and not entity.is_connected_to_electric_network() then
     warnings[#warnings + 1] =
       "no electric pole reaches it yet: until one does, the power it makes goes nowhere"
+  end
+  if entity.type == "pipe-to-ground" and not view.paired_with then
+    warnings[#warnings + 1] = string.format(
+      "its underground end joins nothing yet: its partner goes in a straight line behind it "
+        .. "(the side opposite to its direction), at most %d tiles away, facing the opposite way",
+      entity.prototype.max_underground_distance
+    )
   end
   view.warnings = #warnings > 0 and warnings or nil
   return view
@@ -2460,6 +2528,15 @@ local function place_line(params)
   local item_name, prototype = building_param(params)
   if prototype.type == "underground-belt" then
     reject("underground belts go one end at a time: place the entrance and the exit")
+  end
+  if prototype.type == "pipe-to-ground" then
+    reject(
+      string.format(
+        "a pipe-to-ground goes one end at a time: place one, then its partner up to %d tiles "
+          .. "behind it facing the opposite way, and read `paired_with` in the answer",
+        prototype.max_underground_distance
+      )
+    )
   end
   local from = position_param(params)
   local to = {
