@@ -455,8 +455,11 @@ def run_playtest(
         summary["skills"] = [skill.name for skill in skills]
         (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     finally:
-        _keep_notes(home, out_dir)
-        shutil.rmtree(state, ignore_errors=True)
+        # The home holds a copy of the login: it goes even if the notes fail to copy.
+        try:
+            _keep_notes(home, out_dir)
+        finally:
+            shutil.rmtree(state, ignore_errors=True)
     return summary
 
 
