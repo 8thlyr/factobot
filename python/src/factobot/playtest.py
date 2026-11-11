@@ -17,6 +17,8 @@ stdout, the daemon's call log, autosaves and a summary.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import importlib.metadata
 import json
 import math
 import os
@@ -33,11 +35,12 @@ import urllib.parse
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
 
 from factobot import sandbox
-from factobot.client import FactobotError
+from factobot.client import PROTOCOL_VERSION, FactobotError
 from factobot.harness import World, find_agent_fac, start_world
 
 PREAMBLE = """\
@@ -192,6 +195,9 @@ AUTOSAVE_RETRY_SECONDS = 30.0
 # rocket task's prompt. The run directory keeps a copy (decision 85).
 NOTES_FILE = "notes.md"
 TICKS_PER_MINUTE = 3600
+
+# `summary.json` shape. docs/run-record.md lists the keys.
+SCHEMA = 1
 
 # `fac ... --wait` blocks for up to 600 s, so a harness's shell must not cut it
 # off or move it to the background sooner (milliseconds, with some slack).
@@ -373,6 +379,108 @@ def _continuation(until: str) -> str:
     return f"Labs have not yet researched with a machine-made {until}. Keep playing."
 
 
+def _utc_now() -> str:
+    """Current time in UTC, as `YYYY-MM-DDTHH:MM:SS.ffffffZ`."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _sha256_tree(root: Path) -> str:
+    """SHA-256 of the files under `root`, in sorted relative-path order.
+
+    Each file updates the digest with its `/`-separated path, a NUL, its bytes
+    and a NUL. A file symbolic link counts as the file it points at. A directory
+    symbolic link is not walked.
+    """
+    digest = hashlib.sha256()
+    files = sorted(path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file())
+    for rel in files:
+        digest.update(rel.encode())
+        digest.update(b"\0")
+        digest.update((root / rel).read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _package_version() -> str | None:
+    try:
+        return importlib.metadata.version("factobot")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def _git_state() -> dict[str, Any] | None:
+    """Commit and dirty flag of the checkout that contains the working directory.
+
+    None outside a checkout, and when git cannot name HEAD. `dirty` is true when
+    `git status --porcelain` prints anything (staged, unstaged or untracked).
+    """
+    env = os.environ.copy()
+    env.pop("GIT_DIR", None)
+    env.pop("GIT_WORK_TREE", None)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        status = subprocess.run(
+            ["git", "status", "--porcelain"],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    sha = (commit.stdout or "").strip()
+    if not sha:
+        return None
+    return {"commit": sha, "dirty": bool((status.stdout or "").strip())}
+
+
+def _world_versions(world: Any) -> tuple[str | None, str | None, int | float | None]:
+    """Factorio version, factobot mod version and `game.speed`.
+
+    Nulls when the world does not answer with `script.active_mods` and
+    `game.speed`. Stand-in worlds in the tests return the research table from
+    `lua`, or reject every query except that one.
+    """
+    try:
+        facts = world.lua("{mods = script.active_mods, speed = game.speed}")
+    except (AssertionError, AttributeError, FactobotError, OSError, TypeError):
+        return None, None, None
+    if not isinstance(facts, dict):
+        return None, None, None
+    mods = facts.get("mods")
+    game = mods.get("base") if isinstance(mods, dict) else None
+    mod = mods.get("factobot") if isinstance(mods, dict) else None
+    speed = facts.get("speed")
+    if not isinstance(game, str):
+        game = None
+    if not isinstance(mod, str):
+        mod = None
+    if isinstance(speed, bool) or not isinstance(speed, int | float):
+        speed = None
+    return game, mod, speed
+
+
+def _write_summary(out_dir: Path, summary: dict[str, Any]) -> None:
+    """Replace `summary.json` as a whole, so a signal mid-write cannot truncate it."""
+    temporary = out_dir / f".summary.{os.getpid()}.tmp"
+    try:
+        temporary.write_text(json.dumps(summary, indent=2) + "\n")
+        os.replace(temporary, out_dir / "summary.json")
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def run_playtest(
     task: str,
     out_dir: Path,
@@ -459,9 +567,10 @@ def run_playtest(
             max_resumes=max_resumes,
             autosave_minutes=autosave_minutes,
             stop=stop,
+            skills=skills,
         )
         summary["skills"] = [skill.name for skill in skills]
-        (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+        _write_summary(out_dir, summary)
     finally:
         # The home holds a copy of the login: it goes even if the notes fail to copy.
         try:
@@ -488,6 +597,7 @@ def _run(
     max_resumes: int,
     autosave_minutes: float | None,
     stop: threading.Event | None,
+    skills: Sequence[Path] = (),
 ) -> dict[str, Any]:
     transcript = out_dir / "transcript.jsonl"
     # A reused --out may hold an earlier run's transcript. Remove it now, so a
@@ -495,7 +605,12 @@ def _run(
     # turns, cost and answer as this one's.
     transcript.unlink(missing_ok=True)
     started = time.monotonic()
+    started_at = _utc_now()
+    git = _git_state()
     # Unset until the world first answers; a stop during boot can leave them so.
+    game_version: str | None = None
+    mod_version: str | None = None
+    game_speed: int | float | None = None
     start: dict[str, Any] | None = None
     progress: _Progress | None = None
     milestones: dict[str, Any] | None = None
@@ -543,6 +658,7 @@ def _run(
                         f"the world already reached {until} at tick {already}; "
                         "--until needs a milestone the run has yet to reach"
                     )
+            game_version, mod_version, game_speed = _world_versions(world)
             progress = _Progress(world, start)
             milestones = start
             autosaver = (
@@ -658,6 +774,27 @@ def _run(
 
     turns, cost, final_answer = _harness_report(harness.name, _events(transcript))
     return {
+        "schema": SCHEMA,
+        "started_at": started_at,
+        "ended_at": _utc_now(),
+        "git": git,
+        "versions": {
+            "factobot": _package_version(),
+            "game": game_version,
+            "mod": mod_version,
+            "protocol": PROTOCOL_VERSION,
+        },
+        "game_speed": game_speed,
+        "task_sha256": _sha256_text(task),
+        "setup_sha256": None if setup is None else _sha256_text(setup),
+        "skill_sha256": {skill.name: _sha256_tree(skill) for skill in skills},
+        "config": {
+            "timeout": timeout,
+            "max_resumes": max_resumes,
+            "autosave_minutes": autosave_minutes,
+            "camera": camera,
+            "listen": listen,
+        },
         "task": task.strip().splitlines()[0] if task.strip() else "",
         "agent": harness.name,
         "model": model,
@@ -1190,7 +1327,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--out",
         type=Path,
-        help="output directory [default: target/playtests/<task>-<timestamp>]",
+        help="output directory [default: target/playtests/<task>-<timestamp>]. "
+        "docs/run-record.md describes summary.json",
     )
     parser.add_argument(
         "--listen",
