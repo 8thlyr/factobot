@@ -658,6 +658,26 @@ def test_the_map_shows_only_explored_chunks(world: World) -> None:
     assert covers_the_far_ore()
 
 
+def test_the_map_draws_a_named_patch_row_by_row(world: World) -> None:
+    # An L of stone with a one-tile gap in its bottom row, and a far patch.
+    # The map's own stone lies outside the lab, farther still.
+    for x, y in ((10, 5), (11, 5), (10, 6), (10, 7), (11, 7), (13, 7), (-50, 40)):
+        put(world, "stone", x + 0.5, y + 0.5, ", amount=100")
+
+    near, far, *rest = world.agent.call("map", {"resource": "stone"})["patches"]
+
+    assert near["tiles"] == 6
+    assert near["rows"] == [
+        {"y": 5.5, "x": [[10.5, 11.5]]},
+        {"y": 6.5, "x": [[10.5, 10.5]]},
+        {"y": 7.5, "x": [[10.5, 11.5], [13.5, 13.5]]},
+    ]
+    assert far["nearest"] == {"x": -49.5, "y": 40.5}
+    assert all(patch["name"] == "stone" and "rows" not in patch for patch in [far, *rest])
+    # Seed 1 has no oil on the map it starts with.
+    assert "no crude-oil on the explored map" in rejected(world, "map", {"resource": "crude-oil"})
+
+
 TICKS_PER_DRILLED_ORE = 240  # burner drill mining speed 0.25, iron ore mining time 1 s
 TICKS_PER_PLATE = 192  # iron plate 3.2 s in a stone furnace (crafting speed 1)
 

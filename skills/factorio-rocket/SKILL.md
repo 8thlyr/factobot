@@ -94,6 +94,7 @@ Build ahead of research: start each phase's build while the previous batch still
 - **Read `fac place`.** It shows `drops_into` and `picks_from` with the belt `lane`, `warnings` for output that lands on the ground or on a lane that carries something else, a belt's `continues`, `sideloads` or `curves`, and the status the machine will have: `not_plugged_in_electric_network` there means no pole reaches it.
 - **Rates.** `fac inspect` gives a machine's `rates` per second and a belt's `capacity_per_s`; `fac observe` gives each belt run its `fill` and `lanes`. One inserter moves 0.83 items/s, one belt lane 7.5.
 - **Read rejections.** They name the limit and usually the fix: the technology that unlocks a recipe, the nearest spot an offshore pump fits, the obstacle that blocks a walk.
+- **See a patch before you build on it.** `fac map iron-ore` gives the nearest patch row by row (each row's `y` and the runs of ore tiles), so you place a drill row along an edge without probing tiles. `fac inspect` on an ore tile shows its amount: edge tiles are thin and run out first.
 - **`fac stats` is the production window.** Name the items: a plain `fac stats` leaves out what was never made.
 
 ## Fish, underground belts, modules, the silo

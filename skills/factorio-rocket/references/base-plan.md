@@ -6,7 +6,7 @@ Read this in phase 1, before the first assembler goes down, and again before eac
 
 Before you choose, write into `notes.md`:
 
-- from `fac map`: every patch of iron, copper, coal and stone with its center, nearest tile, bounding box and amount; every body of water; crude oil once you have seen it (it is often 200 tiles or more away, so one long `fac walk` in a direction `fac map` shows nothing in is a normal part of the survey, done once power and red science run);
+- from `fac map`: every patch of iron, copper, coal and stone with its center, nearest tile, bounding box and amount; every body of water; crude oil once you have seen it (it is often 200 tiles or more away, so one long `fac walk` in a direction `fac map` shows nothing in is a normal part of the survey, done once power and red science run). `fac map iron-ore` adds the nearest patch's shape, row by row;
 - from a walk and `fac screenshot --zoom 0.5`: where the ground between the patches is open, and where trees, rocks, cliffs or water are in the way.
 
 Amounts matter. The run uses about 250k iron ore, 190k copper ore, 100k coal and 20k stone. A patch much smaller than that will run out, and your plan has to say where the next one's belt comes in.

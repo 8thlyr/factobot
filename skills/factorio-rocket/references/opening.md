@@ -22,7 +22,7 @@ Read this at the start of a run on a fresh map. Every map is different: nothing 
 Each step is one or a few shell calls. Queue crafts the moment their ingredients exist; they run while you walk and mine.
 
 1. **Rocks on the way to the iron.** `fac observe --radius 32` names `huge-rock` and `big-rock` entities; walk within 2 tiles of each and `fac mine X,Y --wait`. Aim for 150 coal and 150 stone before you settle. Craft stone furnaces as stone comes in.
-2. **First burner pair on iron.** Place the starting drill on the patch edge facing off the patch, with the furnace at its drop point (layouts.md has the offsets, and `fac place` on the drill says `drops_into` the furnace). Coal into both. Hand-mine ore beside it into two more furnaces while it runs.
+2. **First burner pair on iron.** `fac map iron-ore` shows the patch row by row. Place the starting drill on the patch edge facing off the patch, with the furnace at its drop point (layouts.md has the offsets, and `fac place` on the drill says `drops_into` the furnace). Coal into both. Hand-mine ore beside it into two more furnaces while it runs.
 3. **Grow the iron column to 6 to 8 pairs** as plates allow (9 iron per drill), all reachable from one standing spot outside the ore. `steam-power` fires at 50 plates.
 4. **Copper: 3 burner pairs.** `electronics` fires 10 plates later.
 5. **Coal: 3 or 4 burner drills into chests** on the coal patch. A drill mining into a chest does not refuel itself: on each pass take the coal from the chest and put about 20 back into the drill.

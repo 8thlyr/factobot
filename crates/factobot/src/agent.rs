@@ -95,8 +95,18 @@ pub enum Command {
     /// Resource patches and water on the explored map, nearest first: ore,
     /// stone, coal, crude oil, water. Walking reveals the area around the
     /// agent. Crude oil is not mined: a pumpjack on a well pumps it into a pipe.
-    #[command(after_help = "Examples:\n  fac map")]
-    Map,
+    /// With a name, only that resource's patches, and the nearest one's shape
+    /// as `rows`: for each row of tiles its `y` and the runs of tiles that
+    /// hold it, `[from x, to x]`, as the map view draws the patch. Use it to
+    /// line drills up along an edge instead of probing tiles.
+    #[command(
+        after_help = "Examples:\n  fac map\n  fac map iron-ore       # the nearest iron patch, row by row\n  fac map water"
+    )]
+    Map {
+        /// A resource to show the shape of: iron-ore, copper-ore, coal,
+        /// stone, crude-oil, uranium-ore or water.
+        resource: Option<String>,
+    },
     /// Walk to a position along a planned route, at running speed. One walk
     /// goes at most 500 tiles. The route goes through whole tiles: you can't
     /// be routed between two buildings standing side by side. When there is
@@ -476,7 +486,9 @@ pub async fn run(cli: Cli) -> ExitCode {
             };
             agent_call(&cli.socket, "inventory", params).await
         }
-        Command::Map => agent_call(&cli.socket, "map", Value::Null).await,
+        Command::Map { resource } => {
+            agent_call(&cli.socket, "map", json!({ "resource": resource })).await
+        }
         Command::Walk {
             to: (x, y),
             within,

@@ -10,12 +10,14 @@ $ uv run --project python --extra anthropic inspect eval factobot/red_science --
 
 ```console
 $ fac walk -38.5,-2.5 --wait
-{"id":1,"ok":true,"result":{"distance_walked":38.31,"ended_tick":276,"id":1,"kind":"walk","position":{"x":-37.31,"y":-2.43},"started_tick":17,"state":"done","target":{"x":-38.5,"y":-2.5}},"v":3}
+{"hud":{"free_slots":76,"research":"none","time":"0:00:04"},"id":1,"ok":true,"result":{"distance_walked":38.31,"ended_tick":276,"id":1,"kind":"walk","position":{"x":-37.31,"y":-2.43},"started_tick":17,"state":"done","target":{"x":-38.5,"y":-2.5}},"v":3}
 $ fac mine -38.5,-2.5 --count 2 --wait
-{"id":1,"ok":true,"result":{"count":2,"ended_tick":520,"id":2,"kind":"mine","mined":[{"count":2,"name":"iron-ore"}],"started_tick":278,"state":"done","target":{"name":"iron-ore","position":{"x":-38.5,"y":-2.5}}},"v":3}
+{"hud":{"free_slots":75,"research":"none","time":"0:00:08"},"id":1,"ok":true,"result":{"count":2,"ended_tick":520,"id":2,"kind":"mine","mined":[{"count":2,"name":"iron-ore"}],"started_tick":278,"state":"done","target":{"name":"iron-ore","position":{"x":-38.5,"y":-2.5}}},"v":3}
 $ fac craft iron-gear-wheel --count 5
-{"error":{"code":"rejected","message":"can hand-craft 4 iron-gear-wheel right now, not 5; one craft needs iron-plate 2 (have 8)"},"id":1,"ok":false,"v":3}
+{"error":{"code":"rejected","message":"can hand-craft 4 iron-gear-wheel right now, not 5; one craft needs iron-plate 2 (have 8)"},"hud":{"free_slots":75,"research":"none","time":"0:00:09"},"id":1,"ok":false,"v":3}
 ```
+
+Every answer carries `hud`, what a player's screen always shows: the game clock, free inventory slots, the research bar, and warnings when research stands still, power runs short or machines in view show a warning icon.
 
 ## How it fits together
 

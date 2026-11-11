@@ -3968,13 +3968,51 @@ do
   end
 end
 
+-- A patch's tiles as the map view draws them: for each row its y and the
+-- runs of neighbouring tiles, {from x, to x}, top row first.
+local function patch_rows(tiles)
+  local by_y = {}
+  for _, p in ipairs(tiles) do
+    local row = by_y[p.y]
+    if not row then
+      row = {}
+      by_y[p.y] = row
+    end
+    row[#row + 1] = p.x
+  end
+  local rows = {}
+  for y, xs in pairs(by_y) do
+    table.sort(xs)
+    local runs = { { xs[1], xs[1] } }
+    for i = 2, #xs do
+      local run = runs[#runs]
+      if xs[i] - run[2] <= 1 then
+        run[2] = xs[i]
+      else
+        runs[#runs + 1] = { xs[i], xs[i] }
+      end
+    end
+    rows[#rows + 1] = { y = y, x = runs }
+  end
+  table.sort(rows, function(a, b)
+    return a.y < b.y
+  end)
+  return rows
+end
+
 -- Resource patches and water in explored chunks, grouped by touching chunks,
--- nearest first. This is what a player sees of them in the map view.
-local function map()
+-- nearest first. This is what a player sees of them in the map view. With
+-- `resource`, only that one's patches, the nearest with its shape as `rows`.
+local function map(params)
+  local wanted = params.resource
+  if wanted ~= nil and type(wanted) ~= "string" then
+    bad_params("resource must be a name")
+  end
   local character = body()
   local surface = character.surface
   local here = character.position
   local cells = {} -- name -> "x,y" -> cell
+  local wanted_tiles = {} -- chunk key -> positions of the wanted resource
 
   -- Count one tile (a resource entity, or a water tile's centre) in its chunk.
   local function add(name, key, chunk, p, amount)
@@ -4002,6 +4040,14 @@ local function map()
         max_y = -math.huge,
       }
       by_name[key] = cell
+    end
+    if name == wanted then
+      local list = wanted_tiles[key]
+      if not list then
+        list = {}
+        wanted_tiles[key] = list
+      end
+      list[#list + 1] = p
     end
     cell.tiles = cell.tiles + 1
     if amount then
@@ -4049,9 +4095,11 @@ local function map()
           max_x = -math.huge,
           max_y = -math.huge,
         }
+        local keys = {}
         local stack = { start }
         while #stack > 0 do
           local cell = table.remove(stack)
+          keys[#keys + 1] = cell.x .. "," .. cell.y
           patch.tiles = patch.tiles + cell.tiles
           if cell.amount then
             patch.amount = patch.amount + cell.amount
@@ -4085,6 +4133,7 @@ local function map()
             left_top = point({ x = patch.min_x, y = patch.min_y }),
             right_bottom = point({ x = patch.max_x, y = patch.max_y }),
           },
+          keys = name == wanted and keys or nil,
         }
       end
     end
@@ -4092,6 +4141,30 @@ local function map()
   table.sort(patches, function(a, b)
     return a.distance < b.distance
   end)
+  if wanted then
+    local found = {}
+    for _, patch in ipairs(patches) do
+      if patch.name == wanted then
+        found[#found + 1] = patch
+      end
+    end
+    if #found == 0 then
+      reject(
+        "no " .. wanted .. " on the explored map; `fac map` lists what is, and walking reveals more"
+      )
+    end
+    local tiles = {}
+    for _, key in ipairs(found[1].keys) do
+      for _, p in ipairs(wanted_tiles[key]) do
+        tiles[#tiles + 1] = p
+      end
+    end
+    found[1].rows = patch_rows(tiles)
+    for _, patch in ipairs(found) do
+      patch.keys = nil
+    end
+    patches = found
+  end
   return { position = point(here), patches = patches }
 end
 
