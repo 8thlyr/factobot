@@ -12,14 +12,39 @@ concurrency:
 permissions:
   contents: read
 
+# pytest lists its slowest tests and any skips. mise.toml stays as it is.
+env:
+  PYTEST_ADDOPTS: --durations=25 -ra
+
 jobs:
   check:
     name: Lint and test
-    # The repo's runner on anvil (factobot-home-1). Its home directory
-    # persists, so the Factorio download in ~/.cache is fetched once.
-    runs-on: [self-hosted, linux, x64, factobot]
-    timeout-minutes: 20
+    # Anvil (factobot-home-1) for a push to main and for a pull request whose
+    # head is in this repo. Its home directory persists, so the Factorio
+    # download in ~/.cache is fetched once. A fork is routed to a hosted
+    # runner and this required check fails there: a job skipped with `if`
+    # counts as a success, and fork code must not run on anvil.
+    # `pull_request` runs this file from the merge commit, so a fork that
+    # edits it can still name the factobot labels. Blocking that is a
+    # repository setting, not a change here.
+    # https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks
+    # https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target
+    runs-on: >-
+      ${{
+        (github.event_name == 'pull_request'
+        && github.event.pull_request.head.repo.full_name != github.repository)
+        && 'ubuntu-latest'
+        || fromJSON('["self-hosted", "linux", "x64", "factobot"]')
+      }}
+    timeout-minutes: 30
     steps:
+      - name: Refuse a pull request from a fork
+        if: >-
+          github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "::error::This pull request comes from a fork. Fork code does not run on the anvil runner. A maintainer should push the branch to 8thlyr/factobot."
+          exit 1
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
       - uses: Swatinem/rust-cache@v2
@@ -27,3 +52,32 @@ jobs:
       - run: mise run lint
       - run: mise run test
       - run: mise run test-live
+
+  hosted:
+    name: Lint and unit tests
+    # Fork pull requests only. Same-repo runs keep the anvil steps above.
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install sandbox tools
+        run: sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y bubblewrap slirp4netns nftables
+      - name: Allow bubblewrap user namespaces
+        # Hosted images block unprivileged user namespaces, which stops
+        # bwrap. Ubuntu 26.04 also loads an AppArmor profile that the sysctl
+        # alone does not lift. This runner is thrown away after the job.
+        # Never apply either change on anvil.
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+          fi
+          bwrap --unshare-all --die-with-parent -- /bin/true
+      - uses: jdx/mise-action@v5
+      - uses: Swatinem/rust-cache@v2
+      - run: uv sync --project python --locked
+      - run: mise run lint
+      - run: mise run test
