@@ -46,7 +46,7 @@ Before you leave the base for a far site (oil, a new patch), run the check, fix 
 
 ## The stall protocol
 
-1. Find the last machine of the line that stopped: the pack assembler, or the lab. `fac inspect` it. `missing` names the ingredient it is short of.
+1. Find the last machine of the line that stopped: the pack assembler, or the lab. `fac inspect` it. On an assembler, `missing` names the ingredient it is short of. A lab has no `missing`, only the status `missing_science_packs`: the pack it is short of is the one in `cost.packs` of `fac research TECH --show` (TECH from the HUD's `research`) that its `lab_input` does not hold.
 2. Walk that one ingredient back, machine by machine: the inserter that should deliver it (`picks_from`, `drops_into`, `status`), the belt lane it should ride (`fac observe` shows each lane), the machine that should make it, and so on, until you reach the first thing that is wrong: no power, no fuel, a lane full of another item, an empty input, a full output, a wrong recipe, a pipe on the wrong port, a mined-out drill.
 3. Fix that one thing where it is. Do not add a second line beside a broken one, and do not hand-feed around it.
 4. Stay until the stalled machine shows `working` and its product moves, then note what it was.

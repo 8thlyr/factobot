@@ -4,7 +4,7 @@ Read this when something stopped producing, or right after a build to check it. 
 
 ## The check after each build
 
-- `fac observe --problems`: every machine in the block that is not working, with what it is `missing`.
+- `fac observe --problems`: every machine in the block that is not working, with what it is `missing` (a lab shows only `missing_science_packs`).
 - every drill and every inserter that bridges two machines: `drops_into` (and `picks_from`) names the building or the belt lane you meant;
 - the boilers: `pipes_to` lists `offshore-pump` (or the next boiler) and `steam-engine`;
 - one consumer at the far end of each pole chain: `status` is `working`, not `not_plugged_in_electric_network` or `no_power`;
@@ -18,7 +18,8 @@ Start at the machine that should make the thing that is missing and walk upstrea
 
 | Status | Look |
 |---|---|
-| `item_ingredient_shortage`, `fluid_ingredient_shortage`, `no_ingredients`, `missing_science_packs` | upstream: `missing` names what is short; follow that item back |
+| `item_ingredient_shortage`, `fluid_ingredient_shortage`, `no_ingredients` | upstream: `missing` names what is short; follow that item back |
+| `missing_science_packs` | upstream: a lab shows no `missing`. The pack that is short is the one in `cost.packs` of `fac research TECH --show` that the lab's `lab_input` does not hold; follow that pack back |
 | `full_output`, `waiting_for_space_in_destination` | downstream: what should take the output is not taking |
 | `no_power`, `low_power` | the generators: fuel, water, too few boilers |
 | `not_plugged_in_electric_network` | the poles: none reaches the machine, or the chain to the generators is broken |
@@ -58,7 +59,7 @@ Start at the machine that should make the thing that is missing and walk upstrea
 | A fluid disappeared or a machine got the wrong fluid | a pipe's `fluids` shows the wrong fluid | Two fluid lines touched. Keep one empty tile, or a pipe-to-ground, between different fluids. |
 | Something stopped after you changed a recipe elsewhere | the stalled machine is `missing` what the changed machine used to make | You switched off its only source (sulfur, lubricant, petroleum). Before any recipe change, list what uses the old product; switch back, or build a second machine for the new product. |
 | Lab idle | `no_research_in_progress` or `missing_science_packs` | Queue research (`fac research`), or feed packs. Each lab needs every pack type the current technology uses; in a lab chain, packs enter at the first lab and pass down the chain, so a pack fed into the middle never reaches the labs before it. |
-| Research progress hasn't moved between two checks | `fac research` shows the same `progress`; the HUD says so after 2 minutes | Labs are starved: `fac inspect` the first lab for which pack is `missing`, `fac stats` that pack, then the stall protocol from its assembler. Or power is `low_power`. |
+| Research progress hasn't moved between two checks | `fac research` shows the same `progress`; the HUD says so after 2 minutes | Labs are starved: `fac inspect` the first lab and compare its `lab_input` with `cost.packs` of `fac research TECH --show` (a lab shows `missing_science_packs` and no `missing`); `fac stats` the pack that is not there, then the stall protocol from its assembler. Or power is `low_power`. |
 | Research slower than the science assemblers make packs | every lab `working`; pack assemblers `full_output` | Too few labs, not too few packs: 0.3 packs/s on a 30 s technology needs 9 labs at speed 1 (research.md). |
 | Items stop at an underground belt | both pieces are entrances | Place the exit with `--belt-type output`. |
 | `take` fails or takes less than you asked | `your inventory is full`; the HUD shows few `free_slots` | Empty what you don't need into a chest. A script that hid this error left 510 purple packs lying in a chest for 2 hours in a test run. |
