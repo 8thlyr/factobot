@@ -3,7 +3,8 @@
 -- The daemon calls `/factobot <method> <json params>` over RCON. Each call
 -- prints exactly one JSON line: {"ok":true,"result":...,"tick":N} or
 -- {"ok":false,"error":"...","code":"...","tick":N}, where `code` is set for
--- errors the caller caused (`rejected`, `bad_request`). `/factobot-dev <lua>`
+-- errors the caller caused (`rejected`, `bad_request`). An agent method's
+-- line also has `hud` (agent.lua). `/factobot-dev <lua>`
 -- runs arbitrary Lua for the harness's debug channel. Only RCON may call
 -- either; players get an error. Agent methods live in agent.lua.
 
@@ -211,12 +212,72 @@ local CAMERA_HIDDEN = {
   "update_entity_selection",
 }
 
+-- Tile coordinates over a screenshot (decision 78): a line along the tile
+-- edges every `step` tiles and "x,y" at each crossing, drawn for the camera
+-- alone so no spectator sees it. The lines of the last screenshot go first:
+-- the camera renders the picture after this call returns, so they stay
+-- until the next one.
+local GRID_LINE = { 1, 1, 1, 0.22 }
+local GRID_TEXT = { 1, 1, 1, 0.9 }
+
+local function draw_grid(camera, position, params)
+  for _, object in pairs(storage.screen_grid or {}) do
+    if object.valid then
+      object.destroy()
+    end
+  end
+  storage.screen_grid = {}
+  local step = params.grid
+  if not step then
+    return
+  end
+  local drawn = storage.screen_grid
+  local half_width = params.width / (64 * params.zoom)
+  local half_height = params.height / (64 * params.zoom)
+  local left, right = position.x - half_width, position.x + half_width
+  local top, bottom = position.y - half_height, position.y + half_height
+  local surface = camera.surface
+  local players = { camera }
+  for x = math.ceil(left / step) * step, right, step do
+    drawn[#drawn + 1] = rendering.draw_line({
+      surface = surface,
+      from = { x, top },
+      to = { x, bottom },
+      color = GRID_LINE,
+      width = 1,
+      players = players,
+    })
+    for y = math.ceil(top / step) * step, bottom, step do
+      drawn[#drawn + 1] = rendering.draw_text({
+        surface = surface,
+        text = string.format("%d,%d", x, y),
+        target = { x + 0.1, y },
+        color = GRID_TEXT,
+        scale = 1.2,
+        scale_with_zoom = true,
+        players = players,
+      })
+    end
+  end
+  for y = math.ceil(top / step) * step, bottom, step do
+    drawn[#drawn + 1] = rendering.draw_line({
+      surface = surface,
+      from = { left, y },
+      to = { right, y },
+      color = GRID_LINE,
+      width = 1,
+      players = players,
+    })
+  end
+end
+
 -- Render a PNG with the daemon's camera client (the dev `screenshot` and the
 -- agent's `screen`; the daemon waits for the file). It is centred on
 -- {x, y}, or on the agent's body when they are left out, and taken at the
 -- surface's own daytime unless `daytime` overrides it. Warning icons (no
 -- power, unplugged, no fuel, ...) are drawn with the GUI, so the shot keeps
 -- the GUI and the camera hides every panel of its own, and its console.
+-- `grid` lays tile coordinates over it every that many tiles.
 function methods.screenshot(params)
   local camera = game.get_player(params.player)
   if not (camera and camera.connected) then
@@ -228,6 +289,7 @@ function methods.screenshot(params)
     view[setting] = false
   end
   camera.clear_console()
+  draw_grid(camera, position, params)
   game.take_screenshot({
     player = camera,
     position = position,
@@ -281,12 +343,14 @@ commands.add_command("factobot", "factobot daemon interface (RCON only)", functi
   end
 
   local ok, result = pcall(method, params)
+  -- Agent methods carry the HUD, whether they worked or not.
+  local hud = agent.methods[name] and agent.hud() or nil
   if ok then
-    reply({ ok = true, result = result })
+    reply({ ok = true, result = result, hud = hud })
   elseif type(result) == "table" then
-    reply({ ok = false, code = result.code, error = result.message })
+    reply({ ok = false, code = result.code, error = result.message, hud = hud })
   else
-    reply({ ok = false, error = tostring(result) })
+    reply({ ok = false, error = tostring(result), hud = hud })
   end
 end)
 

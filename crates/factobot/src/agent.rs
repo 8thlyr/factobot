@@ -17,7 +17,7 @@ pub const ABOUT: &str = "Play Factorio from the command line. Every command prin
 
 /// How play works, for the long `fac --help` in both binaries: the harness's
 /// `fac` is what Inspect agents run, so it needs this as much as `fac-agent`.
-pub const GUIDANCE: &str = "The game runs in real time and does not wait for you. Positions are map tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`, `craft` and `place --to` start a job and return at once; follow it with `fac job ID`, or pass `--wait` to block until it ends (default 60 seconds, up to 600; if the time runs out the job is still `running` and keeps going). `place`, `insert`, `take`, `rotate`, `recipe`, `research` and `launch` happen at once.";
+pub const GUIDANCE: &str = "The game runs in real time and does not wait for you. Positions are map tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`, `craft` and `place --to` start a job and return at once; follow it with `fac job ID`, or pass `--wait` to block until it ends (default 60 seconds, up to 600; if the time runs out the job is still `running` and keeps going). `place`, `insert`, `take`, `rotate`, `recipe`, `research` and `launch` happen at once. `fac` exits non-zero when a command is refused and when the job it shows ended `failed` (a walk with no path, a mine with a full inventory); its `error` says why.\n\nEvery answer also has `hud`, what your screen always shows: `time` (the game clock), `free_slots` in your inventory, `research` (the current technology and its progress) and, when something is wrong, `warnings`: game time that passed while you gave no command, an inventory about to fill, research standing still, too little power on a network near you, machines in view with a warning icon. Read them: they are how you notice a factory that has stopped. Don't throw answers away in scripts.";
 
 #[derive(Parser)]
 #[command(name = "fac", version, about = ABOUT, long_about = format!("{ABOUT}\n\n{GUIDANCE}"))]
@@ -413,14 +413,19 @@ pub enum Command {
     /// area or its poles have no generator, a red lightning bolt when its
     /// network has too little power, a red fuel icon when it has no fuel;
     /// and in alt mode the recipe an assembler makes, the items on belts,
-    /// and where pipes and belts end or fail to join. It writes a PNG and
-    /// prints its `path`; look at it with your own image viewer or file
-    /// reading tool. The result also gives the `tick`, the `zoom`, the
-    /// `center` (where you stand) and the `area` of map tiles it covers
-    /// (`left_top`, `right_bottom`). Needs a world started with a camera;
-    /// without one it fails as `unavailable`.
+    /// and where pipes and belts end or fail to join. A thin grid of map
+    /// coordinates lies over it: a line every 10 tiles (every 5 when zoomed
+    /// in past 1.5), each crossing labelled `x,y`, so you can read off where
+    /// a thing stands and pass that to `fac inspect`. Lines run along tile
+    /// edges: a 1x1 building in the tile just right of and below the
+    /// crossing `20,-30` is at 20.5,-29.5. It writes a PNG and prints its
+    /// `path`; look at it with your own image viewer or file reading tool.
+    /// The result also gives the `tick`, the `zoom`, the `center` (where you
+    /// stand), the `area` of map tiles it covers (`left_top`,
+    /// `right_bottom`) and `grid_tiles`, the tiles between grid lines. Needs
+    /// a world started with a camera; without one it fails as `unavailable`.
     #[command(
-        after_help = "Examples:\n  fac screenshot                     # screenshot-<tick>.png in this directory\n  fac screenshot -o base.png         # replaces base.png\n  fac screenshot --zoom 0.5          # zoomed out: 120x68 tiles\n  fac screenshot --zoom 2            # zoomed in: 30x17 tiles\n\nZoom 1 shows 60x34 tiles around you. You can zoom from 0.5 (furthest) to 3\n(closest)."
+        after_help = "Examples:\n  fac screenshot                     # screenshot-<tick>.png in this directory\n  fac screenshot -o base.png         # replaces base.png\n  fac screenshot --zoom 0.5          # zoomed out: 120x68 tiles\n  fac screenshot --zoom 2            # zoomed in: 30x17 tiles\n  fac screenshot --no-grid           # the plain picture\n\nZoom 1 shows 60x34 tiles around you. You can zoom from 0.5 (furthest) to 3\n(closest)."
     )]
     Screenshot {
         /// Where to write the PNG [default: a new screenshot-<tick>.png in the
@@ -431,6 +436,9 @@ pub enum Command {
         /// default.
         #[arg(long, value_parser = parse_finite)]
         zoom: Option<f64>,
+        /// Leave the coordinate grid out.
+        #[arg(long)]
+        no_grid: bool,
     },
 }
 
@@ -566,7 +574,11 @@ pub async fn run(cli: Cli) -> ExitCode {
         Command::Launch { at: (x, y) } => {
             agent_call(&cli.socket, "launch", json!({ "x": x, "y": y })).await
         }
-        Command::Screenshot { output, zoom } => screenshot(&cli.socket, output, zoom).await,
+        Command::Screenshot {
+            output,
+            zoom,
+            no_grid,
+        } => screenshot(&cli.socket, output, zoom, !no_grid).await,
     }
 }
 
@@ -607,8 +619,14 @@ async fn job_call(socket: &Path, method: &str, params: Value, wait: Option<f64>)
 /// sends back: to `output`, else to a new `screenshot-<tick>.png` in the
 /// current directory. Prints the result with the file's `path` in place of
 /// the image data.
-async fn screenshot(socket: &Path, output: Option<PathBuf>, zoom: Option<f64>) -> ExitCode {
-    let response = match client::call(socket, "screen", json!({ "zoom": zoom })).await {
+async fn screenshot(
+    socket: &Path,
+    output: Option<PathBuf>,
+    zoom: Option<f64>,
+    grid: bool,
+) -> ExitCode {
+    let params = json!({ "zoom": zoom, "grid": grid });
+    let response = match client::call(socket, "screen", params).await {
         Ok(response) => response,
         failed @ Err(_) => return print_response(failed),
     };
@@ -688,10 +706,18 @@ pub async fn agent_call(socket: &Path, method: &str, params: Value) -> ExitCode 
     print_response(client::call(socket, method, params).await)
 }
 
+/// Print the answer. The exit code is a failure when the daemon refused the
+/// call, and also when the answer is a job that ended `failed` (a walk with
+/// no path, a mine with a full inventory), so `fac walk X,Y --wait && ...`
+/// stops there and a script that checks exit codes sees it.
 fn print_response(response: anyhow::Result<protocol::Response>) -> ExitCode {
     let (body, ok) = match response {
         Ok(response) => {
-            let ok = response.ok;
+            let failed_job = response
+                .result
+                .as_ref()
+                .is_some_and(|result| result["kind"].is_string() && result["state"] == "failed");
+            let ok = response.ok && !failed_job;
             (serde_json::to_value(&response), ok)
         }
         Err(err) => (

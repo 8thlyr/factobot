@@ -2126,6 +2126,119 @@ def test_a_pole_shows_what_its_network_asks_for_and_can_give(world: World) -> No
     assert lone["power"] == {"demand_kw": 0, "capacity_kw": 0}
 
 
+def hud_after(world: World, method: str = "inventory", params: Any = None) -> dict[str, Any]:
+    """The HUD of a fresh call, with the silence since the last one forgotten."""
+    world.lua("storage.agent.last_call_tick = game.tick")
+    world.agent.call(method, params)
+    assert world.agent.hud is not None
+    return world.agent.hud
+
+
+def test_every_answer_shows_the_clock_free_slots_and_research(world: World) -> None:
+    give(world, "iron-plate", 150)
+    hud = hud_after(world)
+    seconds = world.tick() // 60
+    assert hud == {
+        "time": f"{seconds // 3600}:{seconds // 60 % 60:02}:{seconds % 60:02}",
+        "free_slots": 78,
+        "research": "none",
+    }
+    # A rejected call shows it too.
+    world.agent.hud = None
+    with pytest.raises(FactobotError):
+        world.agent.call("take", {"x": 3.5, "y": 0.5})
+    assert world.agent.hud == hud
+
+
+def test_the_hud_warns_when_the_inventory_is_about_to_fill(world: World) -> None:
+    give(world, "wood", 100 * 71)
+    assert "warnings" not in hud_after(world)
+    give(world, "coal", 1)
+    (warning,) = hud_after(world)["warnings"]
+    assert warning.startswith("only 8 of 80 inventory slots are free")
+
+
+def test_the_hud_says_how_long_the_agent_was_silent(world: World) -> None:
+    # The lab is paused, so the last command's tick is moved back instead.
+    world.lua("storage.agent.last_call_tick = game.tick - (3 * 3600 - 1)")
+    world.agent.call("inventory")
+    assert world.agent.hud is not None and "warnings" not in world.agent.hud
+    world.lua("storage.agent.last_call_tick = game.tick - 4.5 * 3600")
+    world.agent.call("inventory")
+    assert world.agent.hud is not None
+    (warning,) = world.agent.hud["warnings"]
+    assert warning.startswith("4 minutes of game time passed since your last command")
+
+
+def test_the_hud_warns_when_research_stands_still(world: World) -> None:
+    world.lua(
+        "local f = game.forces.player "
+        "f.technologies['automation-science-pack'].researched = true "
+        "f.add_research('automation')"
+    )
+    world.run_ticks(60)
+    world.lua("storage.agent.research_seen.tick = game.tick - 3 * 3600")
+    # No lab yet: nothing a player would call stalled.
+    hud = hud_after(world)
+    assert hud["research"] == "automation 0%"
+    assert "warnings" not in hud
+
+    # A lab anywhere, here out of view so its plug icon stays out of the HUD.
+    put(world, "lab", 45.5, 0.5)
+    (warning,) = hud_after(world)["warnings"]
+    assert warning.startswith("research has not moved for 3 minutes")
+
+    # Progress counts as moving, and an empty queue with a lab is said.
+    world.lua("game.forces.player.research_progress = 0.5")
+    world.run_ticks(60)
+    hud = hud_after(world)
+    assert hud["research"] == "automation 50%"
+    assert "warnings" not in hud
+    world.lua("game.forces.player.research_queue = {}")
+    assert hud_after(world)["warnings"] == ["no research is queued: the labs are idle"]
+
+
+def test_the_hud_warns_of_low_power_on_a_network_in_view(world: World) -> None:
+    # The 60 kW panel and the hungry assembler of the test above, 40 tiles off.
+    put(world, "solar-panel", 40.5, -6.5)
+    put(world, "small-electric-pole", 42.5, -4.5)
+    put(world, "assembling-machine-1", 44.5, -2.5)
+    world.lua(
+        "local m = game.surfaces[1].find_entity('assembling-machine-1', {44.5, -2.5}) "
+        "m.set_recipe('iron-gear-wheel') m.insert{name = 'iron-plate', count = 100}"
+    )
+    world.lua("game.surfaces[1].always_day = true")
+    try:
+        world.run_ticks(120)
+        far = hud_after(world)
+        world.lua("storage.agent.character.teleport{20, 0}")
+        (warning,) = hud_after(world)["warnings"]
+    finally:
+        world.lua("game.surfaces[1].always_day = false")
+
+    assert "warnings" not in far
+    assert warning.startswith("low power on the network of the pole at 42.5, -4.5")
+    assert "generators give 60 kW" in warning
+
+
+def test_the_hud_counts_the_warning_icons_in_view(world: World) -> None:
+    # Two inserters no pole reaches and a burner drill on ore with no fuel.
+    put(world, "inserter", 8.5, 0.5)
+    put(world, "inserter", 5.5, 0.5)
+    for x in (9.5, 10.5):
+        for y in (5.5, 6.5):
+            put(world, "iron-ore", x, y, ", amount=100")
+    put(world, "burner-mining-drill", 10, 6)
+
+    assert hud_after(world)["warnings"] == [
+        "machines in view show a warning icon: 2 not_plugged_in_electric_network "
+        "(nearest: inserter at 5.5, 0.5); 1 no_fuel (nearest: burner-mining-drill at 10, 6); "
+        "`fac observe --problems` lists them"
+    ]
+    world.lua("storage.agent.character.teleport{60, 0}")
+    assert "warnings" not in hud_after(world)
+
+
 def test_a_machine_no_generator_reaches_shows_it_is_unplugged(world: World) -> None:
     # The assembler east of the pole is in its supply area; the one west of
     # it is 0.3 tiles outside, as the speedrun test's inserter was.
@@ -2679,6 +2792,30 @@ def test_cli_wait_returns_the_finished_job(world: World) -> None:
     assert json.loads(ran.stdout)["result"]["state"] == "done"
     assert refused.returncode != 0
     assert json.loads(refused.stdout)["error"]["code"] == "rejected"
+
+
+def test_cli_exits_nonzero_when_a_waited_job_fails(world: World) -> None:
+    # Walled in: the walk has no path, so a script's `&&` must stop here.
+    for d in range(-3, 4):
+        for x, y in ((d, -3), (d, 3), (-3, d), (3, d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    env = {**os.environ, "FACTOBOT_SOCKET": os.fspath(world.agent_socket)}
+    world.lua("game.tick_paused = false")
+    try:
+        ran = subprocess.run(
+            [os.environ["FACTOBOT_FAC"], "walk", "20,0", "--wait", "30"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    finally:
+        world.pause()
+
+    answer = json.loads(ran.stdout)
+    assert answer["ok"] is True
+    assert answer["result"]["state"] == "failed"
+    assert ran.returncode != 0
 
 
 def test_cli_refuses_a_long_wait_before_crafting(world: World) -> None:

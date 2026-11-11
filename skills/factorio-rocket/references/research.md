@@ -52,6 +52,16 @@ Skip a call that rejects because that technology is already researched or alread
 
 If `oil-processing` fires while the tail of Q3 (`railway`, `concrete`, `solar-energy`) still has more than about 10 minutes left and green packs are short, cancel those three, queue Q4, and re-queue them in Q5.
 
+## Keeping the labs busy
+
+Labs work only on the head of the queue, and a lab needs every pack its technology uses. So the order of the queue decides whether labs run:
+
+- A technology that needs a pack you don't make yet goes to the head only once that pack sits in a lab's `lab_input`. Until then keep a technology whose packs already flow at the head: in a test run, blue technologies queued ahead of red and green ones left every lab idle for 5 minutes while the blue line was still broken.
+- While the next pack's block is being built, queue the cheap technologies of the packs you have (the ones marked opt, `toolbelt`, `logistics-2`, `railway`, `concrete`, `solar-energy`), so the labs never wait for a build.
+- Queue `lubricant` together with `advanced-oil-processing`: a refinery on advanced processing stops when its heavy oil has nowhere to go.
+- Queue a purple technology the moment the first purple pack is in a lab, and the same for yellow. A test run made 78 purple packs and never queued anything that used them.
+- Research running does not prove every pack line runs. Labs live for a long time on buffered packs, and a technology that needs only red and green hides a dead blue line: check each pack's `made_1m` in `fac stats` in every factory check.
+
 Required total: 44 technologies, 224,425 lab-seconds at lab speed 1. Packs: red 5,960, green 5,785, blue 3,350, purple 1,600, yellow 1,000. `rocket-silo` alone is 1,000 units of 60 s with all five packs.
 
 ## Skip

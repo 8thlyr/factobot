@@ -201,13 +201,32 @@ def test_fac_screenshot_shows_the_agents_screen(
         assert powered["path"] == os.fspath(tmp_path / "powered.png")
         assert len(warning_yellow(tmp_path / "powered.png", machine, body, zoom=1)) < 15
 
+        # The grid: a line along the tile edge every 10 tiles, where the
+        # shot's own coordinates put it, and none when asked for none. The
+        # world is paused, so the two shots differ only by the grid.
+        plain = world.agent.screenshot(tmp_path / "plain.png", grid=False)
+        assert powered["grid_tiles"] == 10
+        assert "grid_tiles" not in plain
+
+        def column(name: str, x: int) -> float:
+            strip = Image.open(tmp_path / name).convert("L").crop((x, 0, x + 1, SCREEN[1]))
+            return sum(strip.tobytes()) / SCREEN[1]
+
+        line = round(on_screen((math.ceil(body["x"] / 10) * 10, 0), body, 1)[0])
+        lighter = max(
+            column("powered.png", x) - column("plain.png", x) for x in range(line - 1, line + 2)
+        )
+        assert lighter > 15
+        # Six pixels left of the line, away from the labels on its right: no grid.
+        assert abs(column("powered.png", line - 6) - column("plain.png", line - 6)) < 3
+
         # The call log keeps the image's size, not megabytes of it.
         logged = [
             call["response"]["result"]
             for call in world.calls()
             if call["method"] == "screen" and call["response"]["ok"]
         ]
-        assert len(logged) == 4
+        assert len(logged) == 5
         for result in logged:
             assert "png_base64" not in result
             assert result["png_base64_bytes"] > 1_000_000

@@ -85,7 +85,7 @@ Simple cells: one AM1 gear machine feeds 10 AM1 red machines. One AM1 red machin
 
 ## Planned factory sizes
 
-Size each stage so its production time is about its build time. Every machine costs you 4 to 8 commands with its inserters, poles and fuel, so these are deliberately small. Counts are the whole factory at that stage, AM2 unless noted, steel furnaces unless noted; only the last row's (+) counts add to the row above it.
+Size each stage before you build it, and count again before a long technology depends on it. Every machine costs you 4 to 8 commands with its inserters and poles, so these are deliberately small, but a pack line smaller than this makes the research it feeds take hours: one AM2 makes 3.75 blue, 6.4 purple or 6.4 yellow packs a minute. Counts are the whole factory at that stage, AM2 unless noted, steel furnaces unless noted; only the last row's (+) counts add to the row above it.
 
 | Stage | Target | Machines | Drills | Oil | Labs | Power |
 |---|---|---|---|---|---|---|
@@ -96,7 +96,7 @@ Size each stage so its production time is about its build time. Every machine co
 
 Production is back-loaded: purple, yellow and the rocket need most of the plates. Build the last third of mining while blue runs. Lower-tier machines carry over, so the red and green line keeps serving later stages.
 
-Delivery, not mining, limits the red and green stage. In a test run the first hour placed 68 electric drills and 79 stone furnaces, several times the row above, yet red and green each averaged about 0.2/s, because every plate reached the assemblers in the character's inventory. Connect the rows you have to the science by belt or inserter before you add drills.
+Delivery, not mining, limits every stage. In a test run the first hour placed 68 electric drills and 79 stone furnaces, several times the first row above, yet red and green each averaged about 0.2/s, because every plate reached the assemblers in the character's inventory. Connect what you have by belt before you add more of it.
 
 ## Oil
 
@@ -115,9 +115,9 @@ Delivery, not mining, limits the red and green stage. In a test run the first ho
 
 ## Power
 
-- Boiler at full load burns 0.45 coal/s; one stack lasts 111 s. Hand-feeding boilers can't keep up past the first lab and assembler. Feed them from a chest through a burner inserter early, then by drills dropping straight into boilers on the coal patch (layouts.md) or by a coal belt.
+- Boiler at full load burns 0.45 coal/s; one stack lasts 111 s. Boilers get their coal from a belt through burner inserters (layouts.md, "Steam power"), never from your hands past the first lab.
 - The whole run burns about 58k coal in boilers and 20k in furnaces.
-- Coal per minute: a stone or steel furnace 1.35, a burner drill 2.25, a boiler up to 27. An electric drill on coal makes 30, enough for 22 stone furnaces or one boiler, so 80 stone furnaces need 4 electric coal drills of their own besides the power cells.
+- Coal per minute: a stone or steel furnace 1.35, a burner drill 2.25, a boiler up to 27. An electric drill on coal makes 30, enough for 22 stone furnaces or one boiler, so 80 stone furnaces need 4 electric coal drills of their own besides the boilers' drills.
 - Load: an electric drill draws 90 kW, an AM1 75 kW, an AM2 150 kW, a lab 60 kW, an inserter about 13 kW. 70 electric drills alone are 6.3 MW, three and a half boilers. Add boilers and engines before the load gets there; a brown-out slows every machine at once.
 - Solar is never worth building: about 44 placements per MW against about 2 for steam.
 

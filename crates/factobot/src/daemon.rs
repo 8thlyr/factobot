@@ -312,12 +312,12 @@ async fn serve(stream: UnixStream, state: Arc<State>, surface: Surface) -> Resul
                 None,
             ),
             Ok(request) => {
-                let (outcome, tick) = handle(&state, surface, &request).await;
+                let ((outcome, tick), hud) = handle(&state, surface, &request).await;
                 let response = match outcome {
                     Ok(result) => Response::ok(request.id, result),
                     Err(error) => Response::err(request.id, error.code, error.message),
                 };
-                (response, Some(request), tick)
+                (response.with_hud(hud), Some(request), tick)
             }
             Err(err) => (
                 Response::err(0, ErrorCode::BadRequest, format!("invalid request: {err}")),
@@ -369,7 +369,19 @@ fn log_call(
 /// when the call never reached the mod or its reply was unreadable.
 type Outcome = (Result<Value, ErrorBody>, Option<u64>);
 
-async fn handle(state: &State, surface: Surface, request: &Request) -> Outcome {
+/// Answer a request. Agent methods come back with the mod's HUD.
+async fn handle(state: &State, surface: Surface, request: &Request) -> (Outcome, Option<Value>) {
+    match request.method.as_str() {
+        "wait" => wait_for_job(state, &request.params).await,
+        method if AGENT_METHODS.contains(&method) => {
+            let ((result, tick), hud) = call_mod_with_hud(state, method, &request.params).await;
+            ((result.map(empty_tables_as_lists), tick), hud)
+        }
+        _ => (handle_other(state, surface, request).await, None),
+    }
+}
+
+async fn handle_other(state: &State, surface: Surface, request: &Request) -> Outcome {
     match (surface, request.method.as_str()) {
         (_, "status") => match call_mod(state, "status", &Value::Null).await {
             (Ok(game), tick) => (
@@ -384,12 +396,7 @@ async fn handle(state: &State, surface: Surface, request: &Request) -> Outcome {
             ),
             failed => failed,
         },
-        (_, "wait") => wait_for_job(state, &request.params).await,
         (_, "screen") => screen(state, &request.params).await,
-        (_, method) if AGENT_METHODS.contains(&method) => {
-            let (result, tick) = call_mod(state, method, &request.params).await;
-            (result.map(empty_tables_as_lists), tick)
-        }
         (Surface::Dev, "world_hash") => call_mod(state, "world_hash", &Value::Null).await,
         (Surface::Dev, "milestones") => {
             let (result, tick) = call_mod(state, "milestones", &Value::Null).await;
@@ -397,7 +404,11 @@ async fn handle(state: &State, surface: Surface, request: &Request) -> Outcome {
         }
         (Surface::Dev, "screenshot") => screenshot(state, &request.params).await,
         (Surface::Dev, "lua") => match request.params.get("code").and_then(Value::as_str) {
-            Some(code) => call_command(state, &format!("/factobot-dev {code}")).await,
+            Some(code) => {
+                call_command(state, &format!("/factobot-dev {code}"))
+                    .await
+                    .0
+            }
             None => (
                 Err(bad_params("lua needs params {\"code\": \"<lua>\"}")),
                 None,
@@ -486,6 +497,9 @@ struct Shot {
     height: u32,
     /// Daytime to light it with (0 is noon); `None` keeps the surface's own.
     daytime: Option<f64>,
+    /// Tiles between the lines of the coordinate grid drawn over it; `None`
+    /// draws no grid.
+    grid: Option<u32>,
 }
 
 /// A finished render: the PNG in the camera's script-output, which the
@@ -527,6 +541,9 @@ async fn render(state: &State, shot: &Shot) -> (Result<Rendered, ErrorBody>, Opt
     }
     if let Some(daytime) = shot.daytime {
         params["daytime"] = daytime.into();
+    }
+    if let Some(grid) = shot.grid {
+        params["grid"] = grid.into();
     }
     let (reply, tick) = call_mod(state, "screenshot", &params).await;
     let reply = match reply {
@@ -576,6 +593,7 @@ async fn screenshot(state: &State, params: &Value) -> Outcome {
         width,
         height,
         daytime: Some(0.0),
+        grid: None,
     };
     let (rendered, tick) = render(state, &shot).await;
     let saved = rendered.and_then(|rendered| {
@@ -596,9 +614,20 @@ async fn screenshot(state: &State, params: &Value) -> Outcome {
     (saved, tick)
 }
 
+/// Tiles between grid lines on the agent's screen (decision 78): 10 where a
+/// tile is 48 pixels or less, 5 closer in.
+fn grid_step(zoom: f64) -> u32 {
+    if zoom > 1.5 { 5 } else { 10 }
+}
+
 /// What the agent's screen shows: the camera's render centred on its body,
 /// returned as base64 PNG data, since the agent can't read the run directory.
 async fn screen(state: &State, params: &Value) -> Outcome {
+    let grid = match params.get("grid") {
+        None | Some(Value::Null) => true,
+        Some(Value::Bool(grid)) => *grid,
+        Some(_) => return (Err(bad_params("grid must be true or false")), None),
+    };
     let zoom = match params.get("zoom") {
         None | Some(Value::Null) => 1.0,
         Some(zoom) => match zoom.as_f64() {
@@ -621,6 +650,7 @@ async fn screen(state: &State, params: &Value) -> Outcome {
         width: SCREEN_WIDTH,
         height: SCREEN_HEIGHT,
         daytime: None,
+        grid: grid.then(|| grid_step(zoom)),
     };
     let (rendered, tick) = render(state, &shot).await;
     let result = rendered.and_then(|rendered| {
@@ -634,7 +664,7 @@ async fn screen(state: &State, params: &Value) -> Outcome {
         let half_width = f64::from(SCREEN_WIDTH) / (2.0 * TILE_PX * zoom);
         let half_height = f64::from(SCREEN_HEIGHT) / (2.0 * TILE_PX * zoom);
         let point = |x: f64, y: f64| json!({ "x": round2(x), "y": round2(y) });
-        Ok(json!({
+        let mut result = json!({
             "tick": tick,
             "width": SCREEN_WIDTH,
             "height": SCREEN_HEIGHT,
@@ -645,7 +675,11 @@ async fn screen(state: &State, params: &Value) -> Outcome {
                 "right_bottom": point(x + half_width, y + half_height),
             },
             PNG_FIELD: base64::engine::general_purpose::STANDARD.encode(png),
-        }))
+        });
+        if let Some(step) = shot.grid {
+            result["grid_tiles"] = step.into();
+        }
+        Ok(result)
     });
     (result, tick)
 }
@@ -697,11 +731,22 @@ fn copy_save(save: &Path, to: &Path) -> Result<()> {
 
 /// Call a method of the factobot mod's `/factobot` command.
 async fn call_mod(state: &State, method: &str, params: &Value) -> Outcome {
+    call_command(state, &format!("/factobot {method} {params}"))
+        .await
+        .0
+}
+
+/// Call an agent method of the mod and keep the HUD it answers with.
+async fn call_mod_with_hud(
+    state: &State,
+    method: &str,
+    params: &Value,
+) -> (Outcome, Option<Value>) {
     call_command(state, &format!("/factobot {method} {params}")).await
 }
 
-/// Run a mod command and unwrap its `{ok, result | error, tick}` reply.
-async fn call_command(state: &State, command: &str) -> Outcome {
+/// Run a mod command and unwrap its `{ok, result | error, tick, hud}` reply.
+async fn call_command(state: &State, command: &str) -> (Outcome, Option<Value>) {
     let raw = {
         let mut game = state.game.lock().await;
         match game.rcon.exec(command).await {
@@ -713,10 +758,13 @@ async fn call_command(state: &State, command: &str) -> Outcome {
                     .map(|status| format!(" (Factorio exited: {status})"))
                     .unwrap_or_default();
                 return (
-                    Err(ErrorBody {
-                        code: ErrorCode::Unavailable,
-                        message: format!("{err}{status}"),
-                    }),
+                    (
+                        Err(ErrorBody {
+                            code: ErrorCode::Unavailable,
+                            message: format!("{err}{status}"),
+                        }),
+                        None,
+                    ),
                     None,
                 );
             }
@@ -726,17 +774,21 @@ async fn call_command(state: &State, command: &str) -> Outcome {
         Ok(reply) => reply,
         Err(err) => {
             return (
-                Err(ErrorBody {
-                    code: ErrorCode::GameError,
-                    message: format!("mod returned non-JSON ({err}): {}", raw.trim()),
-                }),
+                (
+                    Err(ErrorBody {
+                        code: ErrorCode::GameError,
+                        message: format!("mod returned non-JSON ({err}): {}", raw.trim()),
+                    }),
+                    None,
+                ),
                 None,
             );
         }
     };
     let tick = reply["tick"].as_u64();
+    let hud = reply.get("hud").filter(|hud| hud.is_object()).cloned();
     if reply["ok"] == Value::Bool(true) {
-        (Ok(reply["result"].clone()), tick)
+        ((Ok(reply["result"].clone()), tick), hud)
     } else {
         let error = ErrorBody {
             code: match reply["code"].as_str() {
@@ -750,7 +802,7 @@ async fn call_command(state: &State, command: &str) -> Outcome {
                 .unwrap_or("mod reported an error without a message")
                 .to_owned(),
         };
-        (Err(error), tick)
+        ((Err(error), tick), hud)
     }
 }
 
@@ -782,10 +834,13 @@ const WAIT_POLL: Duration = Duration::from_millis(100);
 
 /// Block in real time until a job leaves `running` or `timeout` seconds
 /// pass, then return the job. The game keeps running meanwhile.
-async fn wait_for_job(state: &State, params: &Value) -> Outcome {
+async fn wait_for_job(state: &State, params: &Value) -> (Outcome, Option<Value>) {
     let Some(id) = params.get("id").and_then(Value::as_u64) else {
         return (
-            Err(bad_params("wait needs params {\"id\": <job id>}")),
+            (
+                Err(bad_params("wait needs params {\"id\": <job id>}")),
+                None,
+            ),
             None,
         );
     };
@@ -794,17 +849,17 @@ async fn wait_for_job(state: &State, params: &Value) -> Outcome {
         .and_then(Value::as_f64)
         .unwrap_or(WAIT_DEFAULT_S);
     if let Some(err) = wait_timeout_error(timeout) {
-        return (Err(err), None);
+        return ((Err(err), None), None);
     }
     let deadline = Instant::now() + Duration::from_secs_f64(timeout);
     loop {
-        let (job, tick) = call_mod(state, "job", &json!({ "id": id })).await;
+        let ((job, tick), hud) = call_mod_with_hud(state, "job", &json!({ "id": id })).await;
         match job {
             Ok(job) if job["state"] != "running" || Instant::now() >= deadline => {
-                return (Ok(empty_tables_as_lists(job)), tick);
+                return ((Ok(empty_tables_as_lists(job)), tick), hud);
             }
             Ok(_) => tokio::time::sleep(WAIT_POLL).await,
-            Err(err) => return (Err(err), tick),
+            Err(err) => return ((Err(err), tick), hud),
         }
     }
 }

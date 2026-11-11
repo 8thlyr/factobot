@@ -216,11 +216,11 @@ const WINDOW_DISPLAY_HINT: &str = concat!(
     "A shell that did not inherit the desktop has to export both."
 );
 
-/// Where a playtest or speedrun prints the address `fac watch` should use.
+/// Where a playtest or rocket run prints the address `fac watch` should use.
 const SERVER_HINT: &str = concat!(
     "Use the address and port the run printed on stderr ",
     "(`watch with: fac watch <address>:<port>`). `mise run watch` reads HOST and ",
-    "defaults to anvil, port 34197, which is not the port a playtest or speedrun picked."
+    "defaults to anvil, port 34197, which is not the port a playtest or rocket run picked."
 );
 
 fn missing_display_message(wayland_set: bool) -> String {

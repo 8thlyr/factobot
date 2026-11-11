@@ -1057,8 +1057,8 @@ def main(argv: list[str] | None = None) -> int:
         "      --until automation-science-pack --timeout 36000 --listen $(tailscale ip -4)\n"
         "  python -m factobot.playtest playtests/keep-going.md --model opus \\\n"
         "      --save target/playtests/red-science-20261102-230056/world/save.zip --timeout 36000\n"
-        "  python -m factobot.playtest playtests/speedrun.md --agent omp --model opus \\\n"
-        "      --skill skills/factorio-speedrun --until rocket --timeout 86400 \\\n"
+        "  python -m factobot.playtest playtests/rocket.md --agent omp --model opus \\\n"
+        "      --skill skills/factorio-rocket --camera --until rocket --timeout 172800 \\\n"
         "      --max-resumes 100 --autosave-minutes 10",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -1102,8 +1102,8 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         metavar="DIR",
         help="copy this skill directory (with a SKILL.md) into the agent's home where the "
-        "claude or omp preset finds it, e.g. skills/factorio-speedrun (repeatable). A run "
-        "with skills is assisted, not a benchmark score (decision 48)",
+        "claude or omp preset finds it, e.g. skills/factorio-rocket (repeatable). A run "
+        "with skills is assisted, not a benchmark score (decisions 48 and 77)",
     )
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument(

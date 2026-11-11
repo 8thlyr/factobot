@@ -3637,7 +3637,7 @@ end
 -- `observe` folds belts into runs and lists stalled machines. Its helpers
 -- are scoped here so their locals are gone before `map` and the job
 -- commands, which keeps the chunk within the 200 local limit.
-local observe
+local observe, icons_in_view
 do
   -- Left out of `observe`: what is left of trees and buildings (stumps,
   -- remnants) is scenery and blocks nothing.
@@ -3787,6 +3787,59 @@ do
       entities = shown,
       entities_not_shown = #stalled - #shown,
     }
+  end
+
+  -- Statuses the game draws a warning icon for over the machine, whatever
+  -- the player is doing: the yellow plug, the fuel icon and the red
+  -- mined-out triangle. `no_power` is the network's, which the HUD names
+  -- from its poles.
+  local ICON_STATUSES = { "not_plugged_in_electric_network", "no_fuel", "no_minable_resources" }
+
+  -- One sentence counting the agent's machines within the radius that
+  -- show such an icon, with the nearest of each kind; nil when none does.
+  function icons_in_view(character, radius)
+    local here = character.position
+    local found = character.surface.find_entities_filtered({
+      position = here,
+      radius = radius,
+      type = MACHINE_TYPES,
+      force = character.force,
+    })
+    local groups = {}
+    for _, entity in pairs(found) do
+      local status = status_name(entity)
+      local group = groups[status]
+      if not group then
+        group = { count = 0, nearest = math.huge }
+        groups[status] = group
+      end
+      group.count = group.count + 1
+      local away = distance(here, entity.position)
+      if away < group.nearest then
+        group.nearest = away
+        group.entity = entity
+      end
+    end
+    local parts = {}
+    for _, status in ipairs(ICON_STATUSES) do
+      local group = groups[status]
+      if group then
+        parts[#parts + 1] = string.format(
+          "%d %s (nearest: %s at %s, %s)",
+          group.count,
+          status,
+          group.entity.name,
+          group.entity.position.x,
+          group.entity.position.y
+        )
+      end
+    end
+    if #parts == 0 then
+      return nil
+    end
+    return "machines in view show a warning icon: "
+      .. table.concat(parts, "; ")
+      .. "; `fac observe --problems` lists them"
   end
 
   function observe(params)
@@ -4074,8 +4127,136 @@ local function cancel(params)
   return describe(found)
 end
 
+-- HUD ------------------------------------------------------------------------
+
+-- How long research may stand still, or the agent stay silent, before the
+-- HUD says so, and how few free inventory slots it warns at.
+local RESEARCH_STALL_TICKS = 2 * 60 * 60
+local SILENCE_TICKS = 3 * 60 * 60
+local FEW_FREE_SLOTS = 8
+local HUD_RADIUS = 32 -- how far the HUD looks for poles and warning icons
+
+-- Remember the tick research last moved: a new technology or more progress.
+local function watch_research(s, force)
+  local current = force.current_research
+  local name = current and current.name or nil
+  local progress = current and force.research_progress or 0
+  local seen = s.research_seen
+  if not seen or seen.name ~= name or seen.progress ~= progress then
+    s.research_seen = { name = name, progress = progress, tick = game.tick }
+  end
+end
+
+-- Electric networks with poles in view that get less power than they ask for.
+local function short_networks(character)
+  local short = {}
+  local seen = {}
+  local poles = character.surface.find_entities_filtered({
+    type = "electric-pole",
+    force = character.force,
+    position = character.position,
+    radius = HUD_RADIUS,
+  })
+  for _, pole in ipairs(poles) do
+    local id = pole.electric_network_id
+    if id and not seen[id] then
+      seen[id] = true
+      local power = network_power(pole)
+      if power and power.satisfaction and power.satisfaction < 0.995 then
+        short[#short + 1] = string.format(
+          "low power on the network of the pole at %s, %s: its machines ask for %d kW and its "
+            .. "generators give %d kW, so everything on it runs at %d%%",
+          pole.position.x,
+          pole.position.y,
+          power.demand_kw,
+          power.capacity_kw,
+          math.floor(power.satisfaction * 100)
+        )
+      end
+    end
+  end
+  return short
+end
+
+-- What a player's screen always shows, sent with every answer to an agent
+-- method (decision 75): the game clock, free inventory slots and the research
+-- bar, plus `warnings` for what a player could not miss: game time that
+-- passed since the last command, an inventory about to fill, research standing
+-- still, too little power on a network in view, and the warning icons over
+-- machines in view.
+function M.hud()
+  local s = storage.agent
+  local character = s and s.character
+  if not (character and character.valid) then
+    return nil
+  end
+  local tick = game.tick
+  local warnings = {}
+
+  local silent = s.last_call_tick and tick - s.last_call_tick or 0
+  s.last_call_tick = tick
+  if silent >= SILENCE_TICKS then
+    warnings[#warnings + 1] = string.format(
+      "%d minutes of game time passed since your last command: the factory ran on its own, "
+        .. "so check research, power and fuel before you carry on",
+      math.floor(silent / 3600)
+    )
+  end
+
+  local inventory = character.get_main_inventory()
+  local free = inventory.count_empty_stacks()
+  if free <= FEW_FREE_SLOTS then
+    warnings[#warnings + 1] = string.format(
+      "only %d of %d inventory slots are free: a take that does not fit fails, so put what "
+        .. "you do not need into a chest",
+      free,
+      #inventory
+    )
+  end
+
+  local force = character.force
+  local current = force.current_research
+  local has_lab = character.surface.count_entities_filtered({
+    type = "lab",
+    force = force,
+    limit = 1,
+  }) > 0
+  local research = "none"
+  if current then
+    research = string.format("%s %d%%", current.name, math.floor(force.research_progress * 100))
+    local seen = s.research_seen
+    local still = seen and seen.name == current.name and tick - seen.tick or 0
+    if has_lab and still >= RESEARCH_STALL_TICKS then
+      warnings[#warnings + 1] = string.format(
+        "research has not moved for %d minutes: the labs lack science packs or power",
+        math.floor(still / 3600)
+      )
+    end
+  elseif has_lab then
+    warnings[#warnings + 1] = "no research is queued: the labs are idle"
+  end
+
+  for _, warning in ipairs(short_networks(character)) do
+    warnings[#warnings + 1] = warning
+  end
+  warnings[#warnings + 1] = icons_in_view(character, HUD_RADIUS)
+
+  local seconds = math.floor(tick / 60)
+  return {
+    time = string.format(
+      "%d:%02d:%02d",
+      math.floor(seconds / 3600),
+      math.floor(seconds / 60) % 60,
+      seconds % 60
+    ),
+    free_slots = free,
+    research = research,
+    warnings = #warnings > 0 and warnings or nil,
+  }
+end
+
 -- Every tick: steer the walk, watch the mining, count finished crafts, and
--- chart around the body.
+-- chart around the body. Every second: note whether research moved.
 function M.on_tick()
   local s = storage.agent
   local character = s and s.character
@@ -4095,6 +4276,9 @@ function M.on_tick()
   count_completed_crafts(character)
   step_crafts()
   chart_around(character)
+  if game.tick % 60 == 0 then
+    watch_research(s, character.force)
+  end
 end
 
 -- Agent methods, called with the params table (empty when the call had none).
