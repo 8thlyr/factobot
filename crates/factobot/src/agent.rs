@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use anyhow::Context as _;
 use base64::Engine as _;
 use clap::{Parser, Subcommand};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{client, protocol};
@@ -488,21 +489,9 @@ pub async fn run(cli: Cli) -> ExitCode {
             let params = json!({ "radius": radius, "problems": problems });
             agent_call(&cli.socket, "observe", params).await
         }
-        Command::Stats { items } => {
-            let params = if items.is_empty() {
-                Value::Null
-            } else {
-                json!({ "items": items })
-            };
-            agent_call(&cli.socket, "stats", params).await
-        }
+        Command::Stats { items } => agent_call(&cli.socket, "stats", items_params(items)).await,
         Command::Inventory { items } => {
-            let params = if items.is_empty() {
-                Value::Null
-            } else {
-                json!({ "items": items })
-            };
-            agent_call(&cli.socket, "inventory", params).await
+            agent_call(&cli.socket, "inventory", items_params(items)).await
         }
         Command::Map { resource } => {
             agent_call(&cli.socket, "map", json!({ "resource": resource })).await
@@ -568,8 +557,12 @@ pub async fn run(cli: Cli) -> ExitCode {
             how_many,
             count,
         } => {
-            let params = json!({ "x": x, "y": y, "item": item, "count": count.or(how_many) });
-            agent_call(&cli.socket, "insert", params).await
+            agent_call(
+                &cli.socket,
+                "insert",
+                transfer_params(x, y, item, count, how_many),
+            )
+            .await
         }
         Command::Take {
             at: (x, y),
@@ -577,8 +570,12 @@ pub async fn run(cli: Cli) -> ExitCode {
             how_many,
             count,
         } => {
-            let params = json!({ "x": x, "y": y, "item": item, "count": count.or(how_many) });
-            agent_call(&cli.socket, "take", params).await
+            agent_call(
+                &cli.socket,
+                "take",
+                transfer_params(x, y, item, count, how_many),
+            )
+            .await
         }
         Command::Rotate { at: (x, y) } => {
             agent_call(&cli.socket, "rotate", json!({ "x": x, "y": y })).await
@@ -610,6 +607,26 @@ pub async fn run(cli: Cli) -> ExitCode {
             no_grid,
         } => screenshot(&cli.socket, output, zoom, !no_grid).await,
     }
+}
+
+/// `stats` and `inventory` take no params when no item names were given.
+fn items_params(items: Vec<String>) -> Value {
+    if items.is_empty() {
+        Value::Null
+    } else {
+        json!({ "items": items })
+    }
+}
+
+/// `insert` and `take` share a position, an item and a count (`--count` or the positional one).
+fn transfer_params(
+    x: f64,
+    y: f64,
+    item: impl Serialize,
+    count: Option<u32>,
+    how_many: Option<u32>,
+) -> Value {
+    json!({ "x": x, "y": y, "item": item, "count": count.or(how_many) })
 }
 
 pub fn parse_finite(text: &str) -> Result<f64, String> {

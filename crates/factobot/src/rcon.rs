@@ -265,9 +265,9 @@ fn decode_packet(payload: &[u8]) -> Result<Packet, RconError> {
     }
     let id = i32::from_le_bytes(payload[0..4].try_into().expect("4 bytes"));
     let kind = i32::from_le_bytes(payload[4..8].try_into().expect("4 bytes"));
-    let body = &payload[8..payload.len() - 2];
-    let body = String::from_utf8(body.to_vec())
-        .map_err(|_| RconError::Protocol("response body is not UTF-8".into()))?;
+    let body = std::str::from_utf8(&payload[8..payload.len() - 2])
+        .map_err(|_| RconError::Protocol("response body is not UTF-8".into()))?
+        .to_owned();
     Ok(Packet { id, kind, body })
 }
 

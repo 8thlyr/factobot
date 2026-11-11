@@ -9,9 +9,6 @@ use factobot::agent;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_env("FACTOBOT_LOG"))
-        .with_writer(std::io::stderr)
-        .init();
+    factobot::init_tracing();
     agent::run(agent::Cli::parse()).await
 }

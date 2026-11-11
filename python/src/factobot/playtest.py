@@ -353,11 +353,15 @@ def _last_session(events: list[dict[str, Any]], kind: str, key: str) -> str | No
     return None
 
 
+def _is_skill(skill: Path) -> bool:
+    return (skill / "SKILL.md").is_file()
+
+
 def _install_skills(skills: Sequence[Path], directory: Path) -> None:
     """Copy each skill directory into `directory` in the sandbox home, where the harness
     looks for skills; nothing else of the host comes with it."""
     for skill in skills:
-        if not (skill / "SKILL.md").is_file():
+        if not _is_skill(skill):
             raise SystemExit(f"{skill} is not a skill: it has no SKILL.md")
         shutil.copytree(skill, directory / skill.name)
 
@@ -1237,7 +1241,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.skill and command:
         parser.error("--skill applies to the claude and omp presets, not a custom command")
     for skill in args.skill:
-        if not (skill / "SKILL.md").is_file():
+        if not _is_skill(skill):
             parser.error(f"--skill {skill}: no SKILL.md in it")
     if args.max_resumes < 0:
         parser.error("--max-resumes must be 0 or more")
