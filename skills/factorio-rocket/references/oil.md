@@ -31,7 +31,7 @@ To remember it without the table:
 - A chemical plant and an assembling machine 2 face their inputs. Facing north, the inputs are on the north side and the outputs on the south side.
 - A refinery and a pumpjack face their outputs. Facing north, the refinery's outputs are on the north side and its inputs on the south side, and the pumpjack's output is on the north side.
 - With two input fluids, the water goes on the left input as you look the way the machine faces, the oil on the right (a chemical plant facing north takes water at (-1, -2) and oil at (+1, -2); a refinery facing north takes water at (-1, +3) and crude at (+1, +3)).
-- A recipe with one input fluid, or one output fluid, joins both of its tiles into one fluid box: one pipe on either tile is enough.
+- In a chemical plant, a recipe with one input fluid, or one output fluid, joins both of its tiles into one fluid box: one pipe on either tile is enough. A refinery does not: each of its fluids has exactly one tile, so basic oil takes crude only on (+1, +3) and gives petroleum only on (+2, -3), facing north.
 - Basic and advanced oil share the crude tile (+1, +3) and the petroleum tile (+2, -3), facing north. Switching a refinery from basic to advanced only adds water at (-1, +3), heavy oil at (-2, -3) and light oil at (0, -3).
 
 ### Port table, facing north
