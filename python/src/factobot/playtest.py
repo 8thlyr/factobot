@@ -623,6 +623,8 @@ def _run(
     # Agent processes in a row that failed at once, and the last one's last line.
     quick_failures = 0
     agent_failed: str | None = None
+    # Set when the world fails after it has answered, and nobody stopped the run.
+    error: str | None = None
     agent_calls: list[dict[str, Any]] = []
     # Copied now, next to the `fac` the daemon is about to start from, so every
     # start and resume runs the same build: a `cargo build` during the run
@@ -763,13 +765,19 @@ def _run(
                     raise
                 stopped = True
                 milestones = progress.milestones
-    except (OSError, FactobotError, RuntimeError):
+    except (OSError, FactobotError, RuntimeError) as err:
         # systemctl stop and Ctrl-C signal the daemon and the sandbox too, so a stop
         # can make start_world (RuntimeError: the daemon exited before it was
         # ready), the first reads of the world or the sandbox's start fail.
-        if not _stop_within(stop, STOP_SIGNAL_GRACE):
+        # Once the world has answered, a failure with no stop signal still ends
+        # the run, and the summary keeps the last poll instead of a traceback.
+        if _stop_within(stop, STOP_SIGNAL_GRACE):
+            stopped = True
+        elif start is None:
             raise
-        stopped = True
+        else:
+            error = f"{type(err).__name__}: {err}"
+            print(f"the world failed ({error}); writing the summary", file=sys.stderr, flush=True)
         milestones = progress.milestones if progress is not None else start
 
     turns, cost, final_answer = _harness_report(harness.name, _events(transcript))
@@ -803,7 +811,8 @@ def _run(
         "save": os.fspath(save.absolute()) if save else None,
         "exit_code": exit_code,
         "stopped": stopped,
-        "timed_out": exit_code is None and reached is None and not stopped,
+        # A world failure named in `error` is neither a timeout nor a stop.
+        "timed_out": error is None and exit_code is None and reached is None and not stopped,
         "wall_seconds": round(time.monotonic() - started, 1),
         "turns": turns,
         "cost_usd": cost,
@@ -818,6 +827,7 @@ def _run(
         ),
         "resumes": resumes,
         "agent_failed": agent_failed,
+        "error": error,
         "research": progress.research if progress else [],
         "lab_use_by_minute": progress.lab_use if progress else [],
         "autosaves": autosaver.latest() if autosaver else [],
