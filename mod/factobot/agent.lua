@@ -3930,7 +3930,9 @@ do
   local ICON_STATUSES = { "not_plugged_in_electric_network", "no_fuel", "no_minable_resources" }
 
   -- One sentence counting the agent's machines within the radius that
-  -- show such an icon, with the nearest of each kind; nil when none does.
+  -- show such an icon, with the nearest of each kind, and a key naming the
+  -- kinds shown, so the HUD repeats it for a new kind but not a new count;
+  -- nil when none does.
   function icons_in_view(character, radius)
     local here = character.position
     local found = character.surface.find_entities_filtered({
@@ -3954,10 +3956,11 @@ do
         group.entity = entity
       end
     end
-    local parts = {}
+    local parts, kinds = {}, {}
     for _, status in ipairs(ICON_STATUSES) do
       local group = groups[status]
       if group then
+        kinds[#kinds + 1] = status
         parts[#parts + 1] = string.format(
           "%d %s (nearest: %s at %s, %s)",
           group.count,
@@ -3973,7 +3976,8 @@ do
     end
     return "machines in view show a warning icon: "
       .. table.concat(parts, "; ")
-      .. "; `fac observe --problems` lists them"
+      .. "; `fac observe --problems` lists them",
+      "icons " .. table.concat(kinds, " ")
   end
 
   function observe(params)
@@ -4355,7 +4359,9 @@ end -- The rest of the HUD lives in its own function, whose locals do not count 
   local FEW_FREE_SLOTS = 8
   local HUD_RADIUS = 32 -- how far the HUD looks for poles and warning icons
 
-  -- Electric networks with poles in view that get less power than they ask for.
+  -- Electric networks with poles in view that get less power than they ask
+  -- for, each as { key, text }: the key names the network and how it is
+  -- short, so a demand that moves does not make the warning new.
   local function short_networks(character)
     local short = {}
     local seen = {}
@@ -4371,24 +4377,30 @@ end -- The rest of the HUD lives in its own function, whose locals do not count 
         seen[id] = true
         local power = network_power(pole)
         if power and power.satisfaction and power.capacity_kw <= 0 then
-          short[#short + 1] = string.format(
-            "no power on the network of the pole at %s, %s: its machines ask for %d kW and no "
-              .. "generator on it runs (its poles don't join your generators, or the boilers "
-              .. "have no fuel or water)",
-            pole.position.x,
-            pole.position.y,
-            power.demand_kw
-          )
+          short[#short + 1] = {
+            "no power " .. id,
+            string.format(
+              "no power on the network of the pole at %s, %s: its machines ask for %d kW and no "
+                .. "generator on it runs (its poles don't join your generators, or the boilers "
+                .. "have no fuel or water)",
+              pole.position.x,
+              pole.position.y,
+              power.demand_kw
+            ),
+          }
         elseif power and power.satisfaction and power.satisfaction < 0.995 then
-          short[#short + 1] = string.format(
-            "low power on the network of the pole at %s, %s: its machines ask for %d kW and its "
-              .. "generators give %d kW, so everything on it runs at %d%%",
-            pole.position.x,
-            pole.position.y,
-            power.demand_kw,
-            power.capacity_kw,
-            math.floor(power.satisfaction * 100)
-          )
+          short[#short + 1] = {
+            "low power " .. id,
+            string.format(
+              "low power on the network of the pole at %s, %s: its machines ask for %d kW and its "
+                .. "generators give %d kW, so everything on it runs at %d%%",
+              pole.position.x,
+              pole.position.y,
+              power.demand_kw,
+              power.capacity_kw,
+              math.floor(power.satisfaction * 100)
+            ),
+          }
         end
       end
     end
@@ -4408,27 +4420,36 @@ end -- The rest of the HUD lives in its own function, whose locals do not count 
       return nil
     end
     local tick = game.tick
+    -- Each warning is { key, text }. The key names the condition, not its
+    -- numbers, so a warning whose count or minutes change is still the one
+    -- already said (decision 82).
     local warnings = {}
 
     local silent = s.last_call_tick and tick - s.last_call_tick or 0
     s.last_call_tick = tick
     if silent >= SILENCE_TICKS then
-      warnings[#warnings + 1] = string.format(
-        "%d minutes of game time passed since your last command: the factory ran on its own, "
-          .. "so check research, power and fuel before you carry on",
-        math.floor(silent / 3600)
-      )
+      warnings[#warnings + 1] = {
+        "silence",
+        string.format(
+          "%d minutes of game time passed since your last command: the factory ran on its own, "
+            .. "so check research, power and fuel before you carry on",
+          math.floor(silent / 3600)
+        ),
+      }
     end
 
     local inventory = character.get_main_inventory()
     local free = inventory.count_empty_stacks()
     if free <= FEW_FREE_SLOTS then
-      warnings[#warnings + 1] = string.format(
-        "only %d of %d inventory slots are free: a take that does not fit fails, so put what "
-          .. "you do not need into a chest",
-        free,
-        #inventory
-      )
+      warnings[#warnings + 1] = {
+        "free slots",
+        string.format(
+          "only %d of %d inventory slots are free: a take that does not fit fails, so put what "
+            .. "you do not need into a chest",
+          free,
+          #inventory
+        ),
+      }
     end
 
     local belt = character.surface.find_entities_filtered({
@@ -4437,11 +4458,14 @@ end -- The rest of the HUD lives in its own function, whose locals do not count 
       limit = 1,
     })[1]
     if belt then
-      warnings[#warnings + 1] = string.format(
-        "you are standing on a %s: it carries you along, so step off before you build or reach "
-          .. "for anything",
-        belt.name
-      )
+      warnings[#warnings + 1] = {
+        "on a belt",
+        string.format(
+          "you are standing on a %s: it carries you along, so step off before you build or reach "
+            .. "for anything",
+          belt.name
+        ),
+      }
     end
 
     local force = character.force
@@ -4457,19 +4481,25 @@ end -- The rest of the HUD lives in its own function, whose locals do not count 
       local seen = s.research_seen
       local still = seen and seen.name == current.name and tick - seen.tick or 0
       if has_lab and still >= RESEARCH_STALL_TICKS then
-        warnings[#warnings + 1] = string.format(
-          "research has not moved for %d minutes: the labs lack science packs or power",
-          math.floor(still / 3600)
-        )
+        warnings[#warnings + 1] = {
+          "research stalled",
+          string.format(
+            "research has not moved for %d minutes: the labs lack science packs or power",
+            math.floor(still / 3600)
+          ),
+        }
       end
     elseif has_lab then
-      warnings[#warnings + 1] = "no research is queued: the labs are idle"
+      warnings[#warnings + 1] = { "research idle", "no research is queued: the labs are idle" }
     end
 
     for _, warning in ipairs(short_networks(character)) do
       warnings[#warnings + 1] = warning
     end
-    warnings[#warnings + 1] = icons_in_view(character, HUD_RADIUS)
+    local icons, icon_key = icons_in_view(character, HUD_RADIUS)
+    if icons then
+      warnings[#warnings + 1] = { icon_key, icons }
+    end
 
     -- A warning given in the last REPEAT_TICKS is not said again while it
     -- still holds, so a script of fifty commands reads it once, not fifty
@@ -4477,13 +4507,14 @@ end -- The rest of the HUD lives in its own function, whose locals do not count 
     local shown = s.hud_shown or {}
     local now_shown, fresh, held_back = {}, {}, 0
     for _, warning in ipairs(warnings) do
-      local last = shown[warning]
+      local key, text = warning[1], warning[2]
+      local last = shown[key]
       if last and tick - last < REPEAT_TICKS then
-        now_shown[warning] = last
+        now_shown[key] = last
         held_back = held_back + 1
       else
-        now_shown[warning] = tick
-        fresh[#fresh + 1] = warning
+        now_shown[key] = tick
+        fresh[#fresh + 1] = text
       end
     end
     s.hud_shown = now_shown
