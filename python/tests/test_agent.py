@@ -404,6 +404,23 @@ def test_mining_takes_real_time_within_resource_reach(world: World) -> None:
     assert world.lua("game.surfaces[1].find_entity('iron-ore', {20.5, 0.5}).amount") == 97
 
 
+def test_a_job_that_takes_the_body_names_the_one_it_stopped(world: World) -> None:
+    ore_with_agent_at(world, 1)
+    first = world.agent.call("mine", {"x": 20.5, "y": 0.5, "count": 50})
+    assert "cut_short" not in first
+
+    second = world.agent.call("mine", {"x": 20.5, "y": 0.5, "count": 50})
+    assert second["cut_short"] == {"id": first["id"], "kind": "mine"}
+    assert job(world, first["id"])["state"] == "cancelled"
+
+    walk = world.agent.call("walk", {"x": 25, "y": 0.5})
+    assert walk["cut_short"] == {"id": second["id"], "kind": "mine"}
+    # It keeps saying so when the job is read again, and a job that stopped
+    # nothing says nothing.
+    world.run_ticks(5)
+    assert job(world, walk["id"])["cut_short"] == {"id": second["id"], "kind": "mine"}
+
+
 def test_mining_out_of_reach_is_rejected(world: World) -> None:
     reach = world.agent.call("observe")["reach"]["mine"]
     ore_with_agent_at(world, reach + 0.05)

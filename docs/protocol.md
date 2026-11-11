@@ -92,7 +92,7 @@ The other agent methods act through the agent's body, a playerless `character` (
 
 ### Jobs
 
-`walk`, `mine`, `craft` and `place_line` start a job and return it at once; the job then runs in game time. Walking, mining and placing a line use the body, so starting any of them cancels the running one (`state: "cancelled"`, `error` says why). Crafts run in the character's hand-craft queue alongside them, first in first out.
+`walk`, `mine`, `craft` and `place_line` start a job and return it at once; the job then runs in game time. Walking, mining and placing a line use the body, so starting any of them cancels the running one (`state: "cancelled"`, `error` says why), and the new job names it in `cut_short` `{"id", "kind"}` (decision 84). Crafts run in the character's hand-craft queue alongside them, first in first out.
 
 A job is `{"id", "kind", "state", "started_tick", "ended_tick", "error"}` plus fields by kind. `state` is `running`, `done`, `failed` or `cancelled`; `ended_tick` and `error` appear once it has ended.
 

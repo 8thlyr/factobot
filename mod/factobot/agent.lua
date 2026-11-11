@@ -244,19 +244,23 @@ local function stop_body(character)
   character.mining_state = { mining = false }
 end
 
--- Cancel the walk or mine job using the body, if any.
+-- Cancel the walk or mine job using the body, if any. Returns the job it
+-- stopped, as {id, kind}, for the job that takes the body to show.
 local function release_body(character, reason)
   local s = state()
   local job = s.body_job and s.jobs[s.body_job]
+  local cut
   if job and job.state == "running" then
     if job.kind == "mine" then
       job.mined = M.mined_so_far(character, job)
       job.entity = nil
     end
     finish(job, "cancelled", { error = reason })
+    cut = { id = job.id, kind = job.kind }
   end
   s.body_job = nil
   stop_body(character)
+  return cut
 end
 
 -- The queue as a list of {recipe, count}, head first.
@@ -363,6 +367,8 @@ local function describe(job)
     started_tick = job.started_tick,
     ended_tick = job.ended_tick,
     error = job.error,
+    -- The walk, mine or line this job stopped when it took the body.
+    cut_short = job.cut_short,
   }
   if job.kind == "walk" then
     view.target = job.target
@@ -465,8 +471,9 @@ local function walk(params)
       )
     )
   end
-  release_body(character, "replaced by a new walk")
+  local cut = release_body(character, "replaced by a new walk")
   local job = new_job("walk", { target = target, within = within, walked = 0 })
+  job.cut_short = cut
   state().body_job = job.id
   request_route(character, job)
   return describe(job)
@@ -1112,7 +1119,7 @@ local function mine(params)
     reject_out_of_reach(character, entity, character.reach_distance, "you can reach")
   end
 
-  release_body(character, "replaced by mining")
+  local cut = release_body(character, "replaced by mining")
   local job = new_job("mine", {
     target_name = entity.name,
     target_position = point(entity.position),
@@ -1122,6 +1129,7 @@ local function mine(params)
     items_before = item_counts(character, products_of(entity)),
     product = products_of(entity)[1],
   })
+  job.cut_short = cut
   state().body_job = job.id
   character.selected = entity
   character.mining_state = { mining = true, position = entity.position }
@@ -2593,7 +2601,7 @@ local function place_line(params)
     reject("you have no " .. item_name)
   end
 
-  release_body(character, "replaced by placing a line")
+  local cut = release_body(character, "replaced by placing a line")
   local job = new_job("place_line", {
     item = item_name,
     entity_name = prototype.name,
@@ -2609,6 +2617,7 @@ local function place_line(params)
     walked = 0,
     within = 1,
   })
+  job.cut_short = cut
   state().body_job = job.id
   if build_along(character, job) then
     -- Walk the lane on the side the body is on, to beside the last one.
