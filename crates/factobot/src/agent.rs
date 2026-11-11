@@ -211,7 +211,17 @@ pub enum Command {
     /// on a belt lane that already carries something else, or it has
     /// nothing to take from. A belt says what it does to the belt it points
     /// into: `continues` it end on, `sideloads` onto one `lane` of it, or
-    /// `curves` it (see below).
+    /// `curves` it (see below). Placed on a slower building of the same
+    /// kind and size (assembling-machine-2 on an assembling-machine-1, a
+    /// steel furnace on a stone furnace, a faster belt on a belt), it takes
+    /// its place and keeps its recipe and contents; the old one comes back
+    /// to your inventory and the result names it in `replaced`.
+    ///
+    /// A pipe-to-ground comes up on the side --direction names and runs
+    /// underground the other way, to a partner at most 10 tiles away that
+    /// faces the opposite way. The result shows `paired_with` once the two
+    /// join, and `warnings` says so while one has no partner. Place each
+    /// end; --to does not lay them.
     ///
     /// With --to, drag a straight line of them (belts, pipes, walls, poles
     /// with --spacing) from X,Y to the --to end, as a player does while
@@ -358,11 +368,14 @@ pub enum Command {
     /// shows the machine with its `ports`: for each pipe connection whether
     /// fluid goes `input` or `output` there, which `fluid` the recipe puts
     /// on it, the tile a pipe has to stand on (`pipe_at`) and what is
-    /// `joined_to` it now. The ports turn with the machine and change with
-    /// the recipe, so read them before you lay pipes, and again after
-    /// `fac rotate`. `fluid_ingredient_shortage` means no fluid reaches an
-    /// input: its port has no `joined_to`, or nothing flows through the
-    /// pipe. `fac inspect` shows the same.
+    /// `joined_to` it now, with the `fluid` that pipe holds; `problem` says
+    /// so when the pipe holds another fluid than the port's. The ports turn
+    /// with the machine and change with the recipe, so read them before you
+    /// lay pipes, and again after `fac rotate`. Ports of the same fluid
+    /// share one tank, so one joined port per fluid is enough.
+    /// `fluid_ingredient_shortage` means no fluid reaches an input: none of
+    /// its ports has `joined_to`, the pipe holds something else, or nothing
+    /// flows through it. `fac inspect` shows the same.
     #[command(
         after_help = "Examples:\n  fac recipe 10.5,4.5 iron-gear-wheel\n  fac recipe 0.5,0.5 basic-oil-processing   # an oil refinery\n  fac recipe 4.5,-6.5 plastic-bar           # a chemical plant\n  fac recipe 8.5,4.5 advanced-circuit       # an assembling machine\n  fac recipe 8.5,6.5 chemical-science-pack"
     )]
