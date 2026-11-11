@@ -356,6 +356,8 @@ fn log_call(
     });
     let mut line = entry.to_string();
     line.push('\n');
+    // One record per write, always ending in a newline. A reader that lands
+    // mid-write ignores the trailing fragment, which has no newline yet.
     let mut file = state
         .calls
         .lock()

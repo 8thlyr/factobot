@@ -21,13 +21,13 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 import factobot.playtest as playtest
-from factobot.client import Client
-from factobot.harness import start_world
+from factobot.client import Client, FactobotError
+from factobot.harness import World, start_world
 
 
 def processes_named(name: str) -> list[int]:
@@ -757,6 +757,82 @@ def test_timeout_help_says_zero_is_not_unlimited(capsys: pytest.CaptureFixture[s
     help_text = " ".join(capsys.readouterr().out.split())
     assert "0 ends the run at once and is not unlimited" in help_text
     assert "999999999" in help_text
+
+
+class _SaveWorld:
+    """A world whose first autosave fails and whose second one lands."""
+
+    def __init__(self, root: Path) -> None:
+        self.run_dir = root
+        self.attempts = 0
+
+    def lua(self, code: str) -> int:
+        assert "server_save" in code
+        self.attempts += 1
+        if self.attempts == 1:
+            raise FactobotError("unavailable", "rcon timed out after 10s")
+        return 42
+
+
+def test_a_failed_autosave_is_logged_and_the_next_one_is_kept(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world = _SaveWorld(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    saver = playtest._Autosaver(cast(World, world), 10, home, out)
+    saver.due = 0
+    saver.poll()
+    assert saver.saves == []
+    assert saver.due > time.monotonic()
+    err = capsys.readouterr().err
+    assert "autosave failed: unavailable: rcon timed out after 10s" in err
+
+    saver.due = 0
+    saver.poll()
+    assert saver.saves[0]["tick"] == 42
+    assert "autosave at tick 42" in capsys.readouterr().err
+    assert world.attempts == 2
+
+
+class _Milestones:
+    def __init__(self, fail: int, stop: threading.Event | None = None) -> None:
+        self.fail = fail
+        self.stop = stop
+        self.calls = 0
+
+    def poll(self) -> dict[str, Any]:
+        self.calls += 1
+        if self.calls == self.fail and self.stop is not None:
+            self.stop.set()
+        if self.calls <= self.fail:
+            raise ConnectionError("daemon closed the connection")
+        return {"tick": 7, "packs": []}
+
+
+def test_a_milestone_poll_is_retried_once() -> None:
+    progress = _Milestones(fail=1)
+    assert playtest._poll_milestones(cast(playtest._Progress, progress), None) == {
+        "tick": 7,
+        "packs": [],
+    }
+    assert progress.calls == 2
+
+
+def test_a_milestone_poll_that_fails_twice_is_an_error() -> None:
+    progress = _Milestones(fail=2)
+    with pytest.raises(ConnectionError, match="daemon closed the connection"):
+        playtest._poll_milestones(cast(playtest._Progress, progress), None)
+    assert progress.calls == 2
+
+
+def test_a_stop_during_a_failed_milestone_poll_ends_the_read() -> None:
+    stop = threading.Event()
+    progress = _Milestones(fail=1, stop=stop)
+    assert playtest._poll_milestones(cast(playtest._Progress, progress), stop) is None
+    assert progress.calls == 1
 
 
 def test_resumed_claude_session_cost_is_not_counted_twice() -> None:

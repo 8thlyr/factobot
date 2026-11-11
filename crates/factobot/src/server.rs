@@ -27,6 +27,10 @@ use tokio::process::{Child, Command};
 use crate::rcon::{Rcon, RconError};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
+/// One command. A slow `server_save` can outlive this; the client then drops
+/// a half-read packet and reconnects, and the playtest logs the miss and
+/// continues (decision 86). Kept under the gap between this and the harness's
+/// 90 s stop wait, so `/quit` plus `SHUTDOWN_TIMEOUT` still finishes in time.
 const RCON_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a quitting server may take to save before it is killed. Saves
 /// of large factories take seconds; this stays under systemd's default
