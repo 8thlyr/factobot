@@ -15,6 +15,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -36,6 +37,13 @@ DAEMON_STOP_TIMEOUT = 90.0
 # After SIGKILL, how long to wait for the daemon to disappear. A process stuck
 # in uninterruptible sleep is left unreaped rather than waited on forever.
 DAEMON_KILL_TIMEOUT = 5.0
+_LOG_LINES = 40
+_CALL_ENTRIES = 20
+_RESPONSE_CHARS = 300
+# Factorio quotes each argument in server.log: `"--rcon-password" "secret"`.
+_RCON_PASSWORD = re.compile(
+    r"""--rcon-password(?:["'])?(?:=|[ \t]+)(?P<value>"[^"]*"|'[^']*'|\S+)"""
+)
 
 
 def _free_port(kind: int) -> int:
@@ -159,6 +167,21 @@ class World:
     def agent_socket(self) -> Path:
         """The only socket an agent may be given (alone in its directory)."""
         return self.run_dir / "agent" / "fac.sock"
+
+
+# Worlds whose run directory still exists. A failing test's report is built
+# before fixture teardown, and `start_world` deletes the directory when the
+# daemon exits 0.
+_open_worlds: list[World] = []
+
+
+def open_worlds() -> tuple[World, ...]:
+    """Worlds `start_world` has yielded and not yet closed, oldest first."""
+    return tuple(_open_worlds)
+
+
+def _unregister(world: World) -> None:
+    _open_worlds[:] = [open_world for open_world in _open_worlds if open_world is not world]
 
 
 def _die_with_parent(parent: int) -> Callable[[], None]:
@@ -315,7 +338,11 @@ def start_world(
             world.lua(f"game.speed = {speed}")
         if setup:
             world.lua(setup)
-        yield world
+        _open_worlds.append(world)
+        try:
+            yield world
+        finally:
+            _unregister(world)
     finally:
         # A client that fails to close must not skip stopping the daemon.
         try:
@@ -327,3 +354,110 @@ def start_world(
             stop_daemon(process)
             if owned_dir and process.returncode == 0:
                 shutil.rmtree(root, ignore_errors=True)
+
+
+def format_world_evidence(run_dir: Path) -> str:
+    """Tails of one run directory's logs, with the RCON password removed.
+
+    The last 40 lines of `daemon.log` and `server.log`, and the last 20 entries
+    of `calls.jsonl` with each response cut to 300 characters. A missing file
+    or a line of `calls.jsonl` that is not JSON shortens the text and does not
+    raise.
+    """
+    logs = {
+        "daemon.log": _read_log(run_dir / "daemon.log"),
+        "server.log": _read_log(run_dir / "server.log"),
+    }
+    calls = _read_log(run_dir / "calls.jsonl")
+    passwords = _password_values([text for text in (*logs.values(), calls) if text is not None])
+    parts = [f"run directory: {run_dir}"]
+    for name, text in logs.items():
+        parts.append(_format_log(name, None if text is None else _redact(text, passwords)))
+    parts.append(_format_calls(None if calls is None else _redact(calls, passwords)))
+    return "\n\n".join(parts) + "\n"
+
+
+def _read_log(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def _password_values(texts: list[str]) -> list[str]:
+    found: list[str] = []
+    for text in texts:
+        for match in _RCON_PASSWORD.finditer(text):
+            value = _strip_quotes(match.group("value"))
+            if value and value not in found:
+                found.append(value)
+    return found
+
+
+def _is_quoted(value: str) -> bool:
+    return len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'"
+
+
+def _strip_quotes(value: str) -> str:
+    return value[1:-1] if _is_quoted(value) else value
+
+
+def _redact(text: str, passwords: list[str]) -> str:
+    def replace(match: re.Match[str]) -> str:
+        value = match.group("value")
+        hidden = f"{value[0]}<redacted>{value[-1]}" if _is_quoted(value) else "<redacted>"
+        start = match.start("value") - match.start()
+        end = match.end("value") - match.start()
+        whole = match.group(0)
+        return whole[:start] + hidden + whole[end:]
+
+    redacted = _RCON_PASSWORD.sub(replace, text)
+    for password in sorted(passwords, key=len, reverse=True):
+        redacted = redacted.replace(password, "<redacted>")
+    return redacted
+
+
+def _format_log(name: str, text: str | None) -> str:
+    if text is None:
+        return f"{name}: missing"
+    lines = text.splitlines()
+    tail = lines[-_LOG_LINES:]
+    if len(lines) > _LOG_LINES:
+        header = f"{name} (last {_LOG_LINES} of {len(lines)} lines)"
+    else:
+        header = f"{name} (last {len(tail)} lines)"
+    if not tail:
+        return f"{header}:"
+    return header + ":\n" + "\n".join(tail)
+
+
+def _format_calls(text: str | None) -> str:
+    if text is None:
+        return "calls.jsonl: missing"
+    entries: list[Any] = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            entries.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    tail = entries[-_CALL_ENTRIES:]
+    if len(entries) > _CALL_ENTRIES:
+        header = f"calls.jsonl (last {_CALL_ENTRIES} of {len(entries)} entries)"
+    else:
+        header = f"calls.jsonl (last {len(tail)} entries)"
+    rendered = [_format_call(entry) for entry in tail]
+    if not rendered:
+        return f"{header}:"
+    return header + ":\n" + "\n".join(rendered)
+
+
+def _format_call(entry: Any) -> str:
+    if not isinstance(entry, dict) or "response" not in entry:
+        return json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
+    response = json.dumps(entry["response"], ensure_ascii=False, separators=(",", ":"))
+    if len(response) > _RESPONSE_CHARS:
+        response = response[:_RESPONSE_CHARS]
+    head = {key: value for key, value in entry.items() if key != "response"}
+    return json.dumps(head, ensure_ascii=False, separators=(",", ":")) + " response: " + response
