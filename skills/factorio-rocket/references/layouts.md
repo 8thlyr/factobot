@@ -40,6 +40,8 @@ Each block was built with `fac` in a test world, run for several game minutes an
 
 Build the first power plant as the start of power.md at its final place, with as many boilers as you can afford: the 2-boiler start is 11 placements (pump, 2 boilers, 4 engines, 2 burner inserters, 2 poles). For a 1-boiler start, take only boiler 1 from power.md's "Build order": the pump; from S1 the boiler at (2.5, 0), its burner inserter at (2.5, 1.5) and the first engine at (2.5, -3.5); from N the second engine at (2.5, -8.5) and the pole at (0.5, -5.5). Boiler 2 and its two engines and the pole at (7.5, -5.5) follow from the same spots when you have them.
 
+Then the breaker, from S1 (power.md, "Breaker and load"): the mine line poles at (1.5, 1.5) and (1.5, 8.5) and the breaker pole at (7.5, 8.5). The pole line to the base starts at the breaker and nowhere else, so that mining the breaker cuts the factory off in a blackout.
+
 Until the coal belt and the mine of power.md arrive, the burner inserter may take its coal from a wooden chest on the belt tile under it (P + (2, +2)). Fill it by hand, write it under `HAND` in your notes, and mine the chest when you lay the coal belt. Put 5 coal into the boiler to start it ("First start" in power.md).
 
 ## First red cell: red cell 1 of science.md
