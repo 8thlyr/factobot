@@ -111,5 +111,6 @@ A public release meant to be credible to frontier-AI eval people. Priorities:
 - How to build and version the starting saves for the staged ladder, and how to make sure they are fair.
 - The cap on paused time and the dollar cap.
 - How to pause the game for model outages when the harness calls its model itself (decision 46).
+- Whether Claude Code's refreshed login still goes back to the host, given that an agent could hand back another account's tokens (decision 46).
 - How many seeds the full rocket run gets, given its cost.
 - How to recruit and brief players for the human baseline (decision 24).
