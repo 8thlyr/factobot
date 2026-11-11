@@ -416,8 +416,8 @@ fac place long-handed-inserter 11.5,-22.5 --direction north # picks_from 11.5,-2
 fac place chemical-plant 16.5,-20.5 --direction south
 fac recipe 16.5,-20.5 solid-fuel-from-light-oil
 fac place pipe-to-ground 15.5,-18.5 --direction north       # warns: its underground end joins nothing yet
+fac place long-handed-inserter 17.5,-22.5 --direction south # before the belt, whose line job leaves you 20 tiles east; warns until the belt is down, then drops_into the solid fuel belt
 fac place transport-belt 17.5,-24.5 --to 38.5,-24.5 --wait
-fac place long-handed-inserter 17.5,-22.5 --direction south # drops_into the solid fuel belt
 fac place medium-electric-pole 36.5,-26.5
 
 # spot (24, -12)
