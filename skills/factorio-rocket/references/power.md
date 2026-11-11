@@ -116,10 +116,12 @@ fac place small-electric-pole 0.5,-5.5
 fac place small-electric-pole 7.5,-5.5
 ```
 
-Mine, with M at (0.5, 0.5). The coal belt from the mine is two lines in the tested build: the mine belt west to east, then the feed from M + (1, 0) north to the boiler belt's first tile.
+Mine, with M at (0.5, 0.5). The coal belt from the mine is two lines in the tested build: the mine belt west to east, then the feed from M + (1, 0) north to the boiler belt's first tile. A line's first tile must be in build reach when you start it, so walk to the east spot before each line: spot N is 38 tiles from M, and the first line leaves you at its west end.
 
 ```sh
+fac walk 4.5,-1.5 --wait                          # east spot, M + (4, -2)
 fac place transport-belt 0.5,0.5 --to -12.5,0.5 --direction east --wait
+fac walk 4.5,-1.5 --wait                          # back from the west end of the mine belt
 fac place transport-belt 1.5,0.5 --to 1.5,-21.5 --direction north --wait   # with M at P + (-1, +25) this ends at P + (0, +3)
 fac walk -3.5,-6.5 --wait                         # north spot, M + (-4, -7)
 fac place electric-mining-drill -1.5,-1.5 --direction south   # drops_into lane: left
