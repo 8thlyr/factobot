@@ -1,6 +1,6 @@
 # factobot (Python)
 
-Python client for the factobot daemon. Inspect AI tasks and scorers for the benchmark will live here too.
+Python client for the factobot daemon. Inspect AI tasks and scorers live in `factobot.tasks`. `python -m factobot.report` writes a markdown and HTML leaderboard from run outputs.
 
 ```python
 from factobot import Client

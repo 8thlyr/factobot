@@ -112,6 +112,10 @@ The prompt has the agent keep `notes.md` in its working directory: its map, base
 
 `--skill DIR` (repeatable) copies a skill directory with a `SKILL.md` into the sandbox home, where the harness finds it on its own: `~/.claude/skills/<name>/` for Claude Code and `~/.omp/agent/skills/<name>/` for omp. Nothing else from the repository goes in. Claude Code reads `~/.claude/skills` only with the `user` setting source, so with skills it runs with `--setting-sources user,local` (the sandbox home has no other user settings), `--tools Bash,Read,Skill`, and without `--disable-slash-commands`, which turns skills off; its own bundled skills then show as well. omp runs with `--skills <names>`, a filter on skill names, in place of `--no-skills`. `summary.json` lists the skills under `skills`. A custom command after `--` takes no `--skill`.
 
+### Leaderboard
+
+`mise run report -- target/playtests -o target/reports` reads every `summary.json` under the paths you give (default `target/playtests`) and any Inspect `.eval` log, and writes `leaderboard.md` and `leaderboard.html`. The HTML charts are inline SVG, so the file stands alone. A benchmark run scores decision 23 from `start_tick` and `milestone_tick`: cumulative reference hours on a fresh map, the stage gap when the run started from a save. A timeout with no milestone, or a milestone after twice the reference time, scores 0.25. A run that was stopped, or whose agent quit first, stays out of the median. Runs that installed a skill are listed apart and are not scores (decisions 48, 77 and 87). `python -m factobot.report` is the same command.
+
 ### Benchmark runs
 
 The Inspect AI path below is shelved, not removed (decision 46): the benchmark is the world and `fac`, played by any harness through the playtest runner above. The code and its tests stay in place.
@@ -143,6 +147,6 @@ anvil and the CI runner share their cores with other projects. `mise run worlds`
 |---|---|
 | `crates/factobot` | Rust: daemon, `fac` CLI (the harness's `fac` and the agent's `fac-agent`), RCON client, server supervisor, camera and viewer clients |
 | `mod/factobot` | Lua mod loaded into the game; the daemon symlinks it into each run's mod directory |
-| `python` | Python client, `factobot.harness` test worlds and the Inspect AI tasks and scorer (`factobot.tasks`) |
+| `python` | Python client, `factobot.harness` test worlds, the Inspect AI tasks and scorer (`factobot.tasks`), and the leaderboard (`factobot.report`) |
 | `scripts` | Shell helpers run through mise tasks |
 | `docs` | Research, decisions, protocol |
