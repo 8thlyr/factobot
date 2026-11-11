@@ -2390,6 +2390,12 @@ local function place(params)
       view.picks_at.y
     )
   end
+  -- An engine shows `no_input_fluid` until steam reaches it, whether a pole
+  -- reaches it or not; the game draws its plug icon only once it has steam.
+  if entity.type == "generator" and not entity.is_connected_to_electric_network() then
+    warnings[#warnings + 1] =
+      "no electric pole reaches it yet: until one does, the power it makes goes nowhere"
+  end
   view.warnings = #warnings > 0 and warnings or nil
   return view
 end
@@ -3776,10 +3782,15 @@ do
   -- Statuses of a machine doing what it is there for. An inserter also
   -- waits between swings in a block that works, for the machine it takes
   -- from to finish or the one it feeds to use up what it holds; when the
-  -- block is held up, that machine shows it.
+  -- block is held up, that machine shows it. A drill waits the same way
+  -- when its belt or furnace is full, and a boiler says `full_output` when
+  -- its engines need no more steam: a full buffer, not a fault.
   local FINE = { working = true, normal = true }
-  local INSERTER_WAITING =
-    { waiting_for_source_items = true, waiting_for_space_in_destination = true }
+  local WAITING = {
+    inserter = { waiting_for_source_items = true, waiting_for_space_in_destination = true },
+    ["mining-drill"] = { waiting_for_space_in_destination = true },
+    boiler = { full_output = true },
+  }
 
   -- Only the agent's machines within the radius that aren't working, nearest
   -- first, so stalled machines in a big block aren't cut off behind the
@@ -3796,7 +3807,8 @@ do
     local stalled = {}
     for _, entity in pairs(found) do
       local status = status_name(entity)
-      if not FINE[status] and not (entity.type == "inserter" and INSERTER_WAITING[status]) then
+      local waiting = WAITING[entity.type]
+      if not FINE[status] and not (waiting and waiting[status]) then
         stalled[#stalled + 1] = {
           name = entity.name,
           type = entity.type,
@@ -4323,6 +4335,19 @@ do
           .. "you do not need into a chest",
         free,
         #inventory
+      )
+    end
+
+    local belt = character.surface.find_entities_filtered({
+      position = character.position,
+      type = { "transport-belt", "underground-belt", "splitter" },
+      limit = 1,
+    })[1]
+    if belt then
+      warnings[#warnings + 1] = string.format(
+        "you are standing on a %s: it carries you along, so step off before you build or reach "
+          .. "for anything",
+        belt.name
       )
     end
 

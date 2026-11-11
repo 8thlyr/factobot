@@ -2178,6 +2178,27 @@ def test_the_hud_warns_when_the_inventory_is_about_to_fill(world: World) -> None
     assert warning.startswith("only 8 of 80 inventory slots are free")
 
 
+def test_the_hud_says_when_the_agent_stands_on_a_belt(world: World) -> None:
+    put(world, "transport-belt", 3.5, 0.5, ", direction=defines.direction.east")
+    assert "warnings" not in hud_after(world)
+    world.lua("storage.agent.character.teleport{3.5, 0.5}")
+    (warning,) = hud_after(world)["warnings"]
+    assert warning.startswith("you are standing on a transport-belt: it carries you along")
+
+
+def test_place_says_when_no_pole_reaches_a_steam_engine(world: World) -> None:
+    give(world, "steam-engine", 2)
+    put(world, "small-electric-pole", 8.5, 0.5)
+
+    far = world.agent.call("place", {"item": "steam-engine", "x": 3.5, "y": -6.5})
+    near = world.agent.call("place", {"item": "steam-engine", "x": 8.5, "y": 4.5})
+
+    assert far["warnings"] == [
+        "no electric pole reaches it yet: until one does, the power it makes goes nowhere"
+    ]
+    assert "warnings" not in near
+
+
 def test_the_hud_says_how_long_the_agent_was_silent(world: World) -> None:
     # The lab is paused, so the last command's tick is moved back instead.
     world.lua("storage.agent.last_call_tick = game.tick - (3 * 3600 - 1)")
