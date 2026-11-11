@@ -86,7 +86,7 @@ enum Command {
     /// cannot attach. The daemon must listen on an address this machine
     /// reaches (`fac daemon --listen`), and this checkout's mod must match
     /// the daemon's file for file. SERVER is `host` or `host:port` (port
-    /// 34197 when omitted). A playtest or speedrun prints the one to use on
+    /// 34197 when omitted). A playtest or rocket run prints the one to use on
     /// stderr (`watch with: fac watch <address>:<port>`). `mise run watch`
     /// passes its HOST environment variable as SERVER, default anvil.
     /// Returns when the window closes. Harness use only.

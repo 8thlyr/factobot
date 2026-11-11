@@ -17,7 +17,7 @@ pub const ABOUT: &str = "Play Factorio from the command line. Every command prin
 
 /// How play works, for the long `fac --help` in both binaries: the harness's
 /// `fac` is what Inspect agents run, so it needs this as much as `fac-agent`.
-pub const GUIDANCE: &str = "The game runs in real time and does not wait for you. Positions are map tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`, `craft` and `place --to` start a job and return at once; follow it with `fac job ID`, or pass `--wait` to block until it ends (default 60 seconds, up to 600; if the time runs out the job is still `running` and keeps going). `place`, `insert`, `take`, `rotate`, `recipe`, `research` and `launch` happen at once.";
+pub const GUIDANCE: &str = "The game runs in real time and does not wait for you. Positions are map tiles as X,Y: x grows to the east, y grows to the south. `walk`, `mine`, `craft` and `place --to` start a job and return at once; follow it with `fac job ID`, or pass `--wait` to block until it ends (default 60 seconds, up to 600; if the time runs out the job is still `running` and keeps going). `place`, `insert`, `take`, `rotate`, `recipe`, `research` and `launch` happen at once. `fac` exits non-zero when a command is refused and when the job it shows ended `failed` (a walk with no path, a mine with a full inventory); its `error` says why.\n\nEvery answer also has `hud`, what your screen always shows: `time` (the game clock), `free_slots` in your inventory, `research` (the current technology and its progress) and, when something is wrong, `warnings`: game time that passed while you gave no command, an inventory about to fill, research standing still, no power or too little on a network near you, machines in view with a warning icon. A warning is said once and again every 20 seconds while it holds; in between, `warnings_still_true` counts the ones not repeated. Read them: they are how you notice a factory that has stopped. Don't throw answers away in scripts.";
 
 #[derive(Parser)]
 #[command(name = "fac", version, about = ABOUT, long_about = format!("{ABOUT}\n\n{GUIDANCE}"))]
@@ -53,8 +53,9 @@ pub enum Command {
     /// unpowered, unplugged, short of ingredients, output full, no recipe,
     /// ...) within 32 tiles, nearest first, and how many machines it looked
     /// at: walk along a big block with it to find what holds it up. An
-    /// inserter waiting for items or room doesn't count: the machine it
-    /// waits on shows the problem.
+    /// inserter waiting for items or room doesn't count, nor a drill
+    /// waiting for room on a full belt, nor a boiler whose engines need no
+    /// more steam: the machine they wait on shows the problem.
     #[command(
         after_help = "Examples:\n  fac observe\n  fac observe --radius 24\n  fac observe --problems              # stalled machines within 32 tiles\n  fac observe --problems --radius 12\n\nFor just your items, `fac inventory` is shorter."
     )]
@@ -95,8 +96,18 @@ pub enum Command {
     /// Resource patches and water on the explored map, nearest first: ore,
     /// stone, coal, crude oil, water. Walking reveals the area around the
     /// agent. Crude oil is not mined: a pumpjack on a well pumps it into a pipe.
-    #[command(after_help = "Examples:\n  fac map")]
-    Map,
+    /// With a name, only that resource's patches, and the nearest one's shape
+    /// as `rows`: for each row of tiles its `y` and the runs of tiles that
+    /// hold it, `[from x, to x]`, as the map view draws the patch. Use it to
+    /// line drills up along an edge instead of probing tiles.
+    #[command(
+        after_help = "Examples:\n  fac map\n  fac map iron-ore       # the nearest iron patch, row by row\n  fac map water"
+    )]
+    Map {
+        /// A resource to show the shape of: iron-ore, copper-ore, coal,
+        /// stone, crude-oil, uranium-ore or water.
+        resource: Option<String>,
+    },
     /// Walk to a position along a planned route, at running speed. One walk
     /// goes at most 500 tiles. The route goes through whole tiles: you can't
     /// be routed between two buildings standing side by side. When there is
@@ -200,7 +211,17 @@ pub enum Command {
     /// on a belt lane that already carries something else, or it has
     /// nothing to take from. A belt says what it does to the belt it points
     /// into: `continues` it end on, `sideloads` onto one `lane` of it, or
-    /// `curves` it (see below).
+    /// `curves` it (see below). Placed on a slower building of the same
+    /// kind and size (assembling-machine-2 on an assembling-machine-1, a
+    /// steel furnace on a stone furnace, a faster belt on a belt), it takes
+    /// its place and keeps its recipe and contents; the old one comes back
+    /// to your inventory and the result names it in `replaced`.
+    ///
+    /// A pipe-to-ground comes up on the side --direction names and runs
+    /// underground the other way, to a partner at most 10 tiles away that
+    /// faces the opposite way. The result shows `paired_with` once the two
+    /// join, and `warnings` says so while one has no partner. Place each
+    /// end; --to does not lay them.
     ///
     /// With --to, drag a straight line of them (belts, pipes, walls, poles
     /// with --spacing) from X,Y to the --to end, as a player does while
@@ -343,11 +364,18 @@ pub enum Command {
     /// if it is full. A locked recipe's error names the technology, as
     /// `fac craft` does. If this machine can't make the recipe, the error
     /// names the crafting category (`chemistry` for plastic and sulfur,
-    /// `oil-processing` for basic and advanced oil processing). After the
-    /// recipe is set, `fac inspect` the machine: `fluid_ingredient_shortage`
-    /// means no fluid reaches an input, because a pipe is missing from that
-    /// recipe's fluid port or nothing flows through it, and `pipes_to` lists
-    /// the pipes that did join.
+    /// `oil-processing` for basic and advanced oil processing). The result
+    /// shows the machine with its `ports`: for each pipe connection whether
+    /// fluid goes `input` or `output` there, which `fluid` the recipe puts
+    /// on it, the tile a pipe has to stand on (`pipe_at`) and what is
+    /// `joined_to` it now, with the `fluid` that pipe holds; `problem` says
+    /// so when the pipe holds another fluid than the port's. The ports turn
+    /// with the machine and change with the recipe, so read them before you
+    /// lay pipes, and again after `fac rotate`. Ports of the same fluid
+    /// share one tank, so one joined port per fluid is enough.
+    /// `fluid_ingredient_shortage` means no fluid reaches an input: none of
+    /// its ports has `joined_to`, the pipe holds something else, or nothing
+    /// flows through it. `fac inspect` shows the same.
     #[command(
         after_help = "Examples:\n  fac recipe 10.5,4.5 iron-gear-wheel\n  fac recipe 0.5,0.5 basic-oil-processing   # an oil refinery\n  fac recipe 4.5,-6.5 plastic-bar           # a chemical plant\n  fac recipe 8.5,4.5 advanced-circuit       # an assembling machine\n  fac recipe 8.5,6.5 chemical-science-pack"
     )]
@@ -413,14 +441,19 @@ pub enum Command {
     /// area or its poles have no generator, a red lightning bolt when its
     /// network has too little power, a red fuel icon when it has no fuel;
     /// and in alt mode the recipe an assembler makes, the items on belts,
-    /// and where pipes and belts end or fail to join. It writes a PNG and
-    /// prints its `path`; look at it with your own image viewer or file
-    /// reading tool. The result also gives the `tick`, the `zoom`, the
-    /// `center` (where you stand) and the `area` of map tiles it covers
-    /// (`left_top`, `right_bottom`). Needs a world started with a camera;
-    /// without one it fails as `unavailable`.
+    /// and where pipes and belts end or fail to join. A thin grid of map
+    /// coordinates lies over it: a line every 10 tiles (every 5 when zoomed
+    /// in past 1.5), each crossing labelled `x,y`, so you can read off where
+    /// a thing stands and pass that to `fac inspect`. Lines run along tile
+    /// edges: a 1x1 building in the tile just right of and below the
+    /// crossing `20,-30` is at 20.5,-29.5. It writes a PNG and prints its
+    /// `path`; look at it with your own image viewer or file reading tool.
+    /// The result also gives the `tick`, the `zoom`, the `center` (where you
+    /// stand), the `area` of map tiles it covers (`left_top`,
+    /// `right_bottom`) and `grid_tiles`, the tiles between grid lines. Needs
+    /// a world started with a camera; without one it fails as `unavailable`.
     #[command(
-        after_help = "Examples:\n  fac screenshot                     # screenshot-<tick>.png in this directory\n  fac screenshot -o base.png         # replaces base.png\n  fac screenshot --zoom 0.5          # zoomed out: 120x68 tiles\n  fac screenshot --zoom 2            # zoomed in: 30x17 tiles\n\nZoom 1 shows 60x34 tiles around you. You can zoom from 0.5 (furthest) to 3\n(closest)."
+        after_help = "Examples:\n  fac screenshot                     # screenshot-<tick>.png in this directory\n  fac screenshot -o base.png         # replaces base.png\n  fac screenshot --zoom 0.5          # zoomed out: 120x68 tiles\n  fac screenshot --zoom 2            # zoomed in: 30x17 tiles\n  fac screenshot --no-grid           # the plain picture\n\nZoom 1 shows 60x34 tiles around you. You can zoom from 0.5 (furthest) to 3\n(closest)."
     )]
     Screenshot {
         /// Where to write the PNG [default: a new screenshot-<tick>.png in the
@@ -431,6 +464,9 @@ pub enum Command {
         /// default.
         #[arg(long, value_parser = parse_finite)]
         zoom: Option<f64>,
+        /// Leave the coordinate grid out.
+        #[arg(long)]
+        no_grid: bool,
     },
 }
 
@@ -468,7 +504,9 @@ pub async fn run(cli: Cli) -> ExitCode {
             };
             agent_call(&cli.socket, "inventory", params).await
         }
-        Command::Map => agent_call(&cli.socket, "map", Value::Null).await,
+        Command::Map { resource } => {
+            agent_call(&cli.socket, "map", json!({ "resource": resource })).await
+        }
         Command::Walk {
             to: (x, y),
             within,
@@ -566,7 +604,11 @@ pub async fn run(cli: Cli) -> ExitCode {
         Command::Launch { at: (x, y) } => {
             agent_call(&cli.socket, "launch", json!({ "x": x, "y": y })).await
         }
-        Command::Screenshot { output, zoom } => screenshot(&cli.socket, output, zoom).await,
+        Command::Screenshot {
+            output,
+            zoom,
+            no_grid,
+        } => screenshot(&cli.socket, output, zoom, !no_grid).await,
     }
 }
 
@@ -583,7 +625,7 @@ pub fn parse_pair(text: &str) -> Result<(f64, f64), String> {
 }
 
 /// Start a job, then with `--wait` block until it ends and print the job.
-async fn job_call(socket: &Path, method: &str, params: Value, wait: Option<f64>) -> ExitCode {
+async fn job_call(socket: &Path, method: &str, mut params: Value, wait: Option<f64>) -> ExitCode {
     let Some(timeout) = wait else {
         return agent_call(socket, method, params).await;
     };
@@ -592,6 +634,9 @@ async fn job_call(socket: &Path, method: &str, params: Value, wait: Option<f64>)
     if let Some(error) = protocol::wait_timeout_error(timeout) {
         return print_response(Ok(protocol::Response::err(1, error.code, error.message)));
     }
+    // The start's answer is printed only when the job did not start, so the
+    // mod keeps its HUD warnings for the wait's answer (protocol.md).
+    params["hud"] = json!("defer");
     let started = client::call(socket, method, params).await;
     let id = match &started {
         Ok(response) if response.ok => response.result.as_ref().and_then(|job| job["id"].as_u64()),
@@ -607,8 +652,14 @@ async fn job_call(socket: &Path, method: &str, params: Value, wait: Option<f64>)
 /// sends back: to `output`, else to a new `screenshot-<tick>.png` in the
 /// current directory. Prints the result with the file's `path` in place of
 /// the image data.
-async fn screenshot(socket: &Path, output: Option<PathBuf>, zoom: Option<f64>) -> ExitCode {
-    let response = match client::call(socket, "screen", json!({ "zoom": zoom })).await {
+async fn screenshot(
+    socket: &Path,
+    output: Option<PathBuf>,
+    zoom: Option<f64>,
+    grid: bool,
+) -> ExitCode {
+    let params = json!({ "zoom": zoom, "grid": grid });
+    let response = match client::call(socket, "screen", params).await {
         Ok(response) => response,
         failed @ Err(_) => return print_response(failed),
     };
@@ -688,10 +739,18 @@ pub async fn agent_call(socket: &Path, method: &str, params: Value) -> ExitCode 
     print_response(client::call(socket, method, params).await)
 }
 
+/// Print the answer. The exit code is a failure when the daemon refused the
+/// call, and also when the answer is a job that ended `failed` (a walk with
+/// no path, a mine with a full inventory), so `fac walk X,Y --wait && ...`
+/// stops there and a script that checks exit codes sees it.
 fn print_response(response: anyhow::Result<protocol::Response>) -> ExitCode {
     let (body, ok) = match response {
         Ok(response) => {
-            let ok = response.ok;
+            let failed_job = response
+                .result
+                .as_ref()
+                .is_some_and(|result| result["kind"].is_string() && result["state"] == "failed");
+            let ok = response.ok && !failed_job;
             (serde_json::to_value(&response), ok)
         }
         Err(err) => (

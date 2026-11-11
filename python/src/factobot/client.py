@@ -41,6 +41,8 @@ class Client:
         self._sock.connect(os.fspath(socket_path or default_socket()))
         self._reader = self._sock.makefile("r", encoding="utf-8")
         self._ids = itertools.count(1)
+        # The `hud` of the latest answer that had one (docs/protocol.md).
+        self.hud: dict[str, Any] | None = None
 
     def call(self, method: str, params: Any = None) -> Any:
         request_id = next(self._ids)
@@ -52,6 +54,8 @@ class Client:
         response = json.loads(line)
         if response.get("id") != request_id:
             raise ConnectionError(f"response id {response.get('id')} != request {request_id}")
+        if "hud" in response:
+            self.hud = response["hud"]
         if not response["ok"]:
             error = response["error"]
             raise FactobotError(error["code"], error["message"])
@@ -61,15 +65,15 @@ class Client:
         return self.call("status")
 
     def screenshot(
-        self, path: str | os.PathLike[str], *, zoom: float | None = None
+        self, path: str | os.PathLike[str], *, zoom: float | None = None, grid: bool = True
     ) -> dict[str, Any]:
         """What the agent's screen shows (`screen`), written to `path` as a PNG.
 
         Returns the result with the file's absolute `path` in place of the
-        image data, as `fac screenshot` prints it. Needs a world started with
-        a camera.
+        image data, as `fac screenshot` prints it. `grid` lays map coordinates
+        over the picture. Needs a world started with a camera.
         """
-        result = self.call("screen", {"zoom": zoom})
+        result = self.call("screen", {"zoom": zoom, "grid": grid})
         file = Path(path).absolute()
         file.write_bytes(base64.b64decode(result.pop("png_base64")))
         result["path"] = os.fspath(file)

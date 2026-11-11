@@ -35,7 +35,11 @@ pub struct Request {
     pub params: Value,
 }
 
-/// `ok` is true with `result` set, or false with `error` set.
+/// `ok` is true with `result` set, or false with `error` set. An answer to
+/// an agent method that reached the game also has `hud`, what a player's
+/// screen always shows: `time` (the game clock, h:mm:ss), `free_slots` in
+/// the inventory, `research` (`"logistics 43%"` or `"none"`) and, when there
+/// are any, `warnings`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Response {
     pub v: u32,
@@ -45,6 +49,8 @@ pub struct Response {
     pub result: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<ErrorBody>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hud: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,6 +82,7 @@ impl Response {
             ok: true,
             result: Some(result),
             error: None,
+            hud: None,
         }
     }
 
@@ -89,6 +96,13 @@ impl Response {
                 code,
                 message: message.into(),
             }),
+            hud: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_hud(mut self, hud: Option<Value>) -> Self {
+        self.hud = hud;
+        self
     }
 }

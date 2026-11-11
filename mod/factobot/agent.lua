@@ -244,19 +244,23 @@ local function stop_body(character)
   character.mining_state = { mining = false }
 end
 
--- Cancel the walk or mine job using the body, if any.
+-- Cancel the walk or mine job using the body, if any. Returns the job it
+-- stopped, as {id, kind}, for the job that takes the body to show.
 local function release_body(character, reason)
   local s = state()
   local job = s.body_job and s.jobs[s.body_job]
+  local cut
   if job and job.state == "running" then
     if job.kind == "mine" then
       job.mined = M.mined_so_far(character, job)
       job.entity = nil
     end
     finish(job, "cancelled", { error = reason })
+    cut = { id = job.id, kind = job.kind }
   end
   s.body_job = nil
   stop_body(character)
+  return cut
 end
 
 -- The queue as a list of {recipe, count}, head first.
@@ -363,6 +367,8 @@ local function describe(job)
     started_tick = job.started_tick,
     ended_tick = job.ended_tick,
     error = job.error,
+    -- The walk, mine or line this job stopped when it took the body.
+    cut_short = job.cut_short,
   }
   if job.kind == "walk" then
     view.target = job.target
@@ -465,8 +471,9 @@ local function walk(params)
       )
     )
   end
-  release_body(character, "replaced by a new walk")
+  local cut = release_body(character, "replaced by a new walk")
   local job = new_job("walk", { target = target, within = within, walked = 0 })
+  job.cut_short = cut
   state().body_job = job.id
   request_route(character, job)
   return describe(job)
@@ -1112,7 +1119,7 @@ local function mine(params)
     reject_out_of_reach(character, entity, character.reach_distance, "you can reach")
   end
 
-  release_body(character, "replaced by mining")
+  local cut = release_body(character, "replaced by mining")
   local job = new_job("mine", {
     target_name = entity.name,
     target_position = point(entity.position),
@@ -1122,6 +1129,7 @@ local function mine(params)
     items_before = item_counts(character, products_of(entity)),
     product = products_of(entity)[1],
   })
+  job.cut_short = cut
   state().body_job = job.id
   character.selected = entity
   character.mining_state = { mining = true, position = entity.position }
@@ -1869,6 +1877,83 @@ local function settled_status(entity)
   return status
 end
 
+-- What carries one fluid and has no sides of its own.
+local PIPING = { pipe = true, ["pipe-to-ground"] = true, ["storage-tank"] = true, pump = true }
+
+-- Where a machine's pipes go, as the arrows and fluid icons on it show in
+-- alt mode (decision 80): for each pipe connection, whether fluid goes
+-- `input`, `output` or both ways there (`input-output`: it passes through),
+-- the fluid the recipe puts on it, the tile its pipe goes on, and what is
+-- joined there now. Only for machines whose pipes have sides that turn with
+-- them; nil for pipes, tanks and the rest.
+local function fluid_ports(entity)
+  local type = entity.type
+  if
+    not (
+      type == "assembling-machine"
+      or type == "mining-drill"
+      or type == "boiler"
+      or type == "generator"
+    )
+  then
+    return nil
+  end
+  -- A pumpjack's box has no filter and is empty until it pumps: the fluid is
+  -- what the well under it gives.
+  local mined
+  if type == "mining-drill" then
+    local well = entity.mining_target
+    for _, product in pairs(well and well.prototype.mineable_properties.products or {}) do
+      if product.type == "fluid" then
+        mined = product.name
+      end
+    end
+  end
+  local ports = {}
+  for index = 1, entity.fluids_count do
+    local filter = entity.get_fluid_filter(index)
+    local held = entity.get_fluid(index)
+    local fluid = filter and filter.name or held and held.name or mined
+    for _, connection in pairs(entity.get_fluid_box_pipe_connections(index) or {}) do
+      local target = connection.target
+      local joined, problem
+      if target then
+        -- What the pipe there holds, when it is a pipe, tank or pump: one
+        -- fluid, which the port takes or it doesn't.
+        local holds = PIPING[target.type] and next(target.get_fluid_contents()) or nil
+        joined = { name = target.name, position = point(target.position), fluid = holds }
+        if holds and fluid and holds ~= fluid then
+          problem = string.format(
+            "the %s there holds %s, and this port is for %s",
+            target.name,
+            holds,
+            fluid
+          )
+        end
+      end
+      ports[#ports + 1] = {
+        flow = connection.flow_direction,
+        fluid = fluid,
+        pipe_at = point(connection.target_position),
+        joined_to = joined,
+        problem = problem,
+      }
+    end
+  end
+  return ports
+end
+
+-- The other end of a pipe-to-ground's underground run, or nil when no
+-- partner faces it within range.
+local function pipe_partner(entity)
+  for _, connection in pairs(entity.get_fluid_box_pipe_connections(1) or {}) do
+    if connection.connection_type == "underground" and connection.target then
+      return point(connection.target.position)
+    end
+  end
+  return nil
+end
+
 -- What an entity looks like up close: what it holds, what it is doing, what
 -- it goes through, and where its output goes. `status` stands in for the
 -- entity's own when given.
@@ -1969,6 +2054,10 @@ local function entity_view(entity, status)
       end
     end
     view.pipes_to = joined
+    view.ports = fluid_ports(entity)
+    if entity.type == "pipe-to-ground" then
+      view.paired_with = pipe_partner(entity)
+    end
   end
   return view
 end
@@ -2120,8 +2209,9 @@ end
 -- Put one building from the inventory at a snapped position in build reach,
 -- as a click does. Returns the entity and whether it already stood there,
 -- or nil, why not, and "standing" when the agent is in the way or "none"
--- when it carries none of the item.
----@return LuaEntity?, boolean?, string?, string?
+-- when it carries none of the item; last, the name of a building it took
+-- the place of.
+---@return LuaEntity?, boolean?, string?, string?, string?
 local function build(character, item_name, prototype, position, direction, belt_type, box)
   local surface = character.surface
   -- The same building already standing there, as a player sees when the
@@ -2178,12 +2268,26 @@ local function build(character, item_name, prototype, position, direction, belt_
   spec.build_check_type = nil
   spec.raise_built = true
   spec.type = belt_type
+  -- A building of the same kind and size standing there is swapped for this
+  -- one, as a player's click does (an assembler for a faster one, a stone
+  -- furnace for a steel one): it keeps its recipe and contents, and the old
+  -- building goes to the inventory. Without this the new one would be
+  -- created on top of it.
+  local replaced
+  local group = prototype.fast_replaceable_group
+  for _, old in pairs(group and surface.find_entities_filtered({ position = position }) or {}) do
+    if old.prototype.fast_replaceable_group == group and old.name ~= prototype.name then
+      replaced = old.name
+    end
+  end
+  spec.fast_replace = true
+  spec.character = character
   local entity = surface.create_entity(spec)
   if not entity then
     return nil, nil, string.format("can't place %s at %s, %s", item_name, position.x, position.y)
   end
   character.remove_item({ name = item_name, count = 1 })
-  return entity, false
+  return entity, false, nil, nil, replaced
 end
 
 -- The item named by `item` and the building it places.
@@ -2314,7 +2418,7 @@ local function place(params)
   local position = snapped(prototype, direction, position_param(params))
   local box = placed_box(prototype, position, direction)
   check_build_reach(character, item_name, position, box)
-  local entity, already, problem =
+  local entity, already, problem, _, replaced =
     build(character, item_name, prototype, position, direction, belt_type, box)
   if not entity then
     reject(problem)
@@ -2322,6 +2426,7 @@ local function place(params)
   ---@cast entity LuaEntity
   local view = with_belt_link(entity_view(entity, settled_status(entity)), entity)
   view.already_there = already or nil
+  view.replaced = replaced
   if not already then
     view.enclosed = enclosed_by(character, entity)
   end
@@ -2352,6 +2457,19 @@ local function place(params)
       "it has nothing to take from at %s, %s: no belt or building is there",
       view.picks_at.x,
       view.picks_at.y
+    )
+  end
+  -- An engine shows `no_input_fluid` until steam reaches it, whether a pole
+  -- reaches it or not; the game draws its plug icon only once it has steam.
+  if entity.type == "generator" and not entity.is_connected_to_electric_network() then
+    warnings[#warnings + 1] =
+      "no electric pole reaches it yet: until one does, the power it makes goes nowhere"
+  end
+  if entity.type == "pipe-to-ground" and not view.paired_with then
+    warnings[#warnings + 1] = string.format(
+      "its underground end joins nothing yet: its partner goes in a straight line behind it "
+        .. "(the side opposite to its direction), at most %d tiles away, facing the opposite way",
+      entity.prototype.max_underground_distance
     )
   end
   view.warnings = #warnings > 0 and warnings or nil
@@ -2419,6 +2537,15 @@ local function place_line(params)
   if prototype.type == "underground-belt" then
     reject("underground belts go one end at a time: place the entrance and the exit")
   end
+  if prototype.type == "pipe-to-ground" then
+    reject(
+      string.format(
+        "a pipe-to-ground goes one end at a time: place one, then its partner up to %d tiles "
+          .. "behind it facing the opposite way, and read `paired_with` in the answer",
+        prototype.max_underground_distance
+      )
+    )
+  end
   local from = position_param(params)
   local to = {
     x = number_param(params, "to_x", nil, -1e6, 1e6),
@@ -2474,7 +2601,7 @@ local function place_line(params)
     reject("you have no " .. item_name)
   end
 
-  release_body(character, "replaced by placing a line")
+  local cut = release_body(character, "replaced by placing a line")
   local job = new_job("place_line", {
     item = item_name,
     entity_name = prototype.name,
@@ -2490,6 +2617,7 @@ local function place_line(params)
     walked = 0,
     within = 1,
   })
+  job.cut_short = cut
   state().body_job = job.id
   if build_along(character, job) then
     -- Walk the lane on the side the body is on, to beside the last one.
@@ -3637,7 +3765,7 @@ end
 -- `observe` folds belts into runs and lists stalled machines. Its helpers
 -- are scoped here so their locals are gone before `map` and the job
 -- commands, which keeps the chunk within the 200 local limit.
-local observe
+local observe, icons_in_view
 do
   -- Left out of `observe`: what is left of trees and buildings (stumps,
   -- remnants) is scenery and blocks nothing.
@@ -3740,10 +3868,15 @@ do
   -- Statuses of a machine doing what it is there for. An inserter also
   -- waits between swings in a block that works, for the machine it takes
   -- from to finish or the one it feeds to use up what it holds; when the
-  -- block is held up, that machine shows it.
+  -- block is held up, that machine shows it. A drill waits the same way
+  -- when its belt or furnace is full, and a boiler says `full_output` when
+  -- its engines need no more steam: a full buffer, not a fault.
   local FINE = { working = true, normal = true }
-  local INSERTER_WAITING =
-    { waiting_for_source_items = true, waiting_for_space_in_destination = true }
+  local WAITING = {
+    inserter = { waiting_for_source_items = true, waiting_for_space_in_destination = true },
+    ["mining-drill"] = { waiting_for_space_in_destination = true },
+    boiler = { full_output = true },
+  }
 
   -- Only the agent's machines within the radius that aren't working, nearest
   -- first, so stalled machines in a big block aren't cut off behind the
@@ -3760,7 +3893,8 @@ do
     local stalled = {}
     for _, entity in pairs(found) do
       local status = status_name(entity)
-      if not FINE[status] and not (entity.type == "inserter" and INSERTER_WAITING[status]) then
+      local waiting = WAITING[entity.type]
+      if not FINE[status] and not (waiting and waiting[status]) then
         stalled[#stalled + 1] = {
           name = entity.name,
           type = entity.type,
@@ -3787,6 +3921,63 @@ do
       entities = shown,
       entities_not_shown = #stalled - #shown,
     }
+  end
+
+  -- Statuses the game draws a warning icon for over the machine, whatever
+  -- the player is doing: the yellow plug, the fuel icon and the red
+  -- mined-out triangle. `no_power` is the network's, which the HUD names
+  -- from its poles.
+  local ICON_STATUSES = { "not_plugged_in_electric_network", "no_fuel", "no_minable_resources" }
+
+  -- One sentence counting the agent's machines within the radius that
+  -- show such an icon, with the nearest of each kind, and a key naming the
+  -- kinds shown, so the HUD repeats it for a new kind but not a new count;
+  -- nil when none does.
+  function icons_in_view(character, radius)
+    local here = character.position
+    local found = character.surface.find_entities_filtered({
+      position = here,
+      radius = radius,
+      type = MACHINE_TYPES,
+      force = character.force,
+    })
+    local groups = {}
+    for _, entity in pairs(found) do
+      local status = status_name(entity)
+      local group = groups[status]
+      if not group then
+        group = { count = 0, nearest = math.huge }
+        groups[status] = group
+      end
+      group.count = group.count + 1
+      local away = distance(here, entity.position)
+      if away < group.nearest then
+        group.nearest = away
+        group.entity = entity
+      end
+    end
+    local parts, kinds = {}, {}
+    for _, status in ipairs(ICON_STATUSES) do
+      local group = groups[status]
+      if group then
+        kinds[#kinds + 1] = status
+        parts[#parts + 1] = string.format(
+          "%d %s (nearest: %s at %s, %s)",
+          group.count,
+          status,
+          group.entity.name,
+          group.entity.position.x,
+          group.entity.position.y
+        )
+      end
+    end
+    if #parts == 0 then
+      return nil
+    end
+    return "machines in view show a warning icon: "
+      .. table.concat(parts, "; ")
+      .. "; `fac observe --problems` lists them",
+      "icons " .. table.concat(kinds, " ")
   end
 
   function observe(params)
@@ -3915,13 +4106,51 @@ do
   end
 end
 
+-- A patch's tiles as the map view draws them: for each row its y and the
+-- runs of neighbouring tiles, {from x, to x}, top row first.
+local function patch_rows(tiles)
+  local by_y = {}
+  for _, p in ipairs(tiles) do
+    local row = by_y[p.y]
+    if not row then
+      row = {}
+      by_y[p.y] = row
+    end
+    row[#row + 1] = p.x
+  end
+  local rows = {}
+  for y, xs in pairs(by_y) do
+    table.sort(xs)
+    local runs = { { xs[1], xs[1] } }
+    for i = 2, #xs do
+      local run = runs[#runs]
+      if xs[i] - run[2] <= 1 then
+        run[2] = xs[i]
+      else
+        runs[#runs + 1] = { xs[i], xs[i] }
+      end
+    end
+    rows[#rows + 1] = { y = y, x = runs }
+  end
+  table.sort(rows, function(a, b)
+    return a.y < b.y
+  end)
+  return rows
+end
+
 -- Resource patches and water in explored chunks, grouped by touching chunks,
--- nearest first. This is what a player sees of them in the map view.
-local function map()
+-- nearest first. This is what a player sees of them in the map view. With
+-- `resource`, only that one's patches, the nearest with its shape as `rows`.
+local function map(params)
+  local wanted = params.resource
+  if wanted ~= nil and type(wanted) ~= "string" then
+    bad_params("resource must be a name")
+  end
   local character = body()
   local surface = character.surface
   local here = character.position
   local cells = {} -- name -> "x,y" -> cell
+  local wanted_tiles = {} -- chunk key -> positions of the wanted resource
 
   -- Count one tile (a resource entity, or a water tile's centre) in its chunk.
   local function add(name, key, chunk, p, amount)
@@ -3949,6 +4178,14 @@ local function map()
         max_y = -math.huge,
       }
       by_name[key] = cell
+    end
+    if name == wanted then
+      local list = wanted_tiles[key]
+      if not list then
+        list = {}
+        wanted_tiles[key] = list
+      end
+      list[#list + 1] = p
     end
     cell.tiles = cell.tiles + 1
     if amount then
@@ -3996,9 +4233,11 @@ local function map()
           max_x = -math.huge,
           max_y = -math.huge,
         }
+        local keys = {}
         local stack = { start }
         while #stack > 0 do
           local cell = table.remove(stack)
+          keys[#keys + 1] = cell.x .. "," .. cell.y
           patch.tiles = patch.tiles + cell.tiles
           if cell.amount then
             patch.amount = patch.amount + cell.amount
@@ -4032,6 +4271,7 @@ local function map()
             left_top = point({ x = patch.min_x, y = patch.min_y }),
             right_bottom = point({ x = patch.max_x, y = patch.max_y }),
           },
+          keys = name == wanted and keys or nil,
         }
       end
     end
@@ -4039,6 +4279,30 @@ local function map()
   table.sort(patches, function(a, b)
     return a.distance < b.distance
   end)
+  if wanted then
+    local found = {}
+    for _, patch in ipairs(patches) do
+      if patch.name == wanted then
+        found[#found + 1] = patch
+      end
+    end
+    if #found == 0 then
+      reject(
+        "no " .. wanted .. " on the explored map; `fac map` lists what is, and walking reveals more"
+      )
+    end
+    local tiles = {}
+    for _, key in ipairs(found[1].keys) do
+      for _, p in ipairs(wanted_tiles[key]) do
+        tiles[#tiles + 1] = p
+      end
+    end
+    found[1].rows = patch_rows(tiles)
+    for _, patch in ipairs(found) do
+      patch.keys = nil
+    end
+    patches = found
+  end
   return { position = point(here), patches = patches }
 end
 
@@ -4074,8 +4338,231 @@ local function cancel(params)
   return describe(found)
 end
 
+-- HUD ------------------------------------------------------------------------
+
+-- Remember the tick research last moved: a new technology or more progress.
+local function watch_research(s, force)
+  local current = force.current_research
+  local name = current and current.name or nil
+  local progress = current and force.research_progress or 0
+  local seen = s.research_seen
+  if not seen or seen.name ~= name or seen.progress ~= progress then
+    s.research_seen = { name = name, progress = progress, tick = game.tick }
+  end
+end -- The rest of the HUD lives in its own function, whose locals do not count -- against the chunk's limit of 200.
+(function()
+  -- How long research may stand still, or the agent stay silent, before the
+  -- HUD says so, and how few free inventory slots it warns at.
+  local RESEARCH_STALL_TICKS = 2 * 60 * 60
+  local REPEAT_TICKS = 20 * 60 -- a warning that still holds is repeated this often
+  local SILENCE_TICKS = 3 * 60 * 60
+  local FEW_FREE_SLOTS = 8
+  local HUD_RADIUS = 32 -- how far the HUD looks for poles and warning icons
+
+  -- Electric networks with poles in view that get less power than they ask
+  -- for, each as { key, text }: the key names the network and how it is
+  -- short, so a demand that moves does not make the warning new.
+  local function short_networks(character)
+    local short = {}
+    local seen = {}
+    local poles = character.surface.find_entities_filtered({
+      type = "electric-pole",
+      force = character.force,
+      position = character.position,
+      radius = HUD_RADIUS,
+    })
+    for _, pole in ipairs(poles) do
+      local id = pole.electric_network_id
+      if id and not seen[id] then
+        seen[id] = true
+        local power = network_power(pole)
+        if power and power.satisfaction and power.capacity_kw <= 0 then
+          short[#short + 1] = {
+            "no power " .. id,
+            string.format(
+              "no power on the network of the pole at %s, %s: its machines ask for %d kW and no "
+                .. "generator on it runs (its poles don't join your generators, or the boilers "
+                .. "have no fuel or water)",
+              pole.position.x,
+              pole.position.y,
+              power.demand_kw
+            ),
+          }
+        elseif power and power.satisfaction and power.satisfaction < 0.995 then
+          short[#short + 1] = {
+            "low power " .. id,
+            string.format(
+              "low power on the network of the pole at %s, %s: its machines ask for %d kW and its "
+                .. "generators give %d kW, so everything on it runs at %d%%",
+              pole.position.x,
+              pole.position.y,
+              power.demand_kw,
+              power.capacity_kw,
+              math.floor(power.satisfaction * 100)
+            ),
+          }
+        end
+      end
+    end
+    return short
+  end
+
+  -- What a player's screen always shows, sent with every answer to an agent
+  -- method (decision 75): the game clock, free inventory slots and the research
+  -- bar, plus `warnings` for what a player could not miss: game time that
+  -- passed since the last command, an inventory about to fill, research standing
+  -- still, too little power on a network in view, and the warning icons over
+  -- machines in view.
+  --
+  -- With `defer` (the start of `fac ... --wait`, whose answer is not printed)
+  -- nothing is said yet: the warnings this call would give wait in
+  -- `hud_pending`, and the next HUD, the one `--wait` prints, says them first.
+  -- The silence warning lives on that way, since this call resets its clock.
+  function M.hud(defer)
+    local s = storage.agent
+    local character = s and s.character
+    if not (character and character.valid) then
+      return nil
+    end
+    local tick = game.tick
+    -- Each warning is { key, text }. The key names the condition, not its
+    -- numbers, so a warning whose count or minutes change is still the one
+    -- already said (decision 82).
+    local warnings = {}
+
+    local silent = s.last_call_tick and tick - s.last_call_tick or 0
+    s.last_call_tick = tick
+    if silent >= SILENCE_TICKS then
+      warnings[#warnings + 1] = {
+        "silence",
+        string.format(
+          "%d minutes of game time passed since your last command: the factory ran on its own, "
+            .. "so check research, power and fuel before you carry on",
+          math.floor(silent / 3600)
+        ),
+      }
+    end
+
+    local inventory = character.get_main_inventory()
+    local free = inventory.count_empty_stacks()
+    if free <= FEW_FREE_SLOTS then
+      warnings[#warnings + 1] = {
+        "free slots",
+        string.format(
+          "only %d of %d inventory slots are free: a take that does not fit fails, so put what "
+            .. "you do not need into a chest",
+          free,
+          #inventory
+        ),
+      }
+    end
+
+    local belt = character.surface.find_entities_filtered({
+      position = character.position,
+      type = { "transport-belt", "underground-belt", "splitter" },
+      limit = 1,
+    })[1]
+    if belt then
+      warnings[#warnings + 1] = {
+        "on a belt",
+        string.format(
+          "you are standing on a %s: it carries you along, so step off before you build or reach "
+            .. "for anything",
+          belt.name
+        ),
+      }
+    end
+
+    local force = character.force
+    local current = force.current_research
+    local has_lab = character.surface.count_entities_filtered({
+      type = "lab",
+      force = force,
+      limit = 1,
+    }) > 0
+    local research = "none"
+    if current then
+      research = string.format("%s %d%%", current.name, math.floor(force.research_progress * 100))
+      local seen = s.research_seen
+      local still = seen and seen.name == current.name and tick - seen.tick or 0
+      if has_lab and still >= RESEARCH_STALL_TICKS then
+        warnings[#warnings + 1] = {
+          "research stalled",
+          string.format(
+            "research has not moved for %d minutes: the labs lack science packs or power",
+            math.floor(still / 3600)
+          ),
+        }
+      end
+    elseif has_lab then
+      warnings[#warnings + 1] = { "research idle", "no research is queued: the labs are idle" }
+    end
+
+    for _, warning in ipairs(short_networks(character)) do
+      warnings[#warnings + 1] = warning
+    end
+    local icons, icon_key = icons_in_view(character, HUD_RADIUS)
+    if icons then
+      warnings[#warnings + 1] = { icon_key, icons }
+    end
+
+    -- A warning given in the last REPEAT_TICKS is not said again while it
+    -- still holds, so a script of fifty commands reads it once, not fifty
+    -- times; `warnings_still_true` counts the ones held back.
+    local shown = s.hud_shown or {}
+    local pending = s.hud_pending or {}
+    local owed = {}
+    for _, warning in ipairs(pending) do
+      owed[warning[1]] = true
+    end
+    if defer then
+      for _, warning in ipairs(warnings) do
+        local last = shown[warning[1]]
+        if not owed[warning[1]] and not (last and tick - last < REPEAT_TICKS) then
+          pending[#pending + 1] = warning
+        end
+      end
+      s.hud_pending = pending
+      return nil
+    end
+    s.hud_pending = nil
+    local now_shown, fresh, held_back = {}, {}, 0
+    for _, warning in ipairs(pending) do
+      fresh[#fresh + 1] = warning[2]
+    end
+    for _, warning in ipairs(warnings) do
+      local key, text = warning[1], warning[2]
+      local last = shown[key]
+      if owed[key] then
+        now_shown[key] = tick -- said above, as the deferred call found it
+      elseif last and tick - last < REPEAT_TICKS then
+        now_shown[key] = last
+        held_back = held_back + 1
+      else
+        now_shown[key] = tick
+        fresh[#fresh + 1] = text
+      end
+    end
+    s.hud_shown = now_shown
+
+    local seconds = math.floor(tick / 60)
+    return {
+      time = string.format(
+        "%d:%02d:%02d",
+        math.floor(seconds / 3600),
+        math.floor(seconds / 60) % 60,
+        seconds % 60
+      ),
+      free_slots = free,
+      research = research,
+      warnings = #fresh > 0 and fresh or nil,
+      warnings_still_true = held_back > 0 and held_back or nil,
+    }
+  end
+end)()
+
 -- Every tick: steer the walk, watch the mining, count finished crafts, and
--- chart around the body.
+-- chart around the body. Every second: note whether research moved.
 function M.on_tick()
   local s = storage.agent
   local character = s and s.character
@@ -4095,6 +4582,9 @@ function M.on_tick()
   count_completed_crafts(character)
   step_crafts()
   chart_around(character)
+  if game.tick % 60 == 0 then
+    watch_research(s, character.force)
+  end
 end
 
 -- Agent methods, called with the params table (empty when the call had none).

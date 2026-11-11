@@ -710,6 +710,23 @@ def test_a_login_the_host_refreshed_meanwhile_is_kept(
     assert "kept the host's" in capsys.readouterr().err
 
 
+def test_the_agents_notes_are_kept_but_never_through_a_symlink(tmp_path: Path) -> None:
+    home, out = tmp_path / "home", tmp_path / "run"
+    (home / "work").mkdir(parents=True)
+    out.mkdir()
+    (home / "work" / "notes.md").write_text("iron trunk at y 0\n")
+    playtest._keep_notes(home, out)  # pyright: ignore[reportPrivateUsage]
+    assert (out / "notes.md").read_text() == "iron trunk at y 0\n"
+
+    # The agent owns its home: a link to a host file must not be copied out.
+    secret = tmp_path / "secret"
+    secret.write_text("host only\n")
+    (home / "work" / "notes.md").unlink()
+    (home / "work" / "notes.md").symlink_to(secret)
+    playtest._keep_notes(home, out)  # pyright: ignore[reportPrivateUsage]
+    assert (out / "notes.md").read_text() == "iron trunk at y 0\n"
+
+
 def test_timeout_zero_is_a_duration_and_a_large_count_is_too() -> None:
     # 0 is a real duration: the deadline is now, so the run stops at once.
     # It is not an uncapped run. A long run passes a large finite count.

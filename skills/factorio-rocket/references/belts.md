@@ -65,7 +65,7 @@ fac place small-electric-pole 4.5,4.5
 fac place small-electric-pole 10.5,4.5
 ```
 
-The poles at x -1.5 connect to the grid west of the block. `fac observe` then shows the run with `iron-ore` on both `lanes`. A furnace row feeding a plate belt works the same way through its output inserters, but an inserter drops onto the far lane: the row north of an eastward belt fills the right lane (layouts.md, "Electric drill, furnace, inserter, belt").
+The poles at x -1.5 connect to the grid west of the block. `fac observe` then shows the run with `iron-ore` on both `lanes`. A furnace row feeding a plate belt works the same way through its output inserters, but an inserter drops onto the far lane: the row north of an eastward belt fills the right lane (smelting.md, "Entities": the south row's output inserters onto the trunk).
 
 Only one resource may lie under a row. A drill over the edge of a patch mines both resources and drops both onto its lane; `fac place` warns `it mines iron-ore and stone here`. In the speedrun of 2026-11-04 the agent put an electric drill on stone beside the iron trunk's feed belt, for bricks, and it dropped stone onto the plate lane. Nothing at the trunk's end took stone, so the lane filled with it: 19 minutes later a circuit assembler on the trunk starved for plates, and stone still sat on the lane 40 minutes after the drill went down.
 

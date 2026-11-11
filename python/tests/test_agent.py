@@ -404,6 +404,23 @@ def test_mining_takes_real_time_within_resource_reach(world: World) -> None:
     assert world.lua("game.surfaces[1].find_entity('iron-ore', {20.5, 0.5}).amount") == 97
 
 
+def test_a_job_that_takes_the_body_names_the_one_it_stopped(world: World) -> None:
+    ore_with_agent_at(world, 1)
+    first = world.agent.call("mine", {"x": 20.5, "y": 0.5, "count": 50})
+    assert "cut_short" not in first
+
+    second = world.agent.call("mine", {"x": 20.5, "y": 0.5, "count": 50})
+    assert second["cut_short"] == {"id": first["id"], "kind": "mine"}
+    assert job(world, first["id"])["state"] == "cancelled"
+
+    walk = world.agent.call("walk", {"x": 25, "y": 0.5})
+    assert walk["cut_short"] == {"id": second["id"], "kind": "mine"}
+    # It keeps saying so when the job is read again, and a job that stopped
+    # nothing says nothing.
+    world.run_ticks(5)
+    assert job(world, walk["id"])["cut_short"] == {"id": second["id"], "kind": "mine"}
+
+
 def test_mining_out_of_reach_is_rejected(world: World) -> None:
     reach = world.agent.call("observe")["reach"]["mine"]
     ore_with_agent_at(world, reach + 0.05)
@@ -656,6 +673,26 @@ def test_the_map_shows_only_explored_chunks(world: World) -> None:
     world.lua("storage.agent.character.teleport{1960, 0}")
     world.run_ticks(1)
     assert covers_the_far_ore()
+
+
+def test_the_map_draws_a_named_patch_row_by_row(world: World) -> None:
+    # An L of stone with a one-tile gap in its bottom row, and a far patch.
+    # The map's own stone lies outside the lab, farther still.
+    for x, y in ((10, 5), (11, 5), (10, 6), (10, 7), (11, 7), (13, 7), (-50, 40)):
+        put(world, "stone", x + 0.5, y + 0.5, ", amount=100")
+
+    near, far, *rest = world.agent.call("map", {"resource": "stone"})["patches"]
+
+    assert near["tiles"] == 6
+    assert near["rows"] == [
+        {"y": 5.5, "x": [[10.5, 11.5]]},
+        {"y": 6.5, "x": [[10.5, 10.5]]},
+        {"y": 7.5, "x": [[10.5, 11.5], [13.5, 13.5]]},
+    ]
+    assert far["nearest"] == {"x": -49.5, "y": 40.5}
+    assert all(patch["name"] == "stone" and "rows" not in patch for patch in [far, *rest])
+    # Seed 1 has no oil on the map it starts with.
+    assert "no crude-oil on the explored map" in rejected(world, "map", {"resource": "crude-oil"})
 
 
 TICKS_PER_DRILLED_ORE = 240  # burner drill mining speed 0.25, iron ore mining time 1 s
@@ -2126,6 +2163,260 @@ def test_a_pole_shows_what_its_network_asks_for_and_can_give(world: World) -> No
     assert lone["power"] == {"demand_kw": 0, "capacity_kw": 0}
 
 
+def hud_after(world: World, method: str = "inventory", params: Any = None) -> dict[str, Any]:
+    """The HUD of a fresh call, with the silence since the last one and the
+    warnings already given forgotten."""
+    world.lua("storage.agent.last_call_tick = game.tick storage.agent.hud_shown = nil")
+    world.agent.call(method, params)
+    assert world.agent.hud is not None
+    return world.agent.hud
+
+
+def test_every_answer_shows_the_clock_free_slots_and_research(world: World) -> None:
+    give(world, "iron-plate", 150)
+    hud = hud_after(world)
+    seconds = world.tick() // 60
+    assert hud == {
+        "time": f"{seconds // 3600}:{seconds // 60 % 60:02}:{seconds % 60:02}",
+        "free_slots": 78,
+        "research": "none",
+    }
+    # A rejected call shows it too.
+    world.agent.hud = None
+    with pytest.raises(FactobotError):
+        world.agent.call("take", {"x": 3.5, "y": 0.5})
+    assert world.agent.hud == hud
+
+
+def test_the_hud_warns_when_the_inventory_is_about_to_fill(world: World) -> None:
+    give(world, "wood", 100 * 71)
+    assert "warnings" not in hud_after(world)
+    give(world, "coal", 1)
+    (warning,) = hud_after(world)["warnings"]
+    assert warning.startswith("only 8 of 80 inventory slots are free")
+
+    # Said once, it is held back while it stays true, for 20 s of game time.
+    world.lua("storage.agent.last_call_tick = game.tick")
+    world.agent.call("inventory")
+    assert world.agent.hud is not None
+    assert "warnings" not in world.agent.hud
+    assert world.agent.hud["warnings_still_true"] == 1
+    world.run_ticks(20 * 60)
+    world.agent.call("inventory")
+    assert world.agent.hud["warnings"] == [warning]
+    assert "warnings_still_true" not in world.agent.hud
+
+
+def test_the_hud_says_when_the_agent_stands_on_a_belt(world: World) -> None:
+    put(world, "transport-belt", 3.5, 0.5, ", direction=defines.direction.east")
+    assert "warnings" not in hud_after(world)
+    world.lua("storage.agent.character.teleport{3.5, 0.5}")
+    (warning,) = hud_after(world)["warnings"]
+    assert warning.startswith("you are standing on a transport-belt: it carries you along")
+
+
+def test_place_says_when_no_pole_reaches_a_steam_engine(world: World) -> None:
+    give(world, "steam-engine", 2)
+    put(world, "small-electric-pole", 8.5, 0.5)
+
+    far = world.agent.call("place", {"item": "steam-engine", "x": 3.5, "y": -6.5})
+    near = world.agent.call("place", {"item": "steam-engine", "x": 8.5, "y": 4.5})
+
+    assert far["warnings"] == [
+        "no electric pole reaches it yet: until one does, the power it makes goes nowhere"
+    ]
+    assert "warnings" not in near
+
+
+def test_the_hud_says_how_long_the_agent_was_silent(world: World) -> None:
+    # The lab is paused, so the last command's tick is moved back instead.
+    world.lua("storage.agent.last_call_tick = game.tick - (3 * 3600 - 1)")
+    world.agent.call("inventory")
+    assert world.agent.hud is not None and "warnings" not in world.agent.hud
+    world.lua("storage.agent.last_call_tick = game.tick - 4.5 * 3600")
+    world.agent.call("inventory")
+    assert world.agent.hud is not None
+    (warning,) = world.agent.hud["warnings"]
+    assert warning.startswith("4 minutes of game time passed since your last command")
+
+
+def test_the_hud_warns_when_research_stands_still(world: World) -> None:
+    world.lua(
+        "local f = game.forces.player "
+        "f.technologies['automation-science-pack'].researched = true "
+        "f.add_research('automation')"
+    )
+    world.run_ticks(60)
+    world.lua("storage.agent.research_seen.tick = game.tick - 3 * 3600")
+    # No lab yet: nothing a player would call stalled.
+    hud = hud_after(world)
+    assert hud["research"] == "automation 0%"
+    assert "warnings" not in hud
+
+    # A lab anywhere, here out of view so its plug icon stays out of the HUD.
+    put(world, "lab", 45.5, 0.5)
+    (warning,) = hud_after(world)["warnings"]
+    assert warning.startswith("research has not moved for 3 minutes")
+
+    # Progress counts as moving, and an empty queue with a lab is said.
+    world.lua("game.forces.player.research_progress = 0.5")
+    world.run_ticks(60)
+    hud = hud_after(world)
+    assert hud["research"] == "automation 50%"
+    assert "warnings" not in hud
+    world.lua("game.forces.player.research_queue = {}")
+    assert hud_after(world)["warnings"] == ["no research is queued: the labs are idle"]
+
+
+def test_the_hud_warns_of_low_power_on_a_network_in_view(world: World) -> None:
+    # The 60 kW panel and the hungry assembler of the test above, 40 tiles off.
+    put(world, "solar-panel", 40.5, -6.5)
+    put(world, "small-electric-pole", 42.5, -4.5)
+    put(world, "assembling-machine-1", 44.5, -2.5)
+    world.lua(
+        "local m = game.surfaces[1].find_entity('assembling-machine-1', {44.5, -2.5}) "
+        "m.set_recipe('iron-gear-wheel') m.insert{name = 'iron-plate', count = 100}"
+    )
+    world.lua("game.surfaces[1].always_day = true")
+    try:
+        world.run_ticks(120)
+        far = hud_after(world)
+        world.lua("storage.agent.character.teleport{20, 0}")
+        (warning,) = hud_after(world)["warnings"]
+    finally:
+        world.lua("game.surfaces[1].always_day = false")
+
+    assert "warnings" not in far
+    assert warning.startswith("low power on the network of the pole at 42.5, -4.5")
+    assert "generators give 60 kW" in warning
+
+    # At night the panel gives nothing: the network has no running generator.
+    world.lua("game.surfaces[1].daytime = 0.5")
+    world.run_ticks(120)
+    night = hud_after(world)["warnings"]
+    assert any(
+        w.startswith("no power on the network of the pole at 42.5, -4.5: its machines ask for")
+        for w in night
+    )
+    assert not any(w.startswith("low power") for w in night)
+
+
+def test_the_hud_counts_the_warning_icons_in_view(world: World) -> None:
+    # Two inserters no pole reaches and a burner drill on ore with no fuel.
+    put(world, "inserter", 8.5, 0.5)
+    put(world, "inserter", 5.5, 0.5)
+    for x in (9.5, 10.5):
+        for y in (5.5, 6.5):
+            put(world, "iron-ore", x, y, ", amount=100")
+    put(world, "burner-mining-drill", 10, 6)
+
+    assert hud_after(world)["warnings"] == [
+        "machines in view show a warning icon: 2 not_plugged_in_electric_network "
+        "(nearest: inserter at 5.5, 0.5); 1 no_fuel (nearest: burner-mining-drill at 10, 6); "
+        "`fac observe --problems` lists them"
+    ]
+    world.lua("storage.agent.character.teleport{60, 0}")
+    assert "warnings" not in hud_after(world)
+
+
+def test_a_machine_shows_which_pipe_is_which(world: World) -> None:
+    # A chemical plant making sulfur, facing east: water goes in at its
+    # north-east port and petroleum at its south-east one. One pipe is laid.
+    world.lua(
+        "game.forces.player.technologies['sulfur-processing'].researched = true "
+        "local s = game.surfaces[1] "
+        "local plant = s.create_entity{name = 'chemical-plant', position = {10.5, 0.5}, "
+        "direction = defines.direction.east, force = 'player'} "
+        "plant.set_recipe('sulfur') "
+        "s.create_entity{name = 'pipe', position = {12.5, -0.5}, force = 'player'}"
+    )
+
+    east = world.agent.call("inspect", {"x": 10.5, "y": 0.5})["ports"]
+    assert east == [
+        {
+            "flow": "input",
+            "fluid": "water",
+            "pipe_at": {"x": 12.5, "y": -0.5},
+            "joined_to": {"name": "pipe", "position": {"x": 12.5, "y": -0.5}},
+        },
+        {"flow": "input", "fluid": "petroleum-gas", "pipe_at": {"x": 12.5, "y": 1.5}},
+    ]
+
+    # Petroleum in the pipe on the water port: joined, and wrong.
+    world.lua(
+        "game.surfaces[1].find_entity('pipe', {12.5, -0.5})"
+        ".insert_fluid{name = 'petroleum-gas', amount = 50}"
+    )
+    wrong = world.agent.call("inspect", {"x": 10.5, "y": 0.5})["ports"][0]
+    assert wrong["joined_to"]["fluid"] == "petroleum-gas"
+    assert wrong["problem"] == "the pipe there holds petroleum-gas, and this port is for water"
+
+    # Turned a quarter turn, the ports turn with it and the pipe is on none.
+    world.lua("storage.agent.character.teleport{6, 0}")
+    world.agent.call("rotate", {"x": 10.5, "y": 0.5})
+    south = world.agent.call("inspect", {"x": 10.5, "y": 0.5})["ports"]
+    assert south == [
+        {"flow": "input", "fluid": "water", "pipe_at": {"x": 11.5, "y": 2.5}},
+        {"flow": "input", "fluid": "petroleum-gas", "pipe_at": {"x": 9.5, "y": 2.5}},
+    ]
+    # A pipe has no sides.
+    assert "ports" not in world.agent.call("inspect", {"x": 12.5, "y": -0.5})
+
+
+def test_a_pipe_to_ground_says_whether_it_has_a_partner(world: World) -> None:
+    give(world, "pipe-to-ground", 4)
+    # Both facing the same way, as a dragged line would lay them: no pair.
+    first = world.agent.call(
+        "place", {"item": "pipe-to-ground", "x": 3.5, "y": 5.5, "direction": "west"}
+    )
+    same = world.agent.call(
+        "place", {"item": "pipe-to-ground", "x": 8.5, "y": 5.5, "direction": "west"}
+    )
+    for piece in (first, same):
+        assert "paired_with" not in piece
+        (warning,) = piece["warnings"]
+        assert warning.startswith("its underground end joins nothing yet")
+        assert "at most 10 tiles away, facing the opposite way" in warning
+
+    world.agent.call("rotate", {"x": 8.5, "y": 5.5})
+    world.agent.call("rotate", {"x": 8.5, "y": 5.5})
+    assert world.agent.call("inspect", {"x": 8.5, "y": 5.5})["paired_with"] == {"x": 3.5, "y": 5.5}
+    assert world.agent.call("inspect", {"x": 3.5, "y": 5.5})["paired_with"] == {"x": 8.5, "y": 5.5}
+
+    line = {"item": "pipe-to-ground", "x": 3.5, "y": 7.5, "to_x": 8.5, "to_y": 7.5}
+    assert "a pipe-to-ground goes one end at a time" in rejected(world, "place_line", line)
+
+
+def test_placing_a_faster_machine_on_a_slower_one_swaps_them(world: World) -> None:
+    world.lua("game.forces.player.technologies['automation-2'].researched = true")
+    put(world, "assembling-machine-1", 5.5, 0.5)
+    world.lua(
+        "local m = game.surfaces[1].find_entity('assembling-machine-1', {5.5, 0.5}) "
+        "m.set_recipe('iron-gear-wheel') m.insert{name = 'iron-plate', count = 7}"
+    )
+    give(world, "assembling-machine-2", 1)
+
+    placed = world.agent.call("place", {"item": "assembling-machine-2", "x": 5.5, "y": 0.5})
+
+    assert placed["replaced"] == "assembling-machine-1"
+    assert placed["recipe"] == "iron-gear-wheel"
+    standing = world.lua(
+        "(function() local found = {} "
+        "for _, e in pairs(game.surfaces[1].find_entities_filtered{position = {5.5, 0.5}}) do "
+        "found[#found + 1] = e.name end return found end)()"
+    )
+    assert standing == ["assembling-machine-2"]
+    held = world.agent.call(
+        "inventory", {"items": ["assembling-machine-1", "assembling-machine-2", "iron-plate"]}
+    )
+    assert [i["count"] for i in held["inventory"]] == [1, 0, 0]
+    kept = world.lua(
+        "game.surfaces[1].find_entity('assembling-machine-2', {5.5, 0.5})"
+        ".get_item_count('iron-plate')"
+    )
+    assert kept == 7
+
+
 def test_a_machine_no_generator_reaches_shows_it_is_unplugged(world: World) -> None:
     # The assembler east of the pole is in its supply area; the one west of
     # it is 0.3 tiles outside, as the speedrun test's inserter was.
@@ -2679,6 +2970,56 @@ def test_cli_wait_returns_the_finished_job(world: World) -> None:
     assert json.loads(ran.stdout)["result"]["state"] == "done"
     assert refused.returncode != 0
     assert json.loads(refused.stdout)["error"]["code"] == "rejected"
+
+
+def test_cli_exits_nonzero_when_a_waited_job_fails(world: World) -> None:
+    # Walled in: the walk has no path, so a script's `&&` must stop here.
+    for d in range(-3, 4):
+        for x, y in ((d, -3), (d, 3), (-3, d), (3, d)):
+            put(world, "stone-wall", x + 0.5, y + 0.5)
+    env = {**os.environ, "FACTOBOT_SOCKET": os.fspath(world.agent_socket)}
+    world.lua("game.tick_paused = false")
+    try:
+        ran = subprocess.run(
+            [os.environ["FACTOBOT_FAC"], "walk", "20,0", "--wait", "30"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    finally:
+        world.pause()
+
+    answer = json.loads(ran.stdout)
+    assert answer["ok"] is True
+    assert answer["result"]["state"] == "failed"
+    assert ran.returncode != 0
+
+
+def test_a_waited_job_says_the_warnings_of_the_call_that_started_it(world: World) -> None:
+    # 4 free slots, and the last command 5 game minutes back: the start of
+    # the walk is the one call that sees the silence, and resets it.
+    give(world, "wood", 100 * 76)
+    world.lua("storage.agent.last_call_tick = game.tick - 5 * 3600 storage.agent.hud_shown = nil")
+    env = {**os.environ, "FACTOBOT_SOCKET": os.fspath(world.agent_socket)}
+    world.lua("game.tick_paused = false")
+    try:
+        ran = subprocess.run(
+            [os.environ["FACTOBOT_FAC"], "walk", "10,0", "--wait", "30"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    finally:
+        world.pause()
+
+    answer = json.loads(ran.stdout)
+    assert answer["result"]["state"] == "done"
+    silence, slots = answer["hud"]["warnings"]
+    assert silence.startswith("5 minutes of game time passed since your last command")
+    assert slots.startswith("only 4 of 80 inventory slots are free")
+    assert "warnings_still_true" not in answer["hud"]
 
 
 def test_cli_refuses_a_long_wait_before_crafting(world: World) -> None:
