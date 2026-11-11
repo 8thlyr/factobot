@@ -1,5 +1,7 @@
 # factobot
 
+Home repo: clone `8thlyr/jc-skills` to `~/repos/jc-skills` and read its `AGENTS.md` for global rules, host notes, and the map of JC's other repos. This file is factobot-only.
+
 A Factorio benchmark for AI agents, built for public release: agents play through the `fac` CLI in real time, under the limits a human player has. `docs/decisions.md` is the source of truth for design; read it before changing behavior, and record any new decision there with its reason.
 
 ## Layout and commands
