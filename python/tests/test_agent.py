@@ -2261,6 +2261,16 @@ def test_the_hud_warns_of_low_power_on_a_network_in_view(world: World) -> None:
     assert warning.startswith("low power on the network of the pole at 42.5, -4.5")
     assert "generators give 60 kW" in warning
 
+    # At night the panel gives nothing: the network has no running generator.
+    world.lua("game.surfaces[1].daytime = 0.5")
+    world.run_ticks(120)
+    night = hud_after(world)["warnings"]
+    assert any(
+        w.startswith("no power on the network of the pole at 42.5, -4.5: its machines ask for")
+        for w in night
+    )
+    assert not any(w.startswith("low power") for w in night)
+
 
 def test_the_hud_counts_the_warning_icons_in_view(world: World) -> None:
     # Two inserters no pole reaches and a burner drill on ore with no fuel.

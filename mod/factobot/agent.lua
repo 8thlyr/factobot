@@ -4286,7 +4286,16 @@ do
       if id and not seen[id] then
         seen[id] = true
         local power = network_power(pole)
-        if power and power.satisfaction and power.satisfaction < 0.995 then
+        if power and power.satisfaction and power.capacity_kw <= 0 then
+          short[#short + 1] = string.format(
+            "no power on the network of the pole at %s, %s: its machines ask for %d kW and no "
+              .. "generator on it runs (its poles don't join your generators, or the boilers "
+              .. "have no fuel or water)",
+            pole.position.x,
+            pole.position.y,
+            power.demand_kw
+          )
+        elseif power and power.satisfaction and power.satisfaction < 0.995 then
           short[#short + 1] = string.format(
             "low power on the network of the pole at %s, %s: its machines ask for %d kW and its "
               .. "generators give %d kW, so everything on it runs at %d%%",
