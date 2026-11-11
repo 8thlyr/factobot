@@ -784,13 +784,26 @@ fn print_response(response: anyhow::Result<protocol::Response>) -> ExitCode {
     }
 }
 
+/// Default agent socket: `$XDG_RUNTIME_DIR/factobot/fac.sock`, or
+/// `$TMPDIR/factobot-$USER/factobot/fac.sock` when that variable is unset.
+///
+/// An empty or relative `XDG_RUNTIME_DIR` is treated as unset. The XDG Base
+/// Directory Specification 0.8 (8 May 2021) says every path in these variables
+/// must be absolute, and that a relative path is invalid and ignored. An empty
+/// value is not absolute, so it is ignored too.
+/// <https://specifications.freedesktop.org/basedir-spec/latest/>
 pub fn default_socket() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map_or_else(
-            || std::env::temp_dir().join(format!("factobot-{}", whoami())),
-            PathBuf::from,
-        )
-        .join("factobot/fac.sock")
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+    socket_from_runtime_dir(runtime_dir.as_deref().map(Path::new))
+}
+
+fn socket_from_runtime_dir(runtime_dir: Option<&Path>) -> PathBuf {
+    let base = match runtime_dir {
+        Some(dir) if dir.is_absolute() => dir.to_path_buf(),
+        // Unset, empty, or relative.
+        _ => std::env::temp_dir().join(format!("factobot-{}", whoami())),
+    };
+    base.join("factobot/fac.sock")
 }
 
 fn whoami() -> String {
@@ -799,9 +812,11 @@ fn whoami() -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use clap::CommandFactory;
 
-    use super::*;
+    use super::{socket_from_runtime_dir, whoami, *};
 
     #[test]
     fn long_help_holds_the_guidance() {
@@ -889,6 +904,35 @@ mod tests {
             about("insert").contains("petroleum-gas"),
             "{}",
             about("insert")
+        );
+    }
+
+    fn temp_socket() -> PathBuf {
+        std::env::temp_dir()
+            .join(format!("factobot-{}", whoami()))
+            .join("factobot/fac.sock")
+    }
+
+    #[test]
+    fn empty_or_relative_runtime_dir_uses_the_temp_dir() {
+        let fallback = temp_socket();
+        for runtime_dir in [
+            None,
+            Some(Path::new("")),
+            Some(Path::new("run")),
+            Some(Path::new("./run")),
+        ] {
+            let socket = socket_from_runtime_dir(runtime_dir);
+            assert_eq!(socket, fallback, "runtime dir {runtime_dir:?}");
+            assert!(socket.is_absolute(), "{}", socket.display());
+        }
+    }
+
+    #[test]
+    fn absolute_runtime_dir_is_used() {
+        assert_eq!(
+            socket_from_runtime_dir(Some(Path::new("/run/user/1000"))),
+            PathBuf::from("/run/user/1000/factobot/fac.sock")
         );
     }
 }
