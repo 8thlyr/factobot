@@ -4413,7 +4413,12 @@ end -- The rest of the HUD lives in its own function, whose locals do not count 
   -- passed since the last command, an inventory about to fill, research standing
   -- still, too little power on a network in view, and the warning icons over
   -- machines in view.
-  function M.hud()
+  --
+  -- With `defer` (the start of `fac ... --wait`, whose answer is not printed)
+  -- nothing is said yet: the warnings this call would give wait in
+  -- `hud_pending`, and the next HUD, the one `--wait` prints, says them first.
+  -- The silence warning lives on that way, since this call resets its clock.
+  function M.hud(defer)
     local s = storage.agent
     local character = s and s.character
     if not (character and character.valid) then
@@ -4505,11 +4510,32 @@ end -- The rest of the HUD lives in its own function, whose locals do not count 
     -- still holds, so a script of fifty commands reads it once, not fifty
     -- times; `warnings_still_true` counts the ones held back.
     local shown = s.hud_shown or {}
+    local pending = s.hud_pending or {}
+    local owed = {}
+    for _, warning in ipairs(pending) do
+      owed[warning[1]] = true
+    end
+    if defer then
+      for _, warning in ipairs(warnings) do
+        local last = shown[warning[1]]
+        if not owed[warning[1]] and not (last and tick - last < REPEAT_TICKS) then
+          pending[#pending + 1] = warning
+        end
+      end
+      s.hud_pending = pending
+      return nil
+    end
+    s.hud_pending = nil
     local now_shown, fresh, held_back = {}, {}, 0
+    for _, warning in ipairs(pending) do
+      fresh[#fresh + 1] = warning[2]
+    end
     for _, warning in ipairs(warnings) do
       local key, text = warning[1], warning[2]
       local last = shown[key]
-      if last and tick - last < REPEAT_TICKS then
+      if owed[key] then
+        now_shown[key] = tick -- said above, as the deferred call found it
+      elseif last and tick - last < REPEAT_TICKS then
         now_shown[key] = last
         held_back = held_back + 1
       else

@@ -342,9 +342,22 @@ commands.add_command("factobot", "factobot daemon interface (RCON only)", functi
     params = decoded
   end
 
+  -- `fac ... --wait` starts its job with hud = "defer" and polls it with
+  -- hud = "skip", so only the answer it prints says the warnings (protocol.md).
+  local hud_mode = params.hud
+  if hud_mode ~= nil and hud_mode ~= "defer" and hud_mode ~= "skip" then
+    reply({ ok = false, code = "bad_request", error = 'hud must be "defer" or "skip"' })
+    return
+  end
+  params.hud = nil
+
   local ok, result = pcall(method, params)
-  -- Agent methods carry the HUD, whether they worked or not.
-  local hud = agent.methods[name] and agent.hud() or nil
+  -- Agent methods carry the HUD, whether they worked or not. A start that
+  -- failed is printed as it is, so it does not defer.
+  local hud = nil
+  if agent.methods[name] and hud_mode ~= "skip" then
+    hud = agent.hud(ok and hud_mode == "defer")
+  end
   if ok then
     reply({ ok = true, result = result, hud = hud })
   elseif type(result) == "table" then

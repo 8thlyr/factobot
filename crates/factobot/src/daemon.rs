@@ -852,16 +852,21 @@ async fn wait_for_job(state: &State, params: &Value) -> (Outcome, Option<Value>)
         return ((Err(err), None), None);
     }
     let deadline = Instant::now() + Duration::from_secs_f64(timeout);
+    // The polls leave the HUD alone: each HUD marks its warnings as said, and
+    // no poll's answer is shown (protocol.md).
+    let poll = json!({ "id": id, "hud": "skip" });
     loop {
-        let ((job, tick), hud) = call_mod_with_hud(state, "job", &json!({ "id": id })).await;
+        let ((job, _), _) = call_mod_with_hud(state, "job", &poll).await;
         match job {
-            Ok(job) if job["state"] != "running" || Instant::now() >= deadline => {
-                return ((Ok(empty_tables_as_lists(job)), tick), hud);
+            Ok(job) if job["state"] == "running" && Instant::now() < deadline => {
+                tokio::time::sleep(WAIT_POLL).await;
             }
-            Ok(_) => tokio::time::sleep(WAIT_POLL).await,
-            Err(err) => return ((Err(err), tick), hud),
+            _ => break,
         }
     }
+    // One ordinary look ends the wait, so its answer carries the HUD.
+    let ((job, tick), hud) = call_mod_with_hud(state, "job", &json!({ "id": id })).await;
+    ((job.map(empty_tables_as_lists), tick), hud)
 }
 
 /// Lua has one table type, so the mod's JSON writes an empty list as `{}`.

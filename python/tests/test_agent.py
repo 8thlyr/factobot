@@ -2996,6 +2996,32 @@ def test_cli_exits_nonzero_when_a_waited_job_fails(world: World) -> None:
     assert ran.returncode != 0
 
 
+def test_a_waited_job_says_the_warnings_of_the_call_that_started_it(world: World) -> None:
+    # 4 free slots, and the last command 5 game minutes back: the start of
+    # the walk is the one call that sees the silence, and resets it.
+    give(world, "wood", 100 * 76)
+    world.lua("storage.agent.last_call_tick = game.tick - 5 * 3600 storage.agent.hud_shown = nil")
+    env = {**os.environ, "FACTOBOT_SOCKET": os.fspath(world.agent_socket)}
+    world.lua("game.tick_paused = false")
+    try:
+        ran = subprocess.run(
+            [os.environ["FACTOBOT_FAC"], "walk", "10,0", "--wait", "30"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    finally:
+        world.pause()
+
+    answer = json.loads(ran.stdout)
+    assert answer["result"]["state"] == "done"
+    silence, slots = answer["hud"]["warnings"]
+    assert silence.startswith("5 minutes of game time passed since your last command")
+    assert slots.startswith("only 4 of 80 inventory slots are free")
+    assert "warnings_still_true" not in answer["hud"]
+
+
 def test_cli_refuses_a_long_wait_before_crafting(world: World) -> None:
     give(world, "iron-plate", 2)
     env = {**os.environ, "FACTOBOT_SOCKET": os.fspath(world.agent_socket)}

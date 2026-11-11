@@ -625,7 +625,7 @@ pub fn parse_pair(text: &str) -> Result<(f64, f64), String> {
 }
 
 /// Start a job, then with `--wait` block until it ends and print the job.
-async fn job_call(socket: &Path, method: &str, params: Value, wait: Option<f64>) -> ExitCode {
+async fn job_call(socket: &Path, method: &str, mut params: Value, wait: Option<f64>) -> ExitCode {
     let Some(timeout) = wait else {
         return agent_call(socket, method, params).await;
     };
@@ -634,6 +634,9 @@ async fn job_call(socket: &Path, method: &str, params: Value, wait: Option<f64>)
     if let Some(error) = protocol::wait_timeout_error(timeout) {
         return print_response(Ok(protocol::Response::err(1, error.code, error.message)));
     }
+    // The start's answer is printed only when the job did not start, so the
+    // mod keeps its HUD warnings for the wait's answer (protocol.md).
+    params["hud"] = json!("defer");
     let started = client::call(socket, method, params).await;
     let id = match &started {
         Ok(response) if response.ok => response.result.as_ref().and_then(|job| job["id"].as_u64()),
