@@ -22,7 +22,7 @@ Choose one site for everything that is not mining or oil. Good sites:
 
 ## The shape
 
-Two plate trunks run side by side from the smelters, downstream, 6 tiles apart: the iron trunk and the copper trunk. The strip between them takes 3x3 machines, each with an inserter from the iron trunk on one side and an inserter from the copper trunk on the other, so a machine there never needs a belt of its own for plates. Labs stand in a chain on the outer side of the iron trunk and take packs over it through long-handed inserters. references/layouts.md has every block with its offsets; the drawing shows trunks running east, so mirror or turn it to suit your site and keep it that way for the whole base.
+Two plate trunks run side by side from the smelters, downstream, 6 tiles apart: the iron trunk and the copper trunk. The strip between them takes 3x3 machines, each with an inserter from the iron trunk on one side and an inserter from the copper trunk on the other, so a machine there never needs a belt of its own for plates. Labs stand in a chain on the outer side of the iron trunk and take red packs over it through long-handed inserters. This is the science block (science.md): its anchor is an iron trunk tile, the copper trunk runs at dy 6, the strip at dy 1 to 5, the labs north of the iron trunk to dy -17, and the mall east of the science. references/layouts.md lists every tested block with its anchor and orientation; the blocks were tested with trunks running east, so turn the whole base to suit your site and keep it that way.
 
 ```
  upstream (ore side)                                             downstream: keep free
@@ -42,10 +42,10 @@ Two plate trunks run side by side from the smelters, downstream, 6 tiles apart: 
 
 What goes where, in the order you build it:
 
-1. **Smelting, upstream.** Furnace columns fed by an ore belt with coal on its other lane, plates out onto the trunks (layouts.md). Smelt at the base end of the ore belt, not on the patch, so that when a patch runs low you bring the next patch's ore to the same furnaces.
-2. **Red and green, first on the trunks**, with the lab chain beside them.
-3. **The mall**: assemblers that fill chests with gears, circuits, inserters, belts and pipes for you to build with.
-4. **Steel**, then **blue**, **purple** and **yellow**, each farther downstream, each taking plates from the trunks and its other inputs from a feeder belt in the corridor, each sending its packs back along the corridor on a belt to lab one.
+1. **Smelting, upstream.** One smelting column per plate (smelting.md): ore on one lane, coal on the other, 7.5 plates/s onto its trunk at A + (x, 5.5). That trunk is the science block's trunk: lay it on east to the science anchor (iron) or to the line 6 tiles south of it (copper). Two columns cannot stand 6 tiles apart, so put the copper column farther upstream or beside, and turn its trunk onto the copper line before the science block. The ore belt can run any length from the drill row, so the furnaces stay at the base end when you move the drills to the next patch. Coal: the power block's coal belt runs east from the boilers (power.md, P + (x, +2)) and ends at the smelting column's feeder, arriving from the south at A + (-1.5, 2.5). It feeds one column; how to split it for the second column and the oil site is untested, so give those their own coal drills onto a belt or try a splitter and check both lanes.
+2. **Red and green, first on the trunks**, with the lab chain beside them (science.md).
+3. **The mall**, downstream (east) of the science, inside the science block: an upstream mall takes the science's iron first.
+4. **Steel**, then **blue**, **purple** and **yellow**, each farther downstream, each taking plates from the trunks and its other inputs from a feeder belt in the corridor, each sending its packs back on a belt to lab 1, arriving from the north at the science block's west end (belt A: blue and purple, belt B: yellow; science.md, "10. Pack entry at lab 1").
 5. **The silo** at the downstream end or beside the corridor, with its three ingredients arriving on belts.
 
 Oil is processed at the oil field or at water near it, because fluids need pipes and refineries need water. What leaves the oil site is solid and rides a belt: plastic and sulfur first, later solid fuel or rocket fuel. Machines that need a fluid as an ingredient (sulfuric acid for batteries and processing units, lubricant for electric engines) go where that fluid is, at the oil site, or get the fluid by pipe; decide which when you plan the block, and write it down.
@@ -60,11 +60,11 @@ Oil is processed at the oil field or at water near it, because fluids need pipes
 
 ## Supply and demand
 
-A transport belt carries 15 items/s, 7.5 on each lane. One ore lane feeds 24 stone furnaces or 12 steel furnaces (7.5 plates/s). Rough plate needs, from references/production.md:
+A transport belt carries 15 items/s, 7.5 on each lane. One ore lane feeds 24 stone furnaces or 12 steel furnaces (7.5 plates/s), from 15 electric drills (smelting.md). Rough plate needs, from references/production.md:
 
 | Stage running | Iron plates/s | Copper plates/s |
 |---|---|---|
-| Red and green at 0.3/s each | 2.3 | 0.8 |
+| Science block, AM2: red 0.3/s, green 0.5/s (science.md) | 3.4 (plan 5.1 with the mall) | 1.1 |
 | plus blue at 0.25/s | 5.3 | 2.6 |
 | plus purple at 0.25/s | 18 | 7.4 |
 | plus yellow at 0.25/s | 27 | 20 |

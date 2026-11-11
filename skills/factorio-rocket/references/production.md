@@ -20,7 +20,7 @@ Read this when you size a build or need a recipe. Numbers are Factorio 2.1.24 ba
 | Refinery | 1 | 420 kW | |
 | Chemical plant | 1 | 210 kW | |
 | Rocket silo | 1 | | 100 rocket parts, 4 module slots |
-| Inserter / long / fast | 0.86 / 1.25 / 2.5 items/s | | burner inserter 0.79/s |
+| Inserter / long / fast | 0.83 to 0.88 / about 1.2 / 2.5 items/s (measured) | | burner inserter about 0.8/s (49 coal/min) |
 | Belt / fast belt | 15 / 30 items/s | | 7.5 per lane on yellow |
 
 Character: hand-mining 2 s per ore (1 s after the steel axe), crafting speed 1, 80 slots, reach 10, running 8.9 tiles/s. The character can't craft engine units, anything with a fluid ingredient (processing units, electric engines, rocket fuel, concrete) or smelt.
@@ -89,7 +89,7 @@ Size each stage before you build it, and count again before a long technology de
 
 | Stage | Target | Machines | Drills | Oil | Labs | Power |
 |---|---|---|---|---|---|---|
-| Red and green | 0.3/s each | about 12 AM1 (3 red, 4 green, 1 gear, 1 cable, 1 circuit, 1 inserter, 1 belt), 10 stone furnaces | 6 to 10 | none | 9 (8 after `research-speed-1`) | 1 boiler, 2 engines to start; 2 boilers, 4 engines at full size (load about 2 MW) |
+| Red and green | 0.3 red, 0.5 green/s | the science block (science.md): 20 AM1, 6 of them AM2 later for 0.3 red and 0.5 green/s; one smelting column per plate (smelting.md): 24 stone furnaces each, iron 3.4 to 5.1 plates/s, copper 1.1 or more | 15 per column | none | 16 | science up to 2.7 MW plus 1.55 MW per smelting column: 4 boilers, 8 engines (power.md) |
 | Blue | red and green 0.5/s, blue 0.25/s | 22 (4 blue, 4 engine, 3 advanced circuit, 3 red, 4 green, cable), 18 furnaces (2 for steel), 1 to 2 chemical plants | about 21 iron and copper | 2 refineries, pumpjacks for 40 crude/s | 16 | 4 boilers, 8 engines |
 | Purple and yellow | all five at 0.25/s | 59 in total, 99 furnaces in total, 6 chemical plants in total | about 107 in total | 3 refineries, 5 to 6 pumpjacks at 100% | 16 to 24 | 13 boilers, 25 engines |
 | Rocket parts | 100 parts over about 1.8 h | +18 (3 LDS, 3 rocket fuel, 2 processing unit), +26 furnaces, +3 chemical plants (solid fuel) | +32 | +1.4 refineries, +3 pumpjacks at 100% | | +4 boilers, +8 engines |
@@ -115,9 +115,9 @@ Delivery, not mining, limits every stage. In a test run the first hour placed 68
 
 ## Power
 
-- Boiler at full load burns 0.45 coal/s; one stack lasts 111 s. Boilers get their coal from a belt through burner inserters (layouts.md, "Steam power"), never from your hands past the first lab.
+- Boiler at full load burns 0.45 coal/s; one stack lasts 111 s. Boilers get their coal from a belt through burner inserters (power.md), never from your hands past the first lab.
 - The whole run burns about 58k coal in boilers and 20k in furnaces.
-- Coal per minute: a stone or steel furnace 1.35, a burner drill 2.25, a boiler up to 27. An electric drill on coal makes 30, enough for 22 stone furnaces or one boiler, so 80 stone furnaces need 4 electric coal drills of their own besides the boilers' drills.
+- Coal per minute: a stone or steel furnace 1.35, a burner drill 2.25, a boiler up to 27. An electric drill on coal makes 30, enough for 22 stone furnaces; boilers need 1.5 coal drills each (3 per 2, power.md), and 80 stone furnaces 4 electric coal drills more.
 - Load: an electric drill draws 90 kW, an AM1 75 kW, an AM2 150 kW, a lab 60 kW, an inserter about 13 kW. 70 electric drills alone are 6.3 MW, three and a half boilers. Add boilers and engines before the load gets there; a brown-out slows every machine at once.
 - Solar is never worth building: about 44 placements per MW against about 2 for steam.
 

@@ -1,6 +1,6 @@
 # Oil to launch
 
-Read this when you start the oil phase, and again before blue, purple, yellow and the silo. Recipes and ratios are in production.md, fluid ports and the tested oil site in layouts.md, where each block goes in base-plan.md.
+Read this when you start the oil phase, and again before blue, purple, yellow and the silo. Recipes and ratios are in production.md, fluid ports and the tested oil site in oil.md, where each block goes in base-plan.md.
 
 The second half of the game is where the test runs came apart, and never because a recipe was unknown. They fed plastic, sulfur, coal and packs by hand, and each of those ran dry while the agent was busy. Everything below is built so that it runs without you: plan each block's inputs and outputs as belts and pipes before you place its first machine, and write them into `notes.md`.
 
@@ -9,14 +9,14 @@ The second half of the game is where the test runs came apart, and never because
 `oil-processing` is a trigger technology: it finishes only when a powered pumpjack extracts crude. Until `fac research oil-processing --show` says researched, nothing that needs it can be queued.
 
 1. Find the oil: `fac map` lists `crude-oil` once you have walked near it. If none shows, walk out in the directions the map has not explored yet, 300 to 500 tiles at a time. `fac inspect` on a well shows its amount; a 100% well gives 10 crude/s.
-2. Choose the oil site: at the field if water is near, else at the nearest water on the way to the base, with the crude piped there underground (layouts.md, "Long pipes"). Refineries need water for advanced processing and the sulfur plant needs it from the start.
-3. Power reaches the field on poles from the base grid: big poles once `electric-energy-distribution-1` is researched (30 tiles apart, one `fac place big-electric-pole X1,Y1 --to X2,Y2 --spacing 30` per straight run), with small or medium poles at each pumpjack, since a big pole supplies only 2 tiles around itself. Check `power` on a pole before and after: a basic site with five pumpjacks, two refineries and two chemical plants draws about 1.3 MW, most of a boiler.
+2. Choose the oil site: at the field if water is near, else at the nearest water on the way to the base, with the crude piped there underground (oil.md, "Long pipes: pipe-to-ground"; a pipe segment may span at most 320 tiles, so put a powered pump at least every 300). Refineries need water for advanced processing and the sulfur plant needs it from the start.
+3. Power reaches the field on poles from the base grid: big poles once `electric-energy-distribution-1` is researched (30 tiles apart, one `fac place big-electric-pole X1,Y1 --to X2,Y2 --spacing 30` per straight run), with small or medium poles at each pumpjack, since a big pole supplies only 2 tiles around itself. Check `power` on a pole before and after: the tested basic site (4 pumpjacks, 2 refineries, 2 chemical plants) draws 976 kW and the advanced site 1,572 kW (oil.md, "6. Rates, extending, limits and failure").
 4. Hard check, standing within 32 tiles of a pumpjack: `fac inspect` shows `working` and `crude-oil` in `fluids`. `not_plugged_in_electric_network` is the pole line; `no_power` is the grid. When it passes, `oil-processing` is researched: queue Q4.
-5. Build the tested basic site (layouts.md, "Oil site"): refineries on `basic-oil-processing`, a plastic plant and a sulfur plant, both dropping onto one belt, plastic on one lane and sulfur on the other, and lay that belt to the base. Coal for the plastic plant comes on a belt lane, not from a chest you fill.
+5. Build the tested basic site (oil.md, "4. Build order", "Basic site"; it makes 42 to 46 plastic and 42 to 44 sulfur a minute) and lay its output belt to the base. Coal for the plastic plant comes on a belt lane, not from a chest you fill.
 6. Every fluid product needs a sink, or the refinery stops at `full_output`. With basic processing the sinks are the plastic and sulfur plants; a storage tank on the petroleum line buys time when their belt backs up.
 7. Before you leave the site: `fac observe --problems` shows nothing, `fac stats plastic-bar sulfur` shows both made in the last minute, and a screenshot shows both on the belt. At the base: both arrive.
 
-When `advanced-oil-processing` is researched (Q6, with `lubricant`), change the site as layouts.md's advanced site shows: water to the refineries, cracking for the heavy and light oil nothing else takes, a tank per fluid. Check every plant's consumers before you change its recipe: build a new plant for a new product instead of switching the only plant that makes an old one.
+When `advanced-oil-processing` is researched (Q6, with `lubricant`), change the site as oil.md's "Advanced site, as a change" shows: sinks first, the refinery recipes last. Check every plant's consumers before you change its recipe: build a new plant for a new product instead of switching the only plant that makes an old one.
 
 ## Blue (chemical science)
 
@@ -25,7 +25,7 @@ Two packs per craft from 2 engines, 3 advanced circuits and 1 sulfur, 24 s. One 
 - Engines (1 steel, 1 gear, 2 pipes, 10 s) are made only in assemblers: steel from the steel column, gears and pipes from assemblers on the iron trunk.
 - Advanced circuits need plastic, circuits and cable: plastic from the oil site's belt, circuits and cable made beside them from the trunks.
 - Sulfur comes on the same belt as the plastic, on the other lane.
-- Packs leave on a belt to lab one's entry (layouts.md, "Labs").
+- Packs leave on a belt to lab one's entry (science.md, "10. Pack entry at lab 1": blue on belt A's left lane).
 
 Start building once `chemical-science-pack` is queued and plastic and sulfur arrive at the base. Exit check: all blue assemblers `working`, `fac stats chemical-science-pack` steady over 10 minutes, blue in the last lab of the chain.
 
@@ -45,7 +45,7 @@ Queue a purple technology as soon as the first purple pack reaches a lab. Purple
 Three packs per craft from 3 low density structures, 2 processing units and 1 flying robot frame, 21 s. Research needs 1,000 yellow packs: build 3 yellow assemblers.
 
 - Low density structure: 2 steel, 20 copper, 5 plastic, 15 s. Copper-hungry: check the copper trunk can carry it.
-- Processing unit: 20 circuits, 2 advanced circuits, 5 sulfuric acid, 10 s, assembling machine 2 only. Acid is a fluid: make processing units where the acid is, or pipe acid to them (layouts.md).
+- Processing unit: 20 circuits, 2 advanced circuits, 5 sulfuric acid, 10 s, assembling machine 2 only. Acid is a fluid: make processing units where the acid is, or pipe acid to them (oil.md: the battery block and "7. Not tested" for processing units).
 - Flying robot frame: 1 electric engine, 2 batteries, 1 steel, 3 circuits. Electric engines need lubricant (a fluid, from heavy oil), batteries need acid. Make electric engines and batteries at the oil site and belt them to the base.
 
 The same lines, made bigger, feed the rocket. Size them for it now.

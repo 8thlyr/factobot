@@ -183,6 +183,10 @@ QUICK_FAILURE_LIMIT = 2
 # leaves the others intact.
 AUTOSAVE_SLOTS = 3
 
+
+# The file in its working directory an agent keeps its own notes in, by the
+# rocket task's prompt. The run directory keeps a copy (decision 85).
+NOTES_FILE = "notes.md"
 TICKS_PER_MINUTE = 3600
 
 # `fac ... --wait` blocks for up to 600 s, so a harness's shell must not cut it
@@ -378,6 +382,7 @@ def run_playtest(
     listen: str | None = None,
     until: str | None = None,
     save: Path | None = None,
+    notes: str | None = None,
     max_resumes: int = DEFAULT_MAX_RESUMES,
     autosave_minutes: float | None = None,
     stop: threading.Event | None = None,
@@ -387,7 +392,10 @@ def run_playtest(
     With `until`, an agent that quits before the milestone is resumed up to
     `max_resumes` times. `autosave_minutes` saves the world that often (wall
     time) while the agent plays. Setting `stop` (from a signal handler) ends
-    the run as the timeout does, with no resume after it.
+    the run as the timeout does, with no resume after it. `notes` starts the
+    agent with that text as `notes.md` in its working directory; the file it
+    leaves there is copied to the run directory at every autosave and when
+    the run ends.
     """
     if not Path(sandbox.BWRAP).exists():
         raise SystemExit(f"playtests run agents in bubblewrap; install it ({sandbox.BWRAP})")
@@ -403,6 +411,8 @@ def run_playtest(
     home = state / "home"
     (home / "work").mkdir(parents=True)
     home.chmod(0o700)
+    if notes is not None:
+        (home / "work" / NOTES_FILE).write_text(notes)
     prompt = PREAMBLE + task
     try:
         if command:
@@ -445,6 +455,7 @@ def run_playtest(
         summary["skills"] = [skill.name for skill in skills]
         (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     finally:
+        _keep_notes(home, out_dir)
         shutil.rmtree(state, ignore_errors=True)
     return summary
 
@@ -523,7 +534,11 @@ def _run(
                     )
             progress = _Progress(world, start)
             milestones = start
-            autosaver = _Autosaver(world, autosave_minutes) if autosave_minutes else None
+            autosaver = (
+                _Autosaver(world, autosave_minutes, state / "home", out_dir)
+                if autosave_minutes
+                else None
+            )
             command = harness.command
             # --timeout limits the agent's own run, so world boot and setup don't count.
             deadline = time.monotonic() + timeout
@@ -784,8 +799,10 @@ class _Autosaver:
     from one with `--save`.
     """
 
-    def __init__(self, world: World, minutes: float) -> None:
+    def __init__(self, world: World, minutes: float, home: Path, out_dir: Path) -> None:
         self.world = world
+        self.home = home
+        self.out_dir = out_dir
         self.interval = minutes * 60
         self.due = time.monotonic() + self.interval
         self.saves: list[dict[str, Any]] = []
@@ -802,6 +819,8 @@ class _Autosaver:
         path = self.directory / f"{name}.zip"
         self.saves.append({"path": os.fspath(path), "tick": tick})
         print(f"autosave at tick {tick}: {path}", file=sys.stderr, flush=True)
+        # The agent's notes describe this save's world: keep the two together.
+        _keep_notes(self.home, self.out_dir)
 
     def latest(self) -> list[dict[str, Any]]:
         """The saves still on disk, oldest first."""
@@ -941,6 +960,13 @@ def _return_refreshed_login(host_file: Path, given: dict[str, Any], home: Path) 
     staged = host_file.with_name(host_file.name + ".factobot")
     _write_private(staged, host)
     os.replace(staged, host_file)
+
+
+def _keep_notes(home: Path, out_dir: Path) -> None:
+    """Copy the agent's notes, if it keeps any, from its home to the run directory."""
+    text = _read_without_symlinks(home, "work", NOTES_FILE)
+    if text is not None and out_dir.is_dir():
+        (out_dir / NOTES_FILE).write_text(text)
 
 
 def _read_without_symlinks(root: Path, *parts: str, limit: int = 1 << 20) -> str | None:
@@ -1154,6 +1180,13 @@ def main(argv: list[str] | None = None) -> int:
         "world/save.zip a finished run leaves behind or one of its autosaves",
     )
     parser.add_argument(
+        "--notes",
+        type=Path,
+        metavar="FILE",
+        help="put a copy of this file in the agent's working directory as notes.md, e.g. the "
+        "notes.md an earlier run left in its run directory, when continuing from its --save",
+    )
+    parser.add_argument(
         "--autosave-minutes",
         type=float,
         metavar="N",
@@ -1201,6 +1234,7 @@ def main(argv: list[str] | None = None) -> int:
         listen=args.listen,
         until=args.until,
         save=args.save,
+        notes=args.notes.read_text() if args.notes else None,
         max_resumes=args.max_resumes,
         autosave_minutes=args.autosave_minutes,
         stop=stop,
