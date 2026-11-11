@@ -513,6 +513,17 @@ def run_playtest(
     leaves there is copied to the run directory at every autosave and when
     the run ends.
     """
+    # The daemon loads an existing world/save.zip and then ignores --seed and
+    # --save, and it appends to world/calls.jsonl. A reused directory would
+    # play the earlier world while the summary recorded this run's seed.
+    # Continue from that save in a new directory.
+    world_dir = out_dir / "world"
+    save = world_dir / "save.zip"
+    if save.is_file() or (world_dir / "calls.jsonl").is_file():
+        raise SystemExit(
+            f"{out_dir} holds an earlier run's world. "
+            f"Continue it with --save {save} --out <new directory>"
+        )
     if not Path(sandbox.BWRAP).exists():
         raise SystemExit(f"playtests run agents in bubblewrap; install it ({sandbox.BWRAP})")
     for tool in (sandbox.SLIRP4NETNS, sandbox.NSENTER, sandbox.IP):
@@ -1403,9 +1414,11 @@ def main(argv: list[str] | None = None) -> int:
     # cleanup short. A second Ctrl-C interrupts the runner at once.
     stop = threading.Event()
     _set_on_signals(stop, (signal.SIGTERM, signal.SIGHUP, signal.SIGINT))
-    out = (
-        args.out or Path("target/playtests") / f"{args.task.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
-    )
+    # The stamp has one-second resolution, so two runs of one task started in
+    # the same second would share a directory and the second would load the
+    # first's world. The suffix keeps those directories apart.
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    out = args.out or (Path("target/playtests") / f"{args.task.stem}-{stamp}-{os.urandom(4).hex()}")
     setup_file = args.task.with_suffix(".lua")
     summary = run_playtest(
         args.task.read_text(),
