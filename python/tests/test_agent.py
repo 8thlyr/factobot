@@ -2147,8 +2147,9 @@ def test_a_pole_shows_what_its_network_asks_for_and_can_give(world: World) -> No
 
 
 def hud_after(world: World, method: str = "inventory", params: Any = None) -> dict[str, Any]:
-    """The HUD of a fresh call, with the silence since the last one forgotten."""
-    world.lua("storage.agent.last_call_tick = game.tick")
+    """The HUD of a fresh call, with the silence since the last one and the
+    warnings already given forgotten."""
+    world.lua("storage.agent.last_call_tick = game.tick storage.agent.hud_shown = nil")
     world.agent.call(method, params)
     assert world.agent.hud is not None
     return world.agent.hud
@@ -2176,6 +2177,17 @@ def test_the_hud_warns_when_the_inventory_is_about_to_fill(world: World) -> None
     give(world, "coal", 1)
     (warning,) = hud_after(world)["warnings"]
     assert warning.startswith("only 8 of 80 inventory slots are free")
+
+    # Said once, it is held back while it stays true, for 20 s of game time.
+    world.lua("storage.agent.last_call_tick = game.tick")
+    world.agent.call("inventory")
+    assert world.agent.hud is not None
+    assert "warnings" not in world.agent.hud
+    assert world.agent.hud["warnings_still_true"] == 1
+    world.run_ticks(20 * 60)
+    world.agent.call("inventory")
+    assert world.agent.hud["warnings"] == [warning]
+    assert "warnings_still_true" not in world.agent.hud
 
 
 def test_the_hud_says_when_the_agent_stands_on_a_belt(world: World) -> None:

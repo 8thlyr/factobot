@@ -56,6 +56,7 @@ An answer to an agent method that reached the game also carries `hud`, on succes
 | `free_slots` | Empty slots in the agent's main inventory. |
 | `research` | The current technology and its progress, or `none`. |
 | `warnings` | Left out when there are none. One sentence each: 3 minutes or more of game time passed since the agent's previous command; 8 or fewer inventory slots are free; the body stands on a transport belt, underground belt or splitter, which carries it along; the current research has not moved for 2 minutes or more, or nothing is queued, while the agent has a lab; an electric network with a pole within 32 tiles of the body gets less power than its machines ask for; machines within 32 tiles show a warning icon (`not_plugged_in_electric_network`, `no_fuel`, `no_minable_resources`), counted per status with the nearest of each. |
+| `warnings_still_true` | Left out when zero. How many warnings hold now but are not in `warnings` because the same sentence was given in the last 20 seconds of game time (decision 82). |
 
 `status` and `screen` carry no `hud`. A `wait` carries the one from its last look at the job.
 

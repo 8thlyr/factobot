@@ -4259,14 +4259,12 @@ local function watch_research(s, force)
   if not seen or seen.name ~= name or seen.progress ~= progress then
     s.research_seen = { name = name, progress = progress, tick = game.tick }
   end
-end
-
--- The rest of the HUD is scoped here, which keeps the chunk within the 200
--- local limit.
-do
+end -- The rest of the HUD lives in its own function, whose locals do not count -- against the chunk's limit of 200.
+(function()
   -- How long research may stand still, or the agent stay silent, before the
   -- HUD says so, and how few free inventory slots it warns at.
   local RESEARCH_STALL_TICKS = 2 * 60 * 60
+  local REPEAT_TICKS = 20 * 60 -- a warning that still holds is repeated this often
   local SILENCE_TICKS = 3 * 60 * 60
   local FEW_FREE_SLOTS = 8
   local HUD_RADIUS = 32 -- how far the HUD looks for poles and warning icons
@@ -4387,6 +4385,23 @@ do
     end
     warnings[#warnings + 1] = icons_in_view(character, HUD_RADIUS)
 
+    -- A warning given in the last REPEAT_TICKS is not said again while it
+    -- still holds, so a script of fifty commands reads it once, not fifty
+    -- times; `warnings_still_true` counts the ones held back.
+    local shown = s.hud_shown or {}
+    local now_shown, fresh, held_back = {}, {}, 0
+    for _, warning in ipairs(warnings) do
+      local last = shown[warning]
+      if last and tick - last < REPEAT_TICKS then
+        now_shown[warning] = last
+        held_back = held_back + 1
+      else
+        now_shown[warning] = tick
+        fresh[#fresh + 1] = warning
+      end
+    end
+    s.hud_shown = now_shown
+
     local seconds = math.floor(tick / 60)
     return {
       time = string.format(
@@ -4397,10 +4412,11 @@ do
       ),
       free_slots = free,
       research = research,
-      warnings = #warnings > 0 and warnings or nil,
+      warnings = #fresh > 0 and fresh or nil,
+      warnings_still_true = held_back > 0 and held_back or nil,
     }
   end
-end
+end)()
 
 -- Every tick: steer the walk, watch the mining, count finished crafts, and
 -- chart around the body. Every second: note whether research moved.
