@@ -40,7 +40,7 @@ Observe the game; never infer its state from your own code. `docs/development.md
 - Tests catch behavior a caller would notice. The live suite drives the real game; mocks of the game prove nothing.
 - Secrets live in `.env.local` (gitignored). Name the key, never print its value.
 - Docs and PR text: plain sentences, no em dashes.
-- PRs target `main` and merge with merge commits. File them with `--label needs-review` and turn on auto-merge (`gh pr merge N --merge --auto`): a ruleset requires the CI check and the review loop's `review-gate`, and GitHub merges once both are green. The loop reviews every new head of a PR with auto-merge on, including your own later pushes, and merges `main` in when the PR conflicts, so there is nothing to relabel. To wait for the merge, run this loop. It ends when the PR merges or closes, or when a required check fails, since auto-merge never merges a PR with a red required check. A failed `gh` call (network, auth, rate limit) is retried rather than read as an end state:
+- PRs target `main` and merge with merge commits. File them and turn on auto-merge (`gh pr merge N --merge --auto`): a ruleset requires the `Lint and test` check, and GitHub merges once it is green. factobot is not in the anvil review loop: JC took it out on 2026-11-11 because every run spends Claude usage, so no `review-gate` status is coming and nothing reviews your PR. Leave `.github/review-loop.toml` in place; turning the loop back on is one line in `~/.config/prgate/repos.toml`, and the `needs-review` label on Dependabot PRs is kept for that. To wait for the merge, run this loop. It ends when the PR merges or closes, or when a required check fails, since auto-merge never merges a PR with a red required check. A failed `gh` call (network, auth, rate limit) is retried rather than read as an end state:
 
   ```sh
   while :; do
@@ -51,7 +51,7 @@ Observe the game; never infer its state from your own code. `docs/development.md
   done
   ```
 
-  Then `gh pr view N --json state` says MERGED or CLOSED, or OPEN when a required check failed; `gh pr checks N --required` names it. Do not wait with `gh pr checks N --required --watch`: a required check that has not reported on the new head yet is missing rather than pending, so the watch can end, or fail with "no required checks reported", before `review-gate` reports. Do not substitute the babysit-pr skill's `pr-wait N --until merged` either: it reports a failed required check as an event and keeps waiting, so it never stops on the red check that blocks auto-merge.
+  Then `gh pr view N --json state` says MERGED or CLOSED, or OPEN when a required check failed; `gh pr checks N --required` names it. Do not wait with `gh pr checks N --required --watch`: a required check that has not reported on the new head yet is missing rather than pending, so the watch can end, or fail with "no required checks reported", before the check reports. Do not substitute the babysit-pr skill's `pr-wait N --until merged` either: it reports a failed required check as an event and keeps waiting, so it never stops on the red check that blocks auto-merge.
 
 ## Reference code
 
