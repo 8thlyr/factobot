@@ -109,7 +109,11 @@ enum Command {
         client_dir: PathBuf,
     },
     /// Harness debug tools on the dev socket. Agents do not get this socket.
-    #[command(hide = true, subcommand)]
+    #[command(
+        hide = true,
+        subcommand,
+        after_help = "Examples:\n  fac dev lua game.tick\n  fac dev reload\n  fac dev snapshot /tmp/before-build.zip\n  fac dev hash\n  fac dev milestones\n  fac dev screenshot"
+    )]
     Dev(DevCommand),
 }
 
