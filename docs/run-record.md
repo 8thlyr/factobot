@@ -1,6 +1,6 @@
 # Playtest run record
 
-`python -m factobot.playtest` writes one directory, named with `--out` (by default `target/playtests/<task>-<timestamp>`). `summary.json` in that directory is the record of what ran. The runner writes it to a temporary file in the directory and moves it into place, so a signal during the write does not leave a truncated file.
+`python -m factobot.playtest` writes one directory, named with `--out` (by default `target/playtests/<task>-<timestamp>-<random>`, where `<random>` is 8 hex digits so two runs started in the same second get different directories). A directory that already holds a world (`world/save.zip` or `world/calls.jsonl`) is refused. `summary.json` in that directory is the record of what ran. The runner writes it to a temporary file in the directory and moves it into place, so a signal during the write does not leave a truncated file.
 
 `schema` is `1`. This document describes that shape.
 
@@ -63,6 +63,7 @@ Times are UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ`. `started_at` is taken when the run
 | `milestone_tick` | integer | there was no goal, the goal was not reached, or the world was not read |
 | `resumes` | array | never. Empty when the agent was not resumed. Each entry has `exit_code` (integer), `tick` (integer) and `wall_seconds` (number) |
 | `agent_failed` | string | the agent did not fail to start several times in a row. Otherwise the last line it wrote |
+| `error` | string | the world did not fail under a running agent. Otherwise the exception's type and message, from a world that failed after it first answered and with no stop signal. The ticks and packs are then from the last poll that worked |
 | `research` | array | never. Empty when none was recorded. Each entry has `name` (string) and `tick` (integer) |
 | `lab_use_by_minute` | array | never. Empty when none was recorded. Each entry has `tick` (integer) and `used_by_labs` (object of pack name to count) |
 | `autosaves` | array | never. Empty when autosave is off or none are still on disk. Each entry has `path` (string) and `tick` (integer). Oldest first |

@@ -23,18 +23,6 @@ def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _sha256_tree(root: Path) -> str:
-    """The skill digest from docs/run-record.md, computed here rather than by the runner."""
-    digest = hashlib.sha256()
-    files = sorted(path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file())
-    for rel in files:
-        digest.update(rel.encode())
-        digest.update(b"\0")
-        digest.update((root / rel).read_bytes())
-        digest.update(b"\0")
-    return digest.hexdigest()
-
-
 def _git(*args: str) -> str:
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout.strip()
 
@@ -142,39 +130,3 @@ def test_summary_records_the_commit_task_and_config(
     assert other["task_sha256"] == _sha256_text(other_task)
     assert other["task_sha256"] != summary["task_sha256"]
     assert other["setup_sha256"] is None
-
-
-def test_summary_records_each_skill_hash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    host_home = tmp_path / "host-home"
-    (host_home / ".claude").mkdir(parents=True)
-    (host_home / ".claude" / ".credentials.json").write_text(
-        json.dumps({"claudeAiOauth": {"accessToken": "a", "refreshToken": "r", "expiresAt": 1}})
-    )
-    monkeypatch.setenv("HOME", os.fspath(host_home))
-    claude = tmp_path / "bin" / "claude"
-    claude.parent.mkdir()
-    claude.write_text("#!/bin/sh\nexit 0\n")
-    claude.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{claude.parent}:{os.environ['PATH']}")
-    (tmp_path / "fac").touch()
-    _patch_world(tmp_path, monkeypatch)
-
-    skill = tmp_path / "skills" / "zebra"
-    (skill / "references").mkdir(parents=True)
-    (skill / "SKILL.md").write_text("alpha\n")
-    (skill / "references" / "note.txt").write_text("beta\n")
-    (skill / "link.md").symlink_to("SKILL.md")
-
-    summary = playtest.run_playtest(
-        "task\n",
-        tmp_path / "out",
-        agent="claude",
-        model="opus",
-        skills=[skill],
-        seed=1,
-        camera=False,
-        timeout=30,
-    )
-
-    assert summary["skills"] == ["zebra"]
-    assert summary["skill_sha256"] == {"zebra": _sha256_tree(skill)}

@@ -445,16 +445,15 @@ def _git_state() -> dict[str, Any] | None:
     return {"commit": sha, "dirty": bool((status.stdout or "").strip())}
 
 
-def _world_versions(world: Any) -> tuple[str | None, str | None, int | float | None]:
+def _world_versions(world: World) -> tuple[str | None, str | None, int | float | None]:
     """Factorio version, factobot mod version and `game.speed`.
 
     Nulls when the world does not answer with `script.active_mods` and
-    `game.speed`. Stand-in worlds in the tests return the research table from
-    `lua`, or reject every query except that one.
+    `game.speed`.
     """
     try:
         facts = world.lua("{mods = script.active_mods, speed = game.speed}")
-    except (AssertionError, AttributeError, FactobotError, OSError, TypeError):
+    except (FactobotError, OSError):
         return None, None, None
     if not isinstance(facts, dict):
         return None, None, None
@@ -1348,7 +1347,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--out",
         type=Path,
-        help="output directory [default: target/playtests/<task>-<timestamp>]. "
+        help="output directory [default: target/playtests/<task>-<timestamp>-<random>]. "
         "docs/run-record.md describes summary.json",
     )
     parser.add_argument(
