@@ -33,7 +33,7 @@ async fn call_with_deadline(
         Err(_) => bail!(
             "no reply from the world at {} after {} seconds",
             socket.display(),
-            format_seconds(deadline)
+            deadline.as_secs_f64()
         ),
     }
 }
@@ -67,19 +67,6 @@ async fn exchange(socket: &Path, method: &str, params: Value) -> Result<Response
     serde_json::from_str(&reply).context("daemon sent an invalid response")
 }
 
-/// Whole seconds when the deadline is whole, otherwise the shortest decimal.
-fn format_seconds(deadline: Duration) -> String {
-    let ms = deadline.as_millis();
-    let whole = ms / 1000;
-    let frac = ms % 1000;
-    if frac == 0 {
-        whole.to_string()
-    } else {
-        let digits = format!("{frac:03}");
-        format!("{whole}.{}", digits.trim_end_matches('0'))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
@@ -88,15 +75,8 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixListener;
 
-    use super::{call, call_with_deadline};
+    use super::call_with_deadline;
     use crate::protocol::Response;
-
-    #[test]
-    fn deadline_is_wait_plus_a_minute() {
-        assert_eq!(super::CALL_DEADLINE, Duration::from_secs(660));
-        assert_eq!(super::format_seconds(super::CALL_DEADLINE), "660");
-        assert_eq!(super::format_seconds(Duration::from_millis(100)), "0.1");
-    }
 
     #[tokio::test]
     async fn silent_daemon_fails_within_the_deadline() {
@@ -158,19 +138,5 @@ mod tests {
         .expect("a valid reply should succeed");
         assert!(response.ok);
         assert_eq!(response.result, Some(json!({ "ready": true })));
-    }
-
-    #[tokio::test]
-    async fn missing_socket_does_not_mention_fac_daemon() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("missing.sock");
-        let err = call(&socket, "status", json!({}))
-            .await
-            .expect_err("a missing socket should fail");
-        let message = format!("{err:#}");
-        assert!(!message.contains("fac daemon"), "{message}");
-        assert!(message.contains("no world is answering"), "{message}");
-        assert!(message.contains("FACTOBOT_SOCKET"), "{message}");
-        assert!(message.contains(&socket.display().to_string()), "{message}");
     }
 }

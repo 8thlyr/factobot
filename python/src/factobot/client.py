@@ -29,7 +29,10 @@ def default_socket() -> Path:
     """Same resolution as `fac --socket`: FACTOBOT_SOCKET, then the runtime dir."""
     if explicit := os.environ.get("FACTOBOT_SOCKET"):
         return Path(explicit)
-    if runtime := os.environ.get("XDG_RUNTIME_DIR"):
+    # Like `fac`, an empty or relative XDG_RUNTIME_DIR counts as unset: the XDG
+    # Base Directory Specification says a relative path there is invalid.
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    if Path(runtime).is_absolute():
         base = Path(runtime)
     else:
         base = Path(tempfile.gettempdir()) / f"factobot-{os.environ.get('USER', 'user')}"

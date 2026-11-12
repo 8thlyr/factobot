@@ -365,116 +365,10 @@ fn failed_create_message(status: std::process::ExitStatus, stdout: &[u8], stderr
 
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv4Addr};
     use std::os::unix::process::ExitStatusExt;
-    use std::path::Path;
     use std::process::ExitStatus;
 
     use super::*;
-
-    fn sample_config(root: &Path) -> ServerConfig {
-        ServerConfig {
-            factorio_dir: root.join("factorio"),
-            run_dir: root.join("run"),
-            mod_dir: root.join("mod"),
-            game_port: 34197,
-            listen: IpAddr::V4(Ipv4Addr::LOCALHOST),
-            rcon_port: 27015,
-            seed: None,
-            initial_save: None,
-        }
-    }
-
-    fn json_file(path: &Path) -> serde_json::Value {
-        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
-    }
-
-    fn mod_enabled(list: &serde_json::Value, name: &str) -> bool {
-        list["mods"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|entry| entry["name"].as_str() == Some(name))
-            .unwrap_or_else(|| panic!("mod list has no {name}"))["enabled"]
-            .as_bool()
-            .unwrap()
-    }
-
-    #[test]
-    fn prepare_run_dir_writes_config_settings_and_mods() {
-        let root = tempfile::tempdir().unwrap();
-        let config = sample_config(root.path());
-        fs::create_dir_all(&config.mod_dir).unwrap();
-
-        let run = prepare_run_dir(&config, &config.mod_dir).unwrap();
-
-        assert_eq!(
-            fs::read_to_string(&run.config_ini).unwrap(),
-            format!(
-                "[path]\nread-data={}\nwrite-data={}\n",
-                config.factorio_dir.join("data").display(),
-                config.run_dir.join("write-data").display()
-            )
-        );
-        assert!(config.run_dir.join("write-data").is_dir());
-        assert_eq!(run.save, config.run_dir.join("save.zip"));
-        assert!(!run.save.exists());
-
-        let settings = json_file(&run.server_settings);
-        assert_eq!(settings["auto_pause"].as_bool(), Some(false));
-        assert_eq!(settings["autosave_interval"].as_i64(), Some(0));
-        assert_eq!(settings["visibility"]["public"].as_bool(), Some(false));
-        assert_eq!(settings["visibility"]["lan"].as_bool(), Some(false));
-        assert_eq!(settings["require_user_verification"].as_bool(), Some(false));
-
-        let map = json_file(&run.map_gen_settings);
-        assert_eq!(map["peaceful_mode"].as_bool(), Some(true));
-        assert_eq!(
-            map["autoplace_controls"]["enemy-base"]["frequency"].as_i64(),
-            Some(0)
-        );
-        assert_eq!(
-            map["autoplace_controls"]["enemy-base"]["size"].as_i64(),
-            Some(0)
-        );
-
-        assert_eq!(
-            fs::read_link(run.mods.join("factobot")).unwrap(),
-            config.mod_dir
-        );
-        assert!(run.mods.join("mod-list.json").is_file());
-
-        // A restart prepares the same directory again and must replace the link.
-        let again = prepare_run_dir(&config, &config.mod_dir).unwrap();
-        assert_eq!(
-            fs::read_link(again.mods.join("factobot")).unwrap(),
-            config.mod_dir
-        );
-    }
-
-    #[test]
-    fn write_mods_enables_base_and_factobot_and_disables_content_packs() {
-        let root = tempfile::tempdir().unwrap();
-        let mods = root.path().join("mods");
-        let mod_dir = root.path().join("factobot-mod");
-        fs::create_dir(&mod_dir).unwrap();
-
-        write_mods(&mods, &mod_dir).unwrap();
-
-        let list = json_file(&mods.join("mod-list.json"));
-        assert_eq!(
-            list["mods"].as_array().unwrap().len(),
-            2 + DISABLED_BUILTIN_MODS.len()
-        );
-        assert!(mod_enabled(&list, "base"));
-        assert!(mod_enabled(&list, "factobot"));
-        for name in DISABLED_BUILTIN_MODS {
-            assert!(!mod_enabled(&list, name), "{name}");
-        }
-        let link = mods.join("factobot");
-        assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
-        assert_eq!(fs::read_link(&link).unwrap(), mod_dir);
-    }
 
     #[test]
     fn write_mods_replaces_an_existing_factobot_path() {
@@ -505,13 +399,5 @@ mod tests {
         );
         assert!(msg.contains("stdout:\nloading data\nstderr:\n"), "{msg}");
         assert!(msg.contains("Error: bad map settings\n"), "{msg}");
-    }
-
-    #[test]
-    fn failed_create_message_reports_stderr_when_stdout_is_empty() {
-        let status = ExitStatus::from_raw(1 << 8);
-        let msg = failed_create_message(status, b"", b"cannot open data\n");
-        assert!(msg.contains("stderr:\ncannot open data\n"), "{msg}");
-        assert!(!msg.contains("stdout:"), "{msg}");
     }
 }

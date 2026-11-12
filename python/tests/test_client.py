@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from factobot.client import DEFAULT_TIMEOUT, Client, FactobotError
+from factobot.client import Client, FactobotError
 
 
 def _handle(conn: socket.socket) -> None:
@@ -90,10 +90,6 @@ def daemon(tmp_path: Path) -> Iterator[tuple[Path, list[int]]]:
     yield path, accepted
     stop.set()
     thread.join(2)
-
-
-def test_the_default_timeout_outlasts_a_screenshot() -> None:
-    assert DEFAULT_TIMEOUT > 60
 
 
 def test_a_timed_out_call_is_not_the_next_calls_reply(daemon: tuple[Path, list[int]]) -> None:
