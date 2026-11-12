@@ -14,7 +14,7 @@ review_only_branches = ["main"]
 commands = ["mise trust", "mise install"]
 
 [fix]
-verify = "Run `mise run check` (format, lint, unit and live tests) and follow AGENTS.md's Verifying game behavior section: observe the game, never infer its state from your own code."
+verify = "Run `mise run check` (format, lint and unit tests) and follow AGENTS.md's Verifying game behavior section: observe the game, never infer its state from your own code."
 
 [backlog]
 # Backlog pull requests merge once the loop passes their head and every check is green, like the rest.

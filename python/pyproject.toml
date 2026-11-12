@@ -19,8 +19,7 @@ anthropic = ["anthropic>=2.3.0"]
 openai = ["openai>=3.42.1"]
 
 [dependency-groups]
-# Pillow reads the camera tests' screenshots.
-dev = ["pytest>=9", "ruff>=0.15", "basedpyright>=1.30", "pillow>=13.0.0"]
+dev = ["pytest>=9", "ruff>=0.15", "basedpyright>=1.30"]
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
@@ -40,4 +39,3 @@ include = ["src", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["live: needs the pinned Factorio headless build and a built `fac` (mise run test-live)"]

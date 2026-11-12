@@ -7,7 +7,7 @@
 #   scripts/worlds --kill-orphans   # SIGTERM orphaned daemons (they save and stop
 #                                   # their server and clients)
 #
-# Check it before starting a live test run on a shared machine.
+# Check it before starting worlds on a shared machine.
 set -euo pipefail
 
 kill_orphans=false

@@ -8,8 +8,8 @@ A Factorio benchmark for AI agents, built for public release: agents play throug
 
 `docs/development.md` covers setup, hosts and layout. Run commands through mise so the pinned toolchain and Factorio version apply:
 
-- `mise run check` before every push: format, lint, unit tests, then the live end-to-end tests. CI runs the same tasks.
-- `mise run test-live` boots real headless servers. It is the proof for any change to the daemon, the mod or the protocol; a change there is not done until it passes.
+- `mise run check` before every push: format, lint and unit tests. CI runs the same tasks.
+- There are no live tests (decision 88). A change to the daemon, the mod or the protocol is proved by its unit tests and by observing the game as Verifying game behavior below says; say in the PR what you observed.
 - `mise run fmt` formats and `mise run lint` checks Rust, Python and Lua. To check a single file, run ruff and basedpyright through uv: `uv run --project python ruff check <path>`, `uv run --project python ruff format <path>`, `uv run --project python basedpyright --project python`. They live in the uv venv, not on PATH, and `mise exec -- ruff` fails too. StyLua is a mise tool, so a bare `stylua` works.
 - Overnight runs are in `docs/development.md` (Playtests, Rocket run, Seeing the game). `TIMEOUT=0 mise run rocket` (like `--timeout 0`) stops the agent as soon as the world has booted, so it is not unlimited; a huge `TIMEOUT` such as `999999999` removes the time cap, and the run still ends at the rocket, after 100 resumes, or when stopped by hand. `mise run watch` and `mise run dev` on jcnuc need the Hyprland session's `DISPLAY=:0` and `WAYLAND_DISPLAY`, or the window cannot attach.
 
@@ -17,7 +17,7 @@ A Factorio benchmark for AI agents, built for public release: agents play throug
 
 Observe the game; never infer its state from your own code. `docs/development.md` shows the tools:
 
-- **Test worlds** (`factobot.harness.start_world`): set up the exact situation with Lua, step to exact ticks with `run_to_tick`, then assert on what the game reports. Every new agent command gets a live test built this way, covering the limits it must enforce as well as the happy path.
+- **Test worlds** (`factobot.harness.start_world`): set up the exact situation with Lua, step to exact ticks with `run_to_tick`, then assert on what the game reports. Check every new agent command this way, the limits it must enforce as well as the happy path.
 - **`fac dev lua`** answers "what is actually in the world now" during development; `fac dev reload` loads mod edits without losing the world.
 - **Screenshots** (`World.screenshot` with `start_world(camera=True)`, or `fac dev screenshot`): after any change that builds or moves things, render the area and read the PNG. Positions, directions and belt layouts are easy to get subtly wrong in code and obvious in a picture.
 - **Playtests** (`mise run playtest -- playtests/<task>.md`): once a command works, check that an agent finds and uses it correctly from `--help` alone, and fix the help text or error messages it stumbles on.
@@ -30,14 +30,14 @@ Observe the game; never infer its state from your own code. `docs/development.md
 - **Real time.** The world never pauses for the agent. Pausing for model API outages (decision 19) exists only in the shelved Inspect path (decisions 45, 46); playtest harnesses never pause. The rocket track's autosaves briefly stall the game (decisions 48 and 77), so its times are not benchmark scores. Test worlds pause to make assertions exact.
 - **One protocol.** `docs/protocol.md`, `crates/factobot/src/protocol.rs` and `python/src/factobot/client.py` change together. Breaking changes bump `PROTOCOL_VERSION`.
 - **Mod calls.** The daemon reaches the game only through the mod's `/factobot` and `/factobot-dev` commands, which return one JSON line. Keep `/c` and `/sc` for manual debugging.
-- **Agent sandbox.** Agents get `fac-agent`, the agent socket, their own harness binary and a shell, a throwaway home with a copy of its login, read-only system files and outbound internet, and nothing of the repo or the host: no dev socket, no RCON password, no harness source, no `fac daemon` (details in `docs/development.md`). Playtests hold every harness to this with bubblewrap (`python/src/factobot/sandbox.py`, checked by `python/tests/test_sandbox.py`), not with the harness's own permission rules. One known gap, still open in decision 46: a Claude Code login refreshed during a run is written back to the host's file, and an agent that controls another Claude account can use that to switch the host's login, so log the host in again (`claude auth logout`, then `claude auth login`) after a playtest with an agent you do not trust.
+- **Agent sandbox.** Agents get `fac-agent`, the agent socket, their own harness binary and a shell, a throwaway home with a copy of its login, read-only system files and outbound internet, and nothing of the repo or the host: no dev socket, no RCON password, no harness source, no `fac daemon` (details in `docs/development.md`). Playtests hold every harness to this with bubblewrap (`python/src/factobot/sandbox.py`), not with the harness's own permission rules. One known gap, still open in decision 46: a Claude Code login refreshed during a run is written back to the host's file, and an agent that controls another Claude account can use that to switch the host's login, so log the host in again (`claude auth logout`, then `claude auth login`) after a playtest with an agent you do not trust.
 - **Game files.** Download the game at runtime with `scripts/fetch-factorio`. Commit no game binaries, data or sprites, and bake none into images (Factorio terms of service).
 
 ## Conventions
 
 - Rust 2024, clippy clean with `-D warnings`. Python 3.12+, ruff and basedpyright clean. Lua is formatted with StyLua and checked by lua-language-server against `.luarc.json`.
 - Every `fac` subcommand prints one JSON object on stdout, exits non-zero on failure, and has `--help` with examples.
-- Tests catch behavior a caller would notice. The live suite drives the real game; mocks of the game prove nothing.
+- Tests catch behavior a caller would notice. Mocks of the game prove nothing about the game: observe it in a test world instead.
 - Secrets live in `.env.local` (gitignored). Name the key, never print its value.
 - Docs and PR text: plain sentences, no em dashes.
 - PRs target `main` and merge with merge commits. File them and turn on auto-merge (`gh pr merge N --merge --auto`): a ruleset requires the `Lint and test` check, and GitHub merges once it is green. factobot is not in the anvil review loop: JC took it out on 2026-11-11 because every run spends Claude usage, so no `review-gate` status is coming and nothing reviews your PR. Leave `.github/review-loop.toml` in place; turning the loop back on is one line in `~/.config/prgate/repos.toml`, and the `needs-review` label on Dependabot PRs is kept for that. To wait for the merge, run this loop. It ends when the PR merges or closes, or when a required check fails, since auto-merge never merges a PR with a red required check. A failed `gh` call (network, auth, rate limit) is retried rather than read as an end state:
