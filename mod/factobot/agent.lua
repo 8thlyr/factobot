@@ -1440,7 +1440,9 @@ local function side_of(direction, centre, at)
   return cross > 0 and "right" or "left"
 end
 
-local function tile_centre(at)
+-- Centre of the tile a point lies on. Distinct from `tile_centre(i, j)`,
+-- which takes a tile's integer indices.
+local function centre_of_tile(at)
   return { x = math.floor(at.x) + 0.5, y = math.floor(at.y) + 0.5 }
 end
 
@@ -1489,7 +1491,7 @@ local function drop_lane(machine, target)
   local at = machine.drop_position
   local inner = curve_inner(target)
   if not inner then
-    return side_of(target.direction, tile_centre(at), at) or "right"
+    return side_of(target.direction, centre_of_tile(at), at) or "right"
   end
   local at_end = at_curve_end(target, machine)
   if machine.type == "inserter" then
@@ -1498,7 +1500,7 @@ local function drop_lane(machine, target)
   if not at_end then
     return other_lane(inner)
   end
-  return side_of(target.direction, tile_centre(at), at) or inner
+  return side_of(target.direction, centre_of_tile(at), at) or inner
 end
 
 -- The lane an inserter takes from first; it takes from the other one when
@@ -1511,7 +1513,7 @@ local function pickup_lane(inserter, source)
   if inner then
     return at_curve_end(source, inserter) and inner or other_lane(inner)
   end
-  return side_of(source.direction, tile_centre(inserter.pickup_position), inserter.position)
+  return side_of(source.direction, centre_of_tile(inserter.pickup_position), inserter.position)
     or "left"
 end
 
@@ -3865,6 +3867,28 @@ do
   end
   table.sort(MACHINE_TYPES)
 
+  local function own_machines(character, radius)
+    return character.surface.find_entities_filtered({
+      position = character.position,
+      radius = radius,
+      type = MACHINE_TYPES,
+      force = character.force,
+    })
+  end
+
+  -- The fields `observe` and `fac observe --problems` share for one machine.
+  local function machine_summary(entity, here, status)
+    return {
+      name = entity.name,
+      type = entity.type,
+      position = point(entity.position),
+      direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
+      status = status,
+      missing = missing_ingredients_of(entity, status),
+      distance = distance(here, entity.position),
+    }
+  end
+
   -- Statuses of a machine doing what it is there for. An inserter also
   -- waits between swings in a block that works, for the machine it takes
   -- from to finish or the one it feeds to use up what it holds; when the
@@ -3884,26 +3908,13 @@ do
   -- icons over them shows a player.
   local function problems(character, radius)
     local here = character.position
-    local found = character.surface.find_entities_filtered({
-      position = here,
-      radius = radius,
-      type = MACHINE_TYPES,
-      force = character.force,
-    })
+    local found = own_machines(character, radius)
     local stalled = {}
     for _, entity in pairs(found) do
       local status = status_name(entity)
       local waiting = WAITING[entity.type]
       if not FINE[status] and not (waiting and waiting[status]) then
-        stalled[#stalled + 1] = {
-          name = entity.name,
-          type = entity.type,
-          position = point(entity.position),
-          direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
-          status = status,
-          missing = missing_ingredients_of(entity, status),
-          distance = distance(here, entity.position),
-        }
+        stalled[#stalled + 1] = machine_summary(entity, here, status)
       end
     end
     table.sort(stalled, function(a, b)
@@ -3935,12 +3946,7 @@ do
   -- nil when none does.
   function icons_in_view(character, radius)
     local here = character.position
-    local found = character.surface.find_entities_filtered({
-      position = here,
-      radius = radius,
-      type = MACHINE_TYPES,
-      force = character.force,
-    })
+    local found = own_machines(character, radius)
     local groups = {}
     for _, entity in pairs(found) do
       local status = status_name(entity)
@@ -4023,17 +4029,9 @@ do
         belts[#belts].left, belts[#belts].right = lane_contents(entity)
       elseif entity ~= character and not SCENERY[entity.type] then
         local status = MACHINES[entity.type] and status_name(entity) or nil
-        local entry = {
-          name = entity.name,
-          type = entity.type,
-          position = point(entity.position),
-          direction = entity.supports_direction and DIRECTION_NAMES[entity.direction] or nil,
-          status = status,
-          missing = missing_ingredients_of(entity, status),
-          distance = distance(here, entity.position),
-          -- An item on the ground is an `item-on-ground`; this says which item.
-          item = entity.type == "item-entity" and entity.stack.name or nil,
-        }
+        local entry = machine_summary(entity, here, status)
+        -- An item on the ground is an `item-on-ground`; this says which item.
+        entry.item = entity.type == "item-entity" and entity.stack.name or nil
         if entity.type == "underground-belt" then
           entry.underground, entry.paired_with = underground_ends(entity)
         end
@@ -4152,6 +4150,20 @@ local function map(params)
   local cells = {} -- name -> "x,y" -> cell
   local wanted_tiles = {} -- chunk key -> positions of the wanted resource
 
+  -- Shared counters for one chunk cell and for the patch those cells merge into.
+  local function fresh_extent(amount)
+    return {
+      tiles = 0,
+      amount = amount and 0 or nil,
+      sum_x = 0,
+      sum_y = 0,
+      min_x = math.huge,
+      min_y = math.huge,
+      max_x = -math.huge,
+      max_y = -math.huge,
+    }
+  end
+
   -- Count one tile (a resource entity, or a water tile's centre) in its chunk.
   local function add(name, key, chunk, p, amount)
     -- The area also catches tiles touching its edge; count each tile in its own chunk only.
@@ -4165,18 +4177,8 @@ local function map(params)
     end
     local cell = by_name[key]
     if not cell then
-      cell = {
-        x = chunk.x,
-        y = chunk.y,
-        tiles = 0,
-        amount = amount and 0 or nil,
-        sum_x = 0,
-        sum_y = 0,
-        min_x = math.huge,
-        min_y = math.huge,
-        max_x = -math.huge,
-        max_y = -math.huge,
-      }
+      cell = fresh_extent(amount)
+      cell.x, cell.y = chunk.x, chunk.y
       by_name[key] = cell
     end
     if name == wanted then
@@ -4222,17 +4224,8 @@ local function map(params)
     for key, start in pairs(by_name) do
       if not seen[key] then
         seen[key] = true
-        local patch = {
-          name = name,
-          tiles = 0,
-          amount = start.amount and 0 or nil, -- water has no amount
-          sum_x = 0,
-          sum_y = 0,
-          min_x = math.huge,
-          min_y = math.huge,
-          max_x = -math.huge,
-          max_y = -math.huge,
-        }
+        local patch = fresh_extent(start.amount) -- water has no amount
+        patch.name = name
         local keys = {}
         local stack = { start }
         while #stack > 0 do

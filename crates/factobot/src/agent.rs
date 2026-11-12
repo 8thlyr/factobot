@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use anyhow::Context as _;
 use base64::Engine as _;
 use clap::{Parser, Subcommand};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{client, protocol};
@@ -488,21 +489,9 @@ pub async fn run(cli: Cli) -> ExitCode {
             let params = json!({ "radius": radius, "problems": problems });
             agent_call(&cli.socket, "observe", params).await
         }
-        Command::Stats { items } => {
-            let params = if items.is_empty() {
-                Value::Null
-            } else {
-                json!({ "items": items })
-            };
-            agent_call(&cli.socket, "stats", params).await
-        }
+        Command::Stats { items } => agent_call(&cli.socket, "stats", items_params(items)).await,
         Command::Inventory { items } => {
-            let params = if items.is_empty() {
-                Value::Null
-            } else {
-                json!({ "items": items })
-            };
-            agent_call(&cli.socket, "inventory", params).await
+            agent_call(&cli.socket, "inventory", items_params(items)).await
         }
         Command::Map { resource } => {
             agent_call(&cli.socket, "map", json!({ "resource": resource })).await
@@ -568,8 +557,12 @@ pub async fn run(cli: Cli) -> ExitCode {
             how_many,
             count,
         } => {
-            let params = json!({ "x": x, "y": y, "item": item, "count": count.or(how_many) });
-            agent_call(&cli.socket, "insert", params).await
+            agent_call(
+                &cli.socket,
+                "insert",
+                transfer_params(x, y, item, count, how_many),
+            )
+            .await
         }
         Command::Take {
             at: (x, y),
@@ -577,8 +570,12 @@ pub async fn run(cli: Cli) -> ExitCode {
             how_many,
             count,
         } => {
-            let params = json!({ "x": x, "y": y, "item": item, "count": count.or(how_many) });
-            agent_call(&cli.socket, "take", params).await
+            agent_call(
+                &cli.socket,
+                "take",
+                transfer_params(x, y, item, count, how_many),
+            )
+            .await
         }
         Command::Rotate { at: (x, y) } => {
             agent_call(&cli.socket, "rotate", json!({ "x": x, "y": y })).await
@@ -610,6 +607,26 @@ pub async fn run(cli: Cli) -> ExitCode {
             no_grid,
         } => screenshot(&cli.socket, output, zoom, !no_grid).await,
     }
+}
+
+/// `stats` and `inventory` take no params when no item names were given.
+fn items_params(items: Vec<String>) -> Value {
+    if items.is_empty() {
+        Value::Null
+    } else {
+        json!({ "items": items })
+    }
+}
+
+/// `insert` and `take` share a position, an item and a count (`--count` or the positional one).
+fn transfer_params(
+    x: f64,
+    y: f64,
+    item: impl Serialize,
+    count: Option<u32>,
+    how_many: Option<u32>,
+) -> Value {
+    json!({ "x": x, "y": y, "item": item, "count": count.or(how_many) })
 }
 
 pub fn parse_finite(text: &str) -> Result<f64, String> {
@@ -767,13 +784,26 @@ fn print_response(response: anyhow::Result<protocol::Response>) -> ExitCode {
     }
 }
 
+/// Default agent socket: `$XDG_RUNTIME_DIR/factobot/fac.sock`, or
+/// `$TMPDIR/factobot-$USER/factobot/fac.sock` when that variable is unset.
+///
+/// An empty or relative `XDG_RUNTIME_DIR` is treated as unset. The XDG Base
+/// Directory Specification 0.8 (8 May 2021) says every path in these variables
+/// must be absolute, and that a relative path is invalid and ignored. An empty
+/// value is not absolute, so it is ignored too.
+/// <https://specifications.freedesktop.org/basedir-spec/latest/>
 pub fn default_socket() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map_or_else(
-            || std::env::temp_dir().join(format!("factobot-{}", whoami())),
-            PathBuf::from,
-        )
-        .join("factobot/fac.sock")
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+    socket_from_runtime_dir(runtime_dir.as_deref().map(Path::new))
+}
+
+fn socket_from_runtime_dir(runtime_dir: Option<&Path>) -> PathBuf {
+    let base = match runtime_dir {
+        Some(dir) if dir.is_absolute() => dir.to_path_buf(),
+        // Unset, empty, or relative.
+        _ => std::env::temp_dir().join(format!("factobot-{}", whoami())),
+    };
+    base.join("factobot/fac.sock")
 }
 
 fn whoami() -> String {
@@ -782,9 +812,11 @@ fn whoami() -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use clap::CommandFactory;
 
-    use super::*;
+    use super::{socket_from_runtime_dir, whoami, *};
 
     #[test]
     fn long_help_holds_the_guidance() {
@@ -873,5 +905,26 @@ mod tests {
             "{}",
             about("insert")
         );
+    }
+
+    fn temp_socket() -> PathBuf {
+        std::env::temp_dir()
+            .join(format!("factobot-{}", whoami()))
+            .join("factobot/fac.sock")
+    }
+
+    #[test]
+    fn empty_or_relative_runtime_dir_uses_the_temp_dir() {
+        let fallback = temp_socket();
+        for runtime_dir in [
+            None,
+            Some(Path::new("")),
+            Some(Path::new("run")),
+            Some(Path::new("./run")),
+        ] {
+            let socket = socket_from_runtime_dir(runtime_dir);
+            assert_eq!(socket, fallback, "runtime dir {runtime_dir:?}");
+            assert!(socket.is_absolute(), "{}", socket.display());
+        }
     }
 }

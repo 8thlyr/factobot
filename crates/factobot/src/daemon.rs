@@ -356,6 +356,8 @@ fn log_call(
     });
     let mut line = entry.to_string();
     line.push('\n');
+    // One record per write, always ending in a newline. A reader that lands
+    // mid-write ignores the trailing fragment, which has no newline yet.
     let mut file = state
         .calls
         .lock()
@@ -731,9 +733,7 @@ fn copy_save(save: &Path, to: &Path) -> Result<()> {
 
 /// Call a method of the factobot mod's `/factobot` command.
 async fn call_mod(state: &State, method: &str, params: &Value) -> Outcome {
-    call_command(state, &format!("/factobot {method} {params}"))
-        .await
-        .0
+    call_mod_with_hud(state, method, params).await.0
 }
 
 /// Call an agent method of the mod and keep the HUD it answers with.
@@ -743,6 +743,11 @@ async fn call_mod_with_hud(
     params: &Value,
 ) -> (Outcome, Option<Value>) {
     call_command(state, &format!("/factobot {method} {params}")).await
+}
+
+/// A mod call that never reached a reply, so there is no tick and no HUD.
+fn command_failed(code: ErrorCode, message: String) -> (Outcome, Option<Value>) {
+    ((Err(ErrorBody { code, message }), None), None)
 }
 
 /// Run a mod command and unwrap its `{ok, result | error, tick, hud}` reply.
@@ -757,31 +762,16 @@ async fn call_command(state: &State, command: &str) -> (Outcome, Option<Value>) 
                     .exit_status()
                     .map(|status| format!(" (Factorio exited: {status})"))
                     .unwrap_or_default();
-                return (
-                    (
-                        Err(ErrorBody {
-                            code: ErrorCode::Unavailable,
-                            message: format!("{err}{status}"),
-                        }),
-                        None,
-                    ),
-                    None,
-                );
+                return command_failed(ErrorCode::Unavailable, format!("{err}{status}"));
             }
         }
     };
     let reply: Value = match serde_json::from_str(raw.trim()) {
         Ok(reply) => reply,
         Err(err) => {
-            return (
-                (
-                    Err(ErrorBody {
-                        code: ErrorCode::GameError,
-                        message: format!("mod returned non-JSON ({err}): {}", raw.trim()),
-                    }),
-                    None,
-                ),
-                None,
+            return command_failed(
+                ErrorCode::GameError,
+                format!("mod returned non-JSON ({err}): {}", raw.trim()),
             );
         }
     };

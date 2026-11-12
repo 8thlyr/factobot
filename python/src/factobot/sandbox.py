@@ -32,11 +32,13 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import select
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import IO, Any
 
@@ -62,6 +64,10 @@ BLOCKED_RANGES = (
 RESOLV_CONF = "nameserver 10.0.2.3\n"
 # ioctl on a namespace fd that returns an fd for the user namespace owning it.
 NS_GET_USERNS = 0xB701
+# How long slirp4netns may take to signal that the sandbox network is up.
+SLIRP_READY_TIMEOUT = 30.0
+# After SIGKILL, how long to wait before leaving a stuck process unreaped.
+REAP_TIMEOUT = 5.0
 HOME = "/home/agent"
 WORKDIR = f"{HOME}/work"
 SOCKET_DIR = "/run/factobot"
@@ -259,8 +265,15 @@ def start(
             try:
                 for fd in (exit_r, ready_w):
                     pipes.close(fd)
-                if os.read(ready_r, 1) != b"1":
-                    slirp.wait()
+                try:
+                    ready = read_byte(ready_r, SLIRP_READY_TIMEOUT)
+                except TimeoutError:
+                    reap(slirp)
+                    raise RuntimeError(
+                        f"slirp4netns was not ready within {SLIRP_READY_TIMEOUT:g} s"
+                    ) from None
+                if ready != b"1":
+                    reap(slirp)
                     log.seek(0)
                     raise RuntimeError(
                         "slirp4netns could not give the sandbox a network: "
@@ -275,15 +288,48 @@ def start(
             finally:
                 # Closing the exit fd stops slirp4netns.
                 pipes.close(exit_w)
-                try:
-                    slirp.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    slirp.kill()
-                    slirp.wait()
+                reap(slirp)
         finally:
             if process.poll() is None:
-                process.kill()
-            process.wait()
+                with suppress(ProcessLookupError):
+                    process.kill()
+            reap(process)
+
+
+def reap(process: subprocess.Popen[bytes], *, timeout: float = REAP_TIMEOUT) -> None:
+    """Wait up to `timeout` for `process`, then kill it and wait once more.
+
+    A process that has already exited is reaped. One that survives SIGKILL is
+    left in place so a stuck process cannot hang the runner.
+    """
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        with suppress(ProcessLookupError):
+            process.kill()
+        with suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=timeout)
+
+
+def read_byte(fd: int, timeout: float) -> bytes:
+    """One byte from `fd`, or `b""` on EOF.
+
+    Raises TimeoutError when nothing arrives within `timeout` seconds, so a
+    slirp4netns that never signals ready cannot stall the runner.
+    """
+    deadline = time.monotonic() + timeout
+    os.set_blocking(fd, False)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"no byte within {timeout:g} s")
+        readable, _, _ = select.select([fd], [], [], remaining)
+        if not readable:
+            continue
+        try:
+            return os.read(fd, 1)
+        except BlockingIOError:
+            continue
 
 
 def _block_local_networks(netns: int, userns: int, allowed: set[str]) -> None:

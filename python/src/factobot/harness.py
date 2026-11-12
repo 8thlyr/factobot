@@ -22,7 +22,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,6 +33,9 @@ PR_SET_PDEATHSIG = 1  # linux/prctl.h
 # Seconds the daemon gets to save and stop its server; longer than its own
 # 60 s limit for the server.
 DAEMON_STOP_TIMEOUT = 90.0
+# After SIGKILL, how long to wait for the daemon to disappear. A process stuck
+# in uninterruptible sleep is left unreaped rather than waited on forever.
+DAEMON_KILL_TIMEOUT = 5.0
 
 
 def _free_port(kind: int) -> int:
@@ -123,11 +126,12 @@ class World:
         return self.run_ticks(tick - now)
 
     def calls(self) -> list[dict[str, Any]]:
-        """Entries of the daemon's call log so far."""
-        path = self.run_dir / "calls.jsonl"
-        if not path.exists():
-            return []
-        return [json.loads(line) for line in path.read_text().splitlines()]
+        """Entries of the daemon's call log so far.
+
+        A read can land while the daemon is still writing a line. That fragment
+        has no newline yet and is not a record (decision 86).
+        """
+        return read_jsonl(self.run_dir / "calls.jsonl")
 
     def screenshot(
         self,
@@ -173,6 +177,56 @@ def _die_with_parent(parent: int) -> Callable[[], None]:
             os._exit(1)
 
     return setup
+
+
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    """JSON objects in `path`, ignoring a trailing line the writer has not finished.
+
+    `calls.jsonl` is appended one record at a time, each ending in a newline.
+    A read that lands mid-write sees a fragment with no newline; that fragment
+    is not a record yet. A finished line that is not JSON is an error.
+    """
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return []
+    if not data.endswith(b"\n"):
+        data = data.rpartition(b"\n")[0]
+    records: list[dict[str, Any]] = []
+    for line in data.splitlines():
+        if not line:
+            continue
+        value = json.loads(line)
+        if not isinstance(value, dict):
+            raise ValueError(f"{path} has a JSON value that is not an object")
+        records.append(value)
+    return records
+
+
+def stop_daemon(process: subprocess.Popen[bytes], *, timeout: float = DAEMON_STOP_TIMEOUT) -> None:
+    """SIGTERM `process` so it can save, then SIGKILL its process group if it stays up.
+
+    The Factorio server is not in this group; it dies with the daemon. A daemon
+    that exits as the signal is sent is reaped. One that survives SIGKILL is
+    left unreaped rather than waited on forever.
+    """
+    if process.poll() is not None:
+        return
+    try:
+        process.send_signal(signal.SIGTERM)
+    except ProcessLookupError:
+        with suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=DAEMON_KILL_TIMEOUT)
+        return
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if process.poll() is not None:
+            return
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        with suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=DAEMON_KILL_TIMEOUT)
 
 
 @contextmanager
@@ -263,16 +317,13 @@ def start_world(
             world.lua(setup)
         yield world
     finally:
-        for client in clients:
-            client.close()
-        if process.poll() is None:
+        # A client that fails to close must not skip stopping the daemon.
+        try:
+            for client in clients:
+                client.close()
+        finally:
             # The daemon saves and stops the server; never signal the server
             # too, since a second signal kills a saving server outright.
-            process.send_signal(signal.SIGTERM)
-            try:
-                process.wait(timeout=DAEMON_STOP_TIMEOUT)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
-        if owned_dir and process.returncode == 0:
-            shutil.rmtree(root, ignore_errors=True)
+            stop_daemon(process)
+            if owned_dir and process.returncode == 0:
+                shutil.rmtree(root, ignore_errors=True)

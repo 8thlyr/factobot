@@ -106,7 +106,14 @@ def run(tmp_path: Path, outputs: Iterable[ModelOutput] | Model, **options: Any) 
     assert samples is not None
     assert samples[0].limit is None, samples[0].limit
     assert samples[0].error is None, samples[0].error
+    assert samples[0].scores is not None
     return samples[0]
+
+
+def stage_score(sample: EvalSample):
+    """The stage scorer's result. `run` already requires a scored sample."""
+    assert sample.scores is not None
+    return sample.scores["stage_score"]
 
 
 class ModelOutage(Exception):
@@ -172,7 +179,7 @@ def test_the_stage_ends_and_scores_when_a_lab_uses_a_machine_made_pack(tmp_path:
     assert '"inserted":1' in tool_replies[4]
 
     # The harness saw the milestone and ended the run long before the cap.
-    score = sample.scores["stage_score"]  # type: ignore[index]
+    score = stage_score(sample)
     meta = score.metadata or {}
     assert meta["reached"] is True
     ticks = meta["stage_ticks"]
@@ -189,7 +196,7 @@ def test_a_stage_not_reached_by_the_cap_scores_half_of_finishing_at_it(tmp_path:
     # The model only talks; the run ends once the cap has passed.
     sample = run(tmp_path, idle("Thinking it over."), cap_ticks=600)
 
-    score = sample.scores["stage_score"]  # type: ignore[index]
+    score = stage_score(sample)
     meta = score.metadata or {}
     assert meta["reached"] is False
     assert 600 <= meta["end_tick"] - meta["start_tick"] < 600 + OVERRUN_TICKS
@@ -206,7 +213,7 @@ def test_with_a_throughput_gate_the_milestone_alone_does_not_count(tmp_path: Pat
         cap_ticks=6000,
     )
 
-    score = sample.scores["stage_score"]  # type: ignore[index]
+    score = stage_score(sample)
     meta = score.metadata or {}
     assert meta["stage_ticks"] is not None
     assert 6000 <= meta["end_tick"] - meta["start_tick"] < 6000 + OVERRUN_TICKS
@@ -224,7 +231,7 @@ def test_the_game_pauses_while_a_model_call_is_retried_and_resumes_when_it_succe
 
     statuses = [json.loads(m.text) for m in sample.messages if m.role == "tool"][:2]
     before, after = (status["result"]["game"]["tick"] for status in statuses)
-    score = sample.scores["stage_score"]  # type: ignore[index]
+    score = stage_score(sample)
     meta = score.metadata or {}
     assert meta["outages"] == 1
     assert meta["paused_seconds"] >= 3

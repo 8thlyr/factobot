@@ -27,6 +27,10 @@ use tokio::process::{Child, Command};
 use crate::rcon::{Rcon, RconError};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
+/// One command. A slow `server_save` can outlive this; the client then drops
+/// a half-read packet and reconnects, and the playtest logs the miss and
+/// continues (decision 86). Kept under the gap between this and the harness's
+/// 90 s stop wait, so `/quit` plus `SHUTDOWN_TIMEOUT` still finishes in time.
 const RCON_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a quitting server may take to save before it is killed. Saves
 /// of large factories take seconds; this stays under systemd's default
@@ -330,11 +334,51 @@ async fn create_save(binary: &Path, run: &RunPaths, seed: Option<u32>) -> Result
         .await
         .context("running factorio --create")?;
     if !output.status.success() {
+        // The load log is on stdout and the reason is usually on stderr.
+        // Keeping only stdout hides why the world was not created.
         bail!(
-            "factorio --create failed ({}):\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout)
+            "{}",
+            failed_create_message(output.status, &output.stdout, &output.stderr)
         );
     }
     Ok(())
+}
+
+/// Text of a failed `factorio --create`. Empty streams are left out so a
+/// process that wrote on only one of them does not add a blank section.
+fn failed_create_message(status: std::process::ExitStatus, stdout: &[u8], stderr: &[u8]) -> String {
+    let mut message = format!("factorio --create failed ({status}):\n");
+    for (label, bytes) in [("stdout", stdout), ("stderr", stderr)] {
+        if bytes.is_empty() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(bytes);
+        message.push_str(label);
+        message.push_str(":\n");
+        message.push_str(&text);
+        if !text.ends_with('\n') {
+            message.push('\n');
+        }
+    }
+    message
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    use super::*;
+
+    #[test]
+    fn failed_create_message_includes_stderr() {
+        let status = ExitStatus::from_raw(3 << 8);
+        let msg = failed_create_message(status, b"loading data", b"Error: bad map settings");
+        assert!(
+            msg.contains("factorio --create failed (exit status: 3):"),
+            "{msg}"
+        );
+        assert!(msg.contains("stdout:\nloading data\nstderr:\n"), "{msg}");
+        assert!(msg.contains("Error: bad map settings\n"), "{msg}");
+    }
 }

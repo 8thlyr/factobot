@@ -109,7 +109,11 @@ enum Command {
         client_dir: PathBuf,
     },
     /// Harness debug tools on the dev socket. Agents do not get this socket.
-    #[command(hide = true, subcommand)]
+    #[command(
+        hide = true,
+        subcommand,
+        after_help = "Examples:\n  fac dev lua game.tick\n  fac dev reload\n  fac dev snapshot /tmp/before-build.zip\n  fac dev hash\n  fac dev milestones\n  fac dev screenshot"
+    )]
     Dev(DevCommand),
 }
 
@@ -158,10 +162,7 @@ enum DevCommand {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_env("FACTOBOT_LOG"))
-        .with_writer(std::io::stderr)
-        .init();
+    factobot::init_tracing();
     let cli = Cli::parse();
     match cli.command {
         Command::Agent(command) => {
@@ -254,10 +255,10 @@ async fn main() -> ExitCode {
                     ("lua", serde_json::json!({ "code": code }))
                 }
                 DevCommand::Reload => ("reload", Value::Null),
-                DevCommand::Snapshot { path } => {
-                    let path = std::path::absolute(&path).unwrap_or(path);
-                    ("snapshot", serde_json::json!({ "path": path }))
-                }
+                DevCommand::Snapshot { path } => (
+                    "snapshot",
+                    serde_json::json!({ "path": absolute_path(path) }),
+                ),
                 DevCommand::Hash => ("world_hash", Value::Null),
                 DevCommand::Milestones => ("milestones", Value::Null),
                 DevCommand::Screenshot {
@@ -266,7 +267,7 @@ async fn main() -> ExitCode {
                     size: (width, height),
                     output,
                 } => {
-                    let output = output.map(|path| std::path::absolute(&path).unwrap_or(path));
+                    let output = output.map(absolute_path);
                     (
                         "screenshot",
                         serde_json::json!({
@@ -283,6 +284,11 @@ async fn main() -> ExitCode {
 
 fn dev_socket(agent: &std::path::Path, explicit: Option<PathBuf>) -> PathBuf {
     explicit.unwrap_or_else(|| agent.with_file_name("dev.sock"))
+}
+
+/// An absolute path when the process can resolve one, otherwise `path` unchanged.
+fn absolute_path(path: PathBuf) -> PathBuf {
+    std::path::absolute(&path).unwrap_or(path)
 }
 
 fn parse_size(text: &str) -> Result<(u32, u32), String> {

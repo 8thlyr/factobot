@@ -31,6 +31,7 @@ import threading
 import time
 import urllib.parse
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
@@ -182,6 +183,9 @@ QUICK_FAILURE_LIMIT = 2
 # Autosaves rotate through this many files, so one cut short by a kill
 # leaves the others intact.
 AUTOSAVE_SLOTS = 3
+# After a failed autosave, wait this long (or the autosave interval, if it is
+# shorter) before trying again. The game may still be writing the save.
+AUTOSAVE_RETRY_SECONDS = 30.0
 
 
 # The file in its working directory an agent keeps its own notes in, by the
@@ -349,11 +353,15 @@ def _last_session(events: list[dict[str, Any]], kind: str, key: str) -> str | No
     return None
 
 
+def _is_skill(skill: Path) -> bool:
+    return (skill / "SKILL.md").is_file()
+
+
 def _install_skills(skills: Sequence[Path], directory: Path) -> None:
     """Copy each skill directory into `directory` in the sandbox home, where the harness
     looks for skills; nothing else of the host comes with it."""
     for skill in skills:
-        if not (skill / "SKILL.md").is_file():
+        if not _is_skill(skill):
             raise SystemExit(f"{skill} is not a skill: it has no SKILL.md")
         shutil.copytree(skill, directory / skill.name)
 
@@ -726,22 +734,22 @@ def _supervise(
                     pass
                 if _stop_within(stop, 0.0):
                     return None, None
-                try:
-                    if autosaver is not None:
-                        autosaver.poll()
-                    milestones = progress.poll()
-                except (OSError, FactobotError):
+                if autosaver is not None:
+                    autosaver.poll()
+                milestones = _poll_milestones(progress, stop)
+                if milestones is None:
                     # The daemon got the stop signal first and is saving.
-                    if _stop_within(stop, STOP_SIGNAL_GRACE):
-                        return None, None
-                    raise
+                    return None, None
                 reached = _milestone_tick(milestones, until) if until is not None else None
                 if reached is not None or time.monotonic() >= deadline:
                     return None, reached
         finally:
             if agent.poll() is None:
-                agent.kill()
-                agent.wait()
+                with suppress(ProcessLookupError):
+                    agent.kill()
+            # A process that exits as we kill it is reaped; one that survives
+            # SIGKILL must not hang the runner.
+            sandbox.reap(agent)
 
 
 # The player force's researched technologies, with the tick they were read at.
@@ -816,9 +824,19 @@ class _Autosaver:
     def poll(self) -> None:
         if time.monotonic() < self.due:
             return
-        self.due = time.monotonic() + self.interval
+        started = time.monotonic()
         name = f"autosave-{len(self.saves) % AUTOSAVE_SLOTS + 1}"
-        tick = self.world.lua(f'local tick = game.tick; game.server_save("{name}"); return tick')
+        try:
+            tick = self.world.lua(
+                f'local tick = game.tick; game.server_save("{name}"); return tick'
+            )
+        except (OSError, FactobotError) as err:
+            # A save can outlive the daemon's reply budget, and the game may
+            # still be writing it. Losing one autosave must not end the run.
+            self.due = time.monotonic() + min(self.interval, AUTOSAVE_RETRY_SECONDS)
+            print(f"autosave failed: {err}", file=sys.stderr, flush=True)
+            return
+        self.due = started + self.interval
         path = self.directory / f"{name}.zip"
         self.saves.append({"path": os.fspath(path), "tick": tick})
         print(f"autosave at tick {tick}: {path}", file=sys.stderr, flush=True)
@@ -828,6 +846,26 @@ class _Autosaver:
     def latest(self) -> list[dict[str, Any]]:
         """The saves still on disk, oldest first."""
         return self.saves[-AUTOSAVE_SLOTS:]
+
+
+def _poll_milestones(progress: _Progress, stop: threading.Event | None) -> dict[str, Any] | None:
+    """The milestones, retried once. None means `stop` is set.
+
+    A timed-out daemon call drops the socket and the next call opens a new
+    one, so one failure is not yet a dead world (decision 86). A second
+    failure is the daemon saving or gone for a stop signal, or a real error.
+    """
+    try:
+        return progress.poll()
+    except (OSError, FactobotError):
+        if _stop_within(stop, 0.0):
+            return None
+    try:
+        return progress.poll()
+    except (OSError, FactobotError):
+        if _stop_within(stop, STOP_SIGNAL_GRACE):
+            return None
+        raise
 
 
 def _size(path: Path) -> int:
@@ -1203,7 +1241,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.skill and command:
         parser.error("--skill applies to the claude and omp presets, not a custom command")
     for skill in args.skill:
-        if not (skill / "SKILL.md").is_file():
+        if not _is_skill(skill):
             parser.error(f"--skill {skill}: no SKILL.md in it")
     if args.max_resumes < 0:
         parser.error("--max-resumes must be 0 or more")
