@@ -17,6 +17,8 @@ stdout, the daemon's call log, autosaves and a summary.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import importlib.metadata
 import json
 import math
 import os
@@ -33,11 +35,12 @@ import urllib.parse
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
 
 from factobot import sandbox
-from factobot.client import FactobotError
+from factobot.client import PROTOCOL_VERSION, FactobotError
 from factobot.harness import World, find_agent_fac, start_world
 
 PREAMBLE = """\
@@ -192,6 +195,9 @@ AUTOSAVE_RETRY_SECONDS = 30.0
 # rocket task's prompt. The run directory keeps a copy (decision 85).
 NOTES_FILE = "notes.md"
 TICKS_PER_MINUTE = 3600
+
+# `summary.json` shape. docs/run-record.md lists the keys.
+SCHEMA = 1
 
 # `fac ... --wait` blocks for up to 600 s, so a harness's shell must not cut it
 # off or move it to the background sooner (milliseconds, with some slack).
@@ -373,6 +379,107 @@ def _continuation(until: str) -> str:
     return f"Labs have not yet researched with a machine-made {until}. Keep playing."
 
 
+def _utc_now() -> str:
+    """Current time in UTC, as `YYYY-MM-DDTHH:MM:SS.ffffffZ`."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _sha256_tree(root: Path) -> str:
+    """SHA-256 of the files under `root`, in sorted relative-path order.
+
+    Each file updates the digest with its `/`-separated path, a NUL, its bytes
+    and a NUL. A file symbolic link counts as the file it points at. A directory
+    symbolic link is not walked.
+    """
+    digest = hashlib.sha256()
+    files = sorted(path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file())
+    for rel in files:
+        digest.update(rel.encode())
+        digest.update(b"\0")
+        digest.update((root / rel).read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _package_version() -> str | None:
+    try:
+        return importlib.metadata.version("factobot")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def _git_state() -> dict[str, Any] | None:
+    """Commit and dirty flag of the checkout that contains the working directory.
+
+    None outside a checkout, and when git cannot name HEAD. `dirty` is true when
+    `git status --porcelain` prints anything (staged, unstaged or untracked).
+    """
+    env = os.environ.copy()
+    env.pop("GIT_DIR", None)
+    env.pop("GIT_WORK_TREE", None)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        status = subprocess.run(
+            ["git", "status", "--porcelain"],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    sha = (commit.stdout or "").strip()
+    if not sha:
+        return None
+    return {"commit": sha, "dirty": bool((status.stdout or "").strip())}
+
+
+def _world_versions(world: World) -> tuple[str | None, str | None, int | float | None]:
+    """Factorio version, factobot mod version and `game.speed`.
+
+    Nulls when the world does not answer with `script.active_mods` and
+    `game.speed`.
+    """
+    try:
+        facts = world.lua("{mods = script.active_mods, speed = game.speed}")
+    except (FactobotError, OSError):
+        return None, None, None
+    if not isinstance(facts, dict):
+        return None, None, None
+    mods = facts.get("mods")
+    game = mods.get("base") if isinstance(mods, dict) else None
+    mod = mods.get("factobot") if isinstance(mods, dict) else None
+    speed = facts.get("speed")
+    if not isinstance(game, str):
+        game = None
+    if not isinstance(mod, str):
+        mod = None
+    if isinstance(speed, bool) or not isinstance(speed, int | float):
+        speed = None
+    return game, mod, speed
+
+
+def _write_summary(out_dir: Path, summary: dict[str, Any]) -> None:
+    """Replace `summary.json` as a whole, so a signal mid-write cannot truncate it."""
+    temporary = out_dir / f".summary.{os.getpid()}.tmp"
+    try:
+        temporary.write_text(json.dumps(summary, indent=2) + "\n")
+        os.replace(temporary, out_dir / "summary.json")
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def run_playtest(
     task: str,
     out_dir: Path,
@@ -405,6 +512,17 @@ def run_playtest(
     leaves there is copied to the run directory at every autosave and when
     the run ends.
     """
+    # The daemon loads an existing world/save.zip and then ignores --seed and
+    # --save, and it appends to world/calls.jsonl. A reused directory would
+    # play the earlier world while the summary recorded this run's seed.
+    # Continue from that save in a new directory.
+    world_dir = out_dir / "world"
+    save = world_dir / "save.zip"
+    if save.is_file() or (world_dir / "calls.jsonl").is_file():
+        raise SystemExit(
+            f"{out_dir} holds an earlier run's world. "
+            f"Continue it with --save {save} --out <new directory>"
+        )
     if not Path(sandbox.BWRAP).exists():
         raise SystemExit(f"playtests run agents in bubblewrap; install it ({sandbox.BWRAP})")
     for tool in (sandbox.SLIRP4NETNS, sandbox.NSENTER, sandbox.IP):
@@ -459,9 +577,10 @@ def run_playtest(
             max_resumes=max_resumes,
             autosave_minutes=autosave_minutes,
             stop=stop,
+            skills=skills,
         )
         summary["skills"] = [skill.name for skill in skills]
-        (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+        _write_summary(out_dir, summary)
     finally:
         # The home holds a copy of the login: it goes even if the notes fail to copy.
         try:
@@ -488,6 +607,7 @@ def _run(
     max_resumes: int,
     autosave_minutes: float | None,
     stop: threading.Event | None,
+    skills: Sequence[Path] = (),
 ) -> dict[str, Any]:
     transcript = out_dir / "transcript.jsonl"
     # A reused --out may hold an earlier run's transcript. Remove it now, so a
@@ -495,7 +615,12 @@ def _run(
     # turns, cost and answer as this one's.
     transcript.unlink(missing_ok=True)
     started = time.monotonic()
+    started_at = _utc_now()
+    git = _git_state()
     # Unset until the world first answers; a stop during boot can leave them so.
+    game_version: str | None = None
+    mod_version: str | None = None
+    game_speed: int | float | None = None
     start: dict[str, Any] | None = None
     progress: _Progress | None = None
     milestones: dict[str, Any] | None = None
@@ -508,6 +633,8 @@ def _run(
     # Agent processes in a row that failed at once, and the last one's last line.
     quick_failures = 0
     agent_failed: str | None = None
+    # Set when the world fails after it has answered, and nobody stopped the run.
+    error: str | None = None
     agent_calls: list[dict[str, Any]] = []
     # Copied now, next to the `fac` the daemon is about to start from, so every
     # start and resume runs the same build: a `cargo build` during the run
@@ -543,6 +670,7 @@ def _run(
                         f"the world already reached {until} at tick {already}; "
                         "--until needs a milestone the run has yet to reach"
                     )
+            game_version, mod_version, game_speed = _world_versions(world)
             progress = _Progress(world, start)
             milestones = start
             autosaver = (
@@ -647,17 +775,44 @@ def _run(
                     raise
                 stopped = True
                 milestones = progress.milestones
-    except (OSError, FactobotError, RuntimeError):
+    except (OSError, FactobotError, RuntimeError) as err:
         # systemctl stop and Ctrl-C signal the daemon and the sandbox too, so a stop
         # can make start_world (RuntimeError: the daemon exited before it was
         # ready), the first reads of the world or the sandbox's start fail.
-        if not _stop_within(stop, STOP_SIGNAL_GRACE):
+        # Once the world has answered, a failure with no stop signal still ends
+        # the run, and the summary keeps the last poll instead of a traceback.
+        if _stop_within(stop, STOP_SIGNAL_GRACE):
+            stopped = True
+        elif start is None:
             raise
-        stopped = True
+        else:
+            error = f"{type(err).__name__}: {err}"
+            print(f"the world failed ({error}); writing the summary", file=sys.stderr, flush=True)
         milestones = progress.milestones if progress is not None else start
 
     turns, cost, final_answer = _harness_report(harness.name, _events(transcript))
     return {
+        "schema": SCHEMA,
+        "started_at": started_at,
+        "ended_at": _utc_now(),
+        "git": git,
+        "versions": {
+            "factobot": _package_version(),
+            "game": game_version,
+            "mod": mod_version,
+            "protocol": PROTOCOL_VERSION,
+        },
+        "game_speed": game_speed,
+        "task_sha256": _sha256_text(task),
+        "setup_sha256": None if setup is None else _sha256_text(setup),
+        "skill_sha256": {skill.name: _sha256_tree(skill) for skill in skills},
+        "config": {
+            "timeout": timeout,
+            "max_resumes": max_resumes,
+            "autosave_minutes": autosave_minutes,
+            "camera": camera,
+            "listen": listen,
+        },
         "task": task.strip().splitlines()[0] if task.strip() else "",
         "agent": harness.name,
         "model": model,
@@ -666,7 +821,8 @@ def _run(
         "save": os.fspath(save.absolute()) if save else None,
         "exit_code": exit_code,
         "stopped": stopped,
-        "timed_out": exit_code is None and reached is None and not stopped,
+        # A world failure named in `error` is neither a timeout nor a stop.
+        "timed_out": error is None and exit_code is None and reached is None and not stopped,
         "wall_seconds": round(time.monotonic() - started, 1),
         "turns": turns,
         "cost_usd": cost,
@@ -681,6 +837,7 @@ def _run(
         ),
         "resumes": resumes,
         "agent_failed": agent_failed,
+        "error": error,
         "research": progress.research if progress else [],
         "lab_use_by_minute": progress.lab_use if progress else [],
         "autosaves": autosaver.latest() if autosaver else [],
@@ -1190,7 +1347,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--out",
         type=Path,
-        help="output directory [default: target/playtests/<task>-<timestamp>]",
+        help="output directory [default: target/playtests/<task>-<timestamp>-<random>]. "
+        "docs/run-record.md describes summary.json",
     )
     parser.add_argument(
         "--listen",
@@ -1255,9 +1413,11 @@ def main(argv: list[str] | None = None) -> int:
     # cleanup short. A second Ctrl-C interrupts the runner at once.
     stop = threading.Event()
     _set_on_signals(stop, (signal.SIGTERM, signal.SIGHUP, signal.SIGINT))
-    out = (
-        args.out or Path("target/playtests") / f"{args.task.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
-    )
+    # The stamp has one-second resolution, so two runs of one task started in
+    # the same second would share a directory and the second would load the
+    # first's world. The suffix keeps those directories apart.
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    out = args.out or (Path("target/playtests") / f"{args.task.stem}-{stamp}-{os.urandom(4).hex()}")
     setup_file = args.task.with_suffix(".lua")
     summary = run_playtest(
         args.task.read_text(),

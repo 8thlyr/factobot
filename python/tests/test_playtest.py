@@ -1,8 +1,8 @@
-"""The playtest harness stops the agent and cleans up its sandbox home even when
-a harness call fails mid-run, never starts it on a milestone already reached,
-resumes it on the `fac` the run started with, on SIGTERM or Ctrl-C stops the
-agent, saves the world and writes its summary, and takes back only a genuine
-login refresh."""
+"""The playtest harness stops the agent, writes its summary and cleans up its
+sandbox home even when a harness call fails mid-run, never starts it on a
+milestone already reached, resumes it on the `fac` the run started with, on
+SIGTERM or Ctrl-C stops the agent, saves the world and writes its summary, and
+takes back only a genuine login refresh."""
 
 from __future__ import annotations
 
@@ -73,7 +73,13 @@ class BrokenWorld:
                 assert time.monotonic() < give_up, "the agent never started"
                 time.sleep(0.05)
             raise ConnectionError("daemon is gone")
-        return {"tick": 0, "packs": [{"name": "automation-science-pack"}]}
+        pack = {
+            "name": "automation-science-pack",
+            "made_by_hand": 3,
+            "made_by_machine": 0,
+            "used_by_labs": 0,
+        }
+        return {"tick": 40, "packs": [pack]}
 
     def lua(self, _code: str) -> Any:
         return {"tick": 0, "names": {}}
@@ -104,20 +110,54 @@ def test_agent_is_stopped_and_home_removed_when_harness_call_raises(
         yield BrokenWorld(socket_dir / "fac.sock", agent_name)
 
     monkeypatch.setattr(playtest, "start_world", start_world)
-
-    with pytest.raises(ConnectionError, match="daemon is gone"):
-        playtest.run_playtest(
-            "task",
-            tmp_path / "out",
-            command=[os.fspath(agent), "{prompt}"],
-            seed=1,
-            camera=False,
-            timeout=0.2,
-            until="automation-science-pack",
+    monkeypatch.setattr(playtest, "STOP_SIGNAL_GRACE", 0.05)
+    task = tmp_path / "task.md"
+    task.write_text("task\n")
+    saved = {
+        signum: signal.getsignal(signum)
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+    }
+    try:
+        code = playtest.main(
+            [
+                os.fspath(task),
+                "--out",
+                os.fspath(tmp_path / "out"),
+                "--seed",
+                "1",
+                "--timeout",
+                "0.2",
+                "--until",
+                "automation-science-pack",
+                "--",
+                os.fspath(agent),
+                "{prompt}",
+            ]
         )
+    finally:
+        for signum, handler in saved.items():
+            signal.signal(signum, handler)
 
+    # --until is set and the milestone was not reached, so main exits non-zero.
+    assert code == 1
     assert_gone(agent_name)
     assert list(homes.iterdir()) == []
+    summary = json.loads((tmp_path / "out" / "summary.json").read_text())
+    assert summary["error"] == "ConnectionError: daemon is gone"
+    assert summary["stopped"] is False
+    assert summary["timed_out"] is False
+    assert summary["exit_code"] is None
+    assert summary["start_tick"] == 40
+    assert summary["end_tick"] == 40
+    assert summary["packs_at_start"] == summary["packs"]
+    assert summary["packs"] == [
+        {
+            "name": "automation-science-pack",
+            "made_by_hand": 3,
+            "made_by_machine": 0,
+            "used_by_labs": 0,
+        }
+    ]
 
 
 class ReachedWorld:

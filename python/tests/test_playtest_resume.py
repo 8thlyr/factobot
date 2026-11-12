@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 import factobot.playtest as playtest
+from factobot.client import FactobotError
 from factobot.harness import World, start_world
 
 REPO = Path(__file__).resolve().parents[2]
@@ -104,7 +105,8 @@ class RocketWorld:
         }
 
     def lua(self, code: str) -> Any:
-        assert code == playtest.RESEARCHED_LUA
+        if code != playtest.RESEARCHED_LUA:
+            raise FactobotError("game_error", "this stand-in answers only the research read")
         names = ["automation", "logistics"] if self.resumed() else ["logistics"]
         return {"tick": 7300 if self.resumed() else 3000, "names": names}
 
