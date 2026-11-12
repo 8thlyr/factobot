@@ -1,6 +1,6 @@
 # factobot (Python)
 
-Python client for the factobot daemon. Inspect AI tasks and scorers for the benchmark will live here too.
+Python client for the factobot daemon, the test-world harness (`factobot.harness`) and the playtest runner (`python -m factobot.playtest`), which runs any agent harness against a world in a sandbox. The Inspect AI tasks and scorer (`factobot.tasks`) are here too, shelved but kept with their tests (decision 46). `python -m factobot.report` writes a markdown and HTML leaderboard from run outputs.
 
 ```python
 from factobot import Client

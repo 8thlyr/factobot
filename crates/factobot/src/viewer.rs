@@ -110,7 +110,7 @@ impl Viewer {
                     command.arg("--window-size").arg("1280x720");
                     force_x11(command, display);
                 } else if let Some(display) = &window {
-                    // Leave WAYLAND_DISPLAY set. On jcnuc the Hyprland
+                    // Leave WAYLAND_DISPLAY set. On a Hyprland desktop the
                     // session attaches only when both variables are present.
                     command.env("DISPLAY", display);
                 }
@@ -210,8 +210,8 @@ pub async fn watch(
 
 /// What to do when a windowed client has no X11 display.
 const WINDOW_DISPLAY_HINT: &str = concat!(
-    "Open the window on a desktop host (jcnuc), from a terminal on that desktop, ",
-    "or set DISPLAY to that session's display. On jcnuc that is DISPLAY=:0, ",
+    "Open the window on a desktop host, from a terminal on that desktop, ",
+    "or set DISPLAY to that session's display. On a Hyprland desktop that is DISPLAY=:0, ",
     "and WAYLAND_DISPLAY must be the Hyprland socket (often wayland-1), or the client cannot attach. ",
     "A shell that did not inherit the desktop has to export both."
 );
@@ -494,7 +494,7 @@ enum Atlas {
 const ATLAS_FILES: [&str; 2] = ["atlas-cache.dat", "crop-cache.dat"];
 
 /// Where clients of `kind` publish the atlas cache they build. Factorio
-/// builds a different atlas for each renderer (on jcnuc, llvmpipe picks the
+/// builds a different atlas for each renderer (on one desktop, llvmpipe picks the
 /// very-high preset with 16384-pixel bitmaps and the Intel GPU a lower one
 /// with 8192) and rejects one built by another. The camera always renders
 /// on llvmpipe under Xvfb, and windowed clients usually on the desktop's
@@ -896,7 +896,7 @@ mod tests {
         assert!(server_spec_error(":34197").is_some());
         assert!(server_spec_error("anvil:34197").is_none());
         assert!(server_spec_error("[::1]:34197").is_none());
-        assert!(server_spec_error("100.89.40.47:34198").is_none());
+        assert!(server_spec_error("192.0.2.10:34198").is_none());
     }
 
     #[test]
