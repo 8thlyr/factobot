@@ -219,8 +219,8 @@ const WINDOW_DISPLAY_HINT: &str = concat!(
 /// Where a playtest or rocket run prints the address `fac watch` should use.
 const SERVER_HINT: &str = concat!(
     "Use the address and port the run printed on stderr ",
-    "(`watch with: fac watch <address>:<port>`). `mise run watch` reads HOST and ",
-    "defaults to anvil, port 34197, which is not the port a playtest or rocket run picked."
+    "(`watch with: fac watch <address>:<port>`). `mise run watch` reads HOST, ",
+    "and a missing port means 34197, which is not the port a playtest or rocket run picked."
 );
 
 fn missing_display_message(wayland_set: bool) -> String {
@@ -891,10 +891,10 @@ mod tests {
 
     #[test]
     fn server_spec_requires_a_numeric_port() {
-        assert!(server_spec_error("anvil").is_some());
-        assert!(server_spec_error("anvil:abc").is_some());
+        assert!(server_spec_error("gamehost").is_some());
+        assert!(server_spec_error("gamehost:abc").is_some());
         assert!(server_spec_error(":34197").is_some());
-        assert!(server_spec_error("anvil:34197").is_none());
+        assert!(server_spec_error("gamehost:34197").is_none());
         assert!(server_spec_error("[::1]:34197").is_none());
         assert!(server_spec_error("192.0.2.10:34198").is_none());
     }
@@ -906,12 +906,12 @@ mod tests {
   20.000 Error ClientMultiplayerManager.cpp:85: MultiplayerManager failed: \"Could not establish network communication with server.\"
 ";
         let msg = watch_exit_message(
-            "anvil:34197",
+            "gamehost:34197",
             std::path::Path::new("/tmp/client.log"),
             &exit_code(1),
             log,
         );
-        assert!(msg.contains("anvil:34197"), "{msg}");
+        assert!(msg.contains("gamehost:34197"), "{msg}");
         assert!(msg.contains("watch with: fac watch"), "{msg}");
         assert!(msg.contains("Factorio said:"), "{msg}");
         assert!(
@@ -925,7 +925,7 @@ mod tests {
     fn display_failure_in_the_log_repeats_the_hint() {
         let log = "0.001 Error SDL: No available video device\n";
         let msg = watch_exit_message(
-            "anvil:34197",
+            "gamehost:34197",
             std::path::Path::new("client.log"),
             &exit_code(1),
             log,
@@ -938,7 +938,7 @@ mod tests {
     #[test]
     fn other_exit_keeps_the_log_path() {
         let msg = watch_exit_message(
-            "anvil:34197",
+            "gamehost:34197",
             std::path::Path::new("/tmp/w/client.log"),
             &exit_code(1),
             "loading\n",

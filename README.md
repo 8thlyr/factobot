@@ -102,8 +102,6 @@ Red science, the first ladder stage, is a fresh map until labs research with an 
 - [`docs/decisions.md`](docs/decisions.md): design record, including how a stage is scored.
 - [`docs/development.md`](docs/development.md): contributor setup, tests, and the live game.
 
-The Inspect AI tasks (`inspect eval factobot/red_science`) are shelved, not removed: their code and tests stay, and `docs/development.md` (Benchmark runs) has the command. The MCP server and the synthetic top-down render in `docs/decisions.md` (decisions 4, 7 and 11) are not built yet.
-
 The Inspect AI tasks (`inspect eval factobot/red_science`) are shelved, not removed (decision 46): their code and tests stay, and the [quickstart](docs/quickstart.md#red-science) has the command. The MCP server and the synthetic top-down render in `docs/decisions.md` (decisions 4, 7 and 11) are not built yet.
 
 ## License

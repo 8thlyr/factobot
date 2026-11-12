@@ -1,7 +1,5 @@
 # factobot
 
-Home repo: JC's private `8thlyr/jc-skills` holds global rules, host notes, and the map of JC's other repos. If `~/repos/jc-skills` exists, or your credentials can clone the repo there, read its `AGENTS.md`. If neither is true (cloud agents, the PR loop's token, outside contributors), skip it: this file and `docs/` are everything you need to work on factobot. This file is factobot-only.
-
 A Factorio benchmark for AI agents, built for public release: agents play through the `fac` CLI in real time, under the limits a human player has. `docs/decisions.md` is the source of truth for design; read it before changing behavior, and record any new decision there with its reason.
 
 ## Layout and commands
@@ -11,7 +9,7 @@ A Factorio benchmark for AI agents, built for public release: agents play throug
 - `mise run check` before every push: format, lint and unit tests. CI runs the same tasks.
 - There are no live tests (decision 88). A change to the daemon, the mod or the protocol is proved by its unit tests and by observing the game as Verifying game behavior below says; say in the PR what you observed.
 - `mise run fmt` formats and `mise run lint` checks Rust, Python and Lua. To check a single file, run ruff and basedpyright through uv: `uv run --project python ruff check <path>`, `uv run --project python ruff format <path>`, `uv run --project python basedpyright --project python`. They live in the uv venv, not on PATH, and `mise exec -- ruff` fails too. StyLua is a mise tool, so a bare `stylua` works.
-- Overnight runs are in `docs/development.md` (Playtests, Rocket run, Seeing the game). `TIMEOUT=0 mise run rocket` (like `--timeout 0`) stops the agent as soon as the world has booted, so it is not unlimited; a huge `TIMEOUT` such as `999999999` removes the time cap, and the run still ends at the rocket, after 100 resumes, or when stopped by hand. `mise run watch` and `mise run dev` on jcnuc need the Hyprland session's `DISPLAY=:0` and `WAYLAND_DISPLAY`, or the window cannot attach.
+- Overnight runs are in `docs/development.md` (Playtests, Rocket run, Seeing the game). `TIMEOUT=0 mise run rocket` (like `--timeout 0`) stops the agent as soon as the world has booted, so it is not unlimited; a huge `TIMEOUT` such as `999999999` removes the time cap, and the run still ends at the rocket, after 100 resumes, or when stopped by hand. `mise run watch` and `mise run dev` on a Hyprland desktop need the Hyprland session's `DISPLAY=:0` and `WAYLAND_DISPLAY`, or the window cannot attach.
 
 ## Verifying game behavior
 
@@ -40,7 +38,7 @@ Observe the game; never infer its state from your own code. `docs/development.md
 - Tests catch behavior a caller would notice. Mocks of the game prove nothing about the game: observe it in a test world instead.
 - Secrets live in `.env.local` (gitignored). Name the key, never print its value.
 - Docs and PR text: plain sentences, no em dashes.
-- PRs target `main` and merge with merge commits. File them and turn on auto-merge (`gh pr merge N --merge --auto`): a ruleset requires the `Lint and test` check, and GitHub merges once it is green. factobot is not in the anvil review loop: JC took it out on 2026-11-11 because every run spends Claude usage, so no `review-gate` status is coming and nothing reviews your PR. Leave `.github/review-loop.toml` in place; turning the loop back on is one line in `~/.config/prgate/repos.toml`, and the `needs-review` label on Dependabot PRs is kept for that. To wait for the merge, run this loop. It ends when the PR merges or closes, or when a required check fails, since auto-merge never merges a PR with a red required check. A failed `gh` call (network, auth, rate limit) is retried rather than read as an end state:
+- PRs target `main` and merge with merge commits. File them and turn on auto-merge (`gh pr merge N --merge --auto`): a ruleset requires the `Lint and test` check, and GitHub merges once it is green. No automated reviewer runs on this repo, so no `review-gate` status is coming. Leave `.github/review-loop.toml` and the `needs-review` label on Dependabot PRs in place; they are kept for a review loop that is switched off. To wait for the merge, run this loop. It ends when the PR merges or closes, or when a required check fails, since auto-merge never merges a PR with a red required check. A failed `gh` call (network, auth, rate limit) is retried rather than read as an end state:
 
   ```sh
   while :; do

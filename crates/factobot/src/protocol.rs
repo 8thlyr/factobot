@@ -1,7 +1,7 @@
 //! Daemon socket protocol, version 3.
 //!
 //! Newline-delimited JSON over a Unix socket. Every client (the `fac` CLI, the
-//! Python package, the MCP server) speaks this protocol; `docs/protocol.md`
+//! Python package; an MCP server later) speaks this protocol; `docs/protocol.md`
 //! is the human-readable spec and must change with this file.
 
 use serde::{Deserialize, Serialize};

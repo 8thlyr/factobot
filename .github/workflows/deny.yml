@@ -19,7 +19,7 @@ jobs:
   cargo-deny:
     name: cargo deny check
     # GitHub-hosted. This job only reads the lockfile and must not move
-    # to the anvil self-hosted runner.
+    # to the self-hosted runner.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

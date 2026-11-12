@@ -62,8 +62,8 @@ description = "Persistent world with a camera whose game port listens on this ho
 run = "cargo build && target/debug/fac daemon --camera --listen $(tailscale ip -4) --seed ${SEED:-1}"
 
 [tasks.watch]
-description = "Watch a world in a window on this display: HOST=<address>:<port> mise run watch (default anvil:34197). A playtest or rocket run prints the address on its `watch with:` line. On a Hyprland desktop set DISPLAY=:0 and the session's WAYLAND_DISPLAY"
-run = "cargo build && target/debug/fac watch ${HOST:-anvil}"
+description = "Watch a world in a window on this display: HOST=<address>:<port> mise run watch (HOST is required). A playtest or rocket run prints the address on its `watch with:` line. On a Hyprland desktop set DISPLAY=:0 and the session's WAYLAND_DISPLAY"
+run = "cargo build && target/debug/fac watch ${HOST:?set HOST=<address>:<port>, the address a run prints on its watch with: line}"
 
 [tasks.playtest]
 description = "Run an agent (Claude Code, omp or any command) against a fresh world, sandboxed with only fac: mise run playtest -- playtests/smoke.md [--agent omp]"
