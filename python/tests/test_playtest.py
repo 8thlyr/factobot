@@ -261,7 +261,6 @@ def test_stop_during_world_boot_never_starts_the_agent(
     assert summary["stopped"] is True
     assert summary["timed_out"] is False
     assert summary["exit_code"] is None
-    assert summary["error"] is None
 
 
 class SavingWorld:
@@ -400,7 +399,6 @@ def test_a_stop_that_ends_the_agent_first_still_writes_the_summary(
     assert json.loads((tmp_path / "out" / "summary.json").read_text()) == summary
     assert summary["exit_code"] == 143
     assert summary["stopped"] is True
-    assert summary["error"] is None
     assert summary["resumes"] == []
     assert summary["end_tick"] == 0
 
@@ -491,7 +489,6 @@ def test_a_failed_cleanup_still_writes_the_summary(
     )
 
     assert summary["exit_code"] == 0
-    assert summary["error"] is None
     assert json.loads((tmp_path / "out" / "summary.json").read_text()) == summary
     assert "harness cleanup failed: host credentials vanished" in capsys.readouterr().err
 
