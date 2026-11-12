@@ -88,11 +88,11 @@ enum Command {
     /// the daemon's file for file. SERVER is `host` or `host:port` (port
     /// 34197 when omitted). A playtest or rocket run prints the one to use on
     /// stderr (`watch with: fac watch <address>:<port>`). `mise run watch`
-    /// passes its HOST environment variable as SERVER, default anvil.
+    /// passes its HOST environment variable as SERVER, and needs it set.
     /// Returns when the window closes. Harness use only.
     #[command(
         hide = true,
-        after_help = "Examples:\n  fac watch anvil\n  fac watch 192.0.2.10:34198\n  HOST=192.0.2.10:34198 mise run watch\n  fac watch anvil --name factobot-watch-laptop\n\nRun this where DISPLAY is set, such as a terminal on that machine's desktop. On a Hyprland desktop also set WAYLAND_DISPLAY to the Hyprland socket, or the window cannot attach. A missing DISPLAY fails before Factorio starts."
+        after_help = "Examples:\n  fac watch gamehost\n  fac watch 192.0.2.10:34198\n  HOST=192.0.2.10:34198 mise run watch\n  fac watch gamehost --name factobot-watch-laptop\n\nRun this where DISPLAY is set, such as a terminal on that machine's desktop. On a Hyprland desktop also set WAYLAND_DISPLAY to the Hyprland socket, or the window cannot attach. A missing DISPLAY fails before Factorio starts."
     )]
     Watch {
         /// Server as `host` or `host:port` (port 34197 by default).

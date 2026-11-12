@@ -13,7 +13,7 @@ from factobot.tasks import fac_argv
     [
         ("fac dev lua game.tick", "dev"),
         ("fac daemon --seed 1", "daemon"),
-        ("fac watch anvil", "watch"),
+        ("fac watch gamehost", "watch"),
         ("fac --socket /tmp/other.sock status", "--socket"),
         ("fac --socket=/tmp/other.sock status", "--socket"),
         ("fac status --socket /tmp/other.sock", "--socket"),

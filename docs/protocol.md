@@ -1,6 +1,6 @@
 # Daemon protocol, version 3
 
-Every factobot client (the `fac` CLI, the Python package, the MCP server) talks to the daemon with this protocol. The Rust types in `crates/factobot/src/protocol.rs` are the reference implementation; change both together and bump the version on any breaking change.
+Every factobot client (the `fac` CLI and the Python package; an MCP server later, decision 7) talks to the daemon with this protocol. The Rust types in `crates/factobot/src/protocol.rs` are the reference implementation; change both together and bump the version on any breaking change.
 
 ## Transport
 
