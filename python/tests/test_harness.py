@@ -91,6 +91,9 @@ def test_reap_kills_a_process_that_outlives_the_timeout() -> None:
     process = subprocess.Popen(["sleep", "60"])
     try:
         sandbox.reap(process, timeout=0.2)
+        # reap waits only `timeout` after its SIGKILL; on a loaded machine the
+        # exit can land later. The signal that ended it is what matters.
+        process.wait(timeout=5)
         assert process.returncode == -signal.SIGKILL
     finally:
         if process.poll() is None:
