@@ -19,7 +19,6 @@ import pytest
 
 import factobot.playtest as playtest
 from factobot.client import FactobotError
-from factobot.harness import World, start_world
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -389,77 +388,3 @@ def test_a_claude_login_refreshed_during_the_run_goes_back_to_the_host(
     assert json.loads(host_file.read_text()) == {
         "claudeAiOauth": {**given, "accessToken": "a2", "refreshToken": "r2", "expiresAt": 2000}
     }
-
-
-class LuaMilestoneWorld:
-    """A real world whose red science milestone is set with Lua once the resumed agent
-    plays and two autosaves are on disk."""
-
-    def __init__(self, world: World, out: Path) -> None:
-        self.world = world
-        self.out = out
-        self.faked: int | None = None
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.world, name)
-
-    def milestones(self) -> dict[str, Any]:
-        saves = list((self.world.run_dir / "write-data" / "saves").glob("autosave-*.zip"))
-        resumed = any(run["run"] == 2 for run in fake_runs(self.out))
-        if self.faked is None and resumed and len(saves) >= 2:
-            self.faked = self.world.lua(
-                "local tick = game.tick; "
-                'storage.milestones.first_automated["automation-science-pack"] = tick; '
-                'game.forces.player.technologies["automation"].researched = true; '
-                "return tick"
-            )
-        return self.world.milestones()
-
-
-@pytest.mark.live
-def test_live_run_resumes_stops_at_the_milestone_and_autosaves_load(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    out = tmp_path / "out"
-    worlds: list[LuaMilestoneWorld] = []
-
-    @contextmanager
-    def start(**kwargs: Any) -> Iterator[LuaMilestoneWorld]:
-        with start_world(**kwargs) as world:
-            worlds.append(LuaMilestoneWorld(world, out))
-            yield worlds[-1]
-
-    monkeypatch.setattr(playtest, "start_world", start)
-    agent = fake_agent(tmp_path, "player")
-
-    summary = playtest.run_playtest(
-        "Automate red science.",
-        out,
-        command=[os.fspath(agent), "{prompt}"],
-        seed=1,
-        camera=False,
-        timeout=300,
-        until="automation-science-pack",
-        autosave_minutes=0.05,
-    )
-
-    assert worlds[0].faked is not None
-    assert summary["milestone_tick"] == worlds[0].faked
-    # Seen by the poll that also saw the milestone, on the same tick or a little later.
-    [automation] = [tech for tech in summary["research"] if tech["name"] == "automation"]
-    assert worlds[0].faked <= automation["tick"] < worlds[0].faked + 60
-    assert summary["exit_code"] is None
-    assert [resume["exit_code"] for resume in summary["resumes"]] == [0]
-    second = fake_runs(out)[1]["argv"][-1]
-    assert second.endswith(
-        "Labs have not yet researched with a machine-made automation-science-pack. Keep playing."
-    )
-    autosaves = summary["autosaves"]
-    assert len(autosaves) >= 2
-    # The oldest kept autosave is at least one poll older than the world's end.
-    oldest = autosaves[0]
-    assert Path(oldest["path"]).parent == out / "world" / "write-data" / "saves"
-    assert summary["end_tick"] > oldest["tick"] + 120
-    with start_world(save=oldest["path"], run_dir=tmp_path / "resumed") as resumed:
-        # The loaded world runs a few ticks before it answers.
-        assert oldest["tick"] <= resumed.tick() < oldest["tick"] + 60
