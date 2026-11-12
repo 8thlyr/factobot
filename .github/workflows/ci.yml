@@ -50,7 +50,10 @@ jobs:
           exit 1
       - name: Install sandbox tools
         if: runner.environment == 'github-hosted'
-        run: sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y bubblewrap slirp4netns nftables
+        # Ubuntu installs nft in /usr/sbin; the sandbox calls /usr/bin/nft.
+        run: |
+          sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y bubblewrap slirp4netns nftables
+          [ -e /usr/bin/nft ] || sudo ln -s /usr/sbin/nft /usr/bin/nft
       - name: Allow bubblewrap user namespaces
         # Same as the hosted job below. Never on the self-hosted runner.
         if: runner.environment == 'github-hosted'
@@ -78,7 +81,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install sandbox tools
-        run: sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y bubblewrap slirp4netns nftables
+        # Ubuntu installs nft in /usr/sbin; the sandbox calls /usr/bin/nft.
+        run: |
+          sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y bubblewrap slirp4netns nftables
+          [ -e /usr/bin/nft ] || sudo ln -s /usr/sbin/nft /usr/bin/nft
       - name: Allow bubblewrap user namespaces
         # Hosted images block unprivileged user namespaces, which stops
         # bwrap. Ubuntu 26.04 also loads an AppArmor profile that the sysctl
