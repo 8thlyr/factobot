@@ -1,5 +1,5 @@
 """Decision 18's throughput gate and decision 23's score, on synthetic reports:
-the live tests can't run the ten game minutes a passing gate needs."""
+no test world runs the ten game minutes a passing gate needs."""
 
 from __future__ import annotations
 

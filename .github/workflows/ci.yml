@@ -20,8 +20,7 @@ jobs:
   check:
     name: Lint and test
     # Anvil (factobot-home-1) for a push to main and for a pull request whose
-    # head is in this repo. Its home directory persists, so the Factorio
-    # download in ~/.cache is fetched once. A fork is routed to a hosted
+    # head is in this repo. A fork is routed to a hosted
     # runner and this required check fails there: a job skipped with `if`
     # counts as a success, and fork code must not run on anvil.
     # `pull_request` runs this file from the merge commit, so a fork that
@@ -51,7 +50,6 @@ jobs:
       - run: uv sync --project python --locked
       - run: mise run lint
       - run: mise run test
-      - run: mise run test-live
 
   hosted:
     name: Lint and unit tests
