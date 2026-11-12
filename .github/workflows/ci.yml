@@ -59,7 +59,7 @@ jobs:
           if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then
             sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
           fi
-          bwrap --unshare-all --die-with-parent -- /bin/true
+          bwrap --ro-bind / / --unshare-all --die-with-parent -- /bin/true
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
       - uses: Swatinem/rust-cache@v2
@@ -89,7 +89,7 @@ jobs:
           if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then
             sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
           fi
-          bwrap --unshare-all --die-with-parent -- /bin/true
+          bwrap --ro-bind / / --unshare-all --die-with-parent -- /bin/true
       - uses: jdx/mise-action@v5
       - uses: Swatinem/rust-cache@v2
       - run: uv sync --project python --locked
