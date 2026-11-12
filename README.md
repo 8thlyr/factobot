@@ -79,7 +79,7 @@ Every agent command prints one JSON object on stdout and exits non-zero when the
 
 ## Results
 
-A run writes a directory under `target/playtests/<task>-<time>/`. The runner also prints the same summary on stdout.
+A run writes a directory under `target/playtests/<task>-<time>-<random>/`. The runner also prints the same summary on stdout.
 
 | File | What it is |
 |---|---|
@@ -89,7 +89,7 @@ A run writes a directory under `target/playtests/<task>-<time>/`. The runner als
 | `world/save.zip` | The world, written when the server quits |
 | `world/server.log`, `world/daemon.log` | The game log and the daemon log |
 
-On a scored run (`--until automation-science-pack` or `--until rocket`), `milestone_tick` is the tick the harness saw the goal, and the process exits 0 only when that field is set. The stage time in ticks is `milestone_tick - start_tick`. Compute the score from those two fields. The summary stores the ticks.
+On a scored run (`--until automation-science-pack` or `--until rocket`), `milestone_tick` is the tick the harness saw the goal, and the process exits 0 only when that field is set. The stage time in ticks is `milestone_tick - start_tick`. `mise run report` scores every run under `target/playtests` and writes a markdown and HTML leaderboard (`docs/development.md`, Leaderboard).
 
 Red science, the first ladder stage, is a fresh map until labs research with an automation science pack made by a machine. Hand-crafted packs do not count. The reference time is 5 hours, which is 1,080,000 ticks at 60 ticks a second. The score is that reference divided by the stage time, when the milestone falls inside twice the reference (10 hours, 2,160,000 ticks). A run that misses the milestone scores 0.25. Later ladder stages need fixed starting saves, which this repo does not include yet. A run that passes `--skill` is assisted. The rocket task is one of those. Report its time apart from benchmark scores.
 

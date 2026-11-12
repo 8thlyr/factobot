@@ -48,7 +48,7 @@ mise run playtest -- playtests/smoke.md --timeout 180 -- \
 
 `--timeout` is seconds of the agent's own run, counted after the world has booted. The default is 1800. `0` stops the agent as soon as it starts. There is no unlimited value. A long run uses a large count such as `999999999`.
 
-The runner prints the summary on stdout and writes it to `target/playtests/smoke-<YYYYMMDD-HHMMSS>/summary.json`. The process exits 0 when the agent process exits 0. This task has no milestone, so a successful script is a successful run.
+The runner prints the summary on stdout and writes it to `target/playtests/smoke-<YYYYMMDD-HHMMSS>-<random>/summary.json`. The process exits 0 when the agent process exits 0. This task has no milestone, so a successful script is a successful run.
 
 What the agent can call is `fac --help`. Positions are map tiles as `X,Y` (x east, y south). A few that the help itself uses:
 
@@ -78,35 +78,7 @@ The run directory:
 
 `calls.jsonl` fields are `unix_ms`, `duration_ms`, `surface` (`agent` or `dev`), `tick`, `method`, `params`, and `response`. A screenshot response logs the PNG length instead of the image.
 
-`summary.json` fields:
-
-| Field | Meaning |
-|---|---|
-| `task` | First line of the task file |
-| `agent` | Harness name. `claude`, `omp`, or the command name (`python3` for the smoke script) |
-| `model` | Model name for a preset. Null for a custom command unless you passed `--model` |
-| `seed` | Map seed. Null when the run started from `--save` |
-| `save` | Absolute path of the save, or null |
-| `exit_code` | The agent process's exit code. Null if the runner stopped it |
-| `stopped` | True when a signal ended the run |
-| `timed_out` | True when `--timeout` ended the run before any milestone and before a stop signal |
-| `wall_seconds` | Wall time of the run, including world boot, to 0.1 s |
-| `turns`, `cost_usd` | From Claude Code's own report. Null for omp and for a custom command |
-| `final_answer` | Claude Code's result text, or omp's last assistant message. Null for a custom command. The smoke script's line is in `transcript.jsonl` |
-| `fac_calls`, `fac_errors` | Agent-socket calls, and how many came back `ok: false` |
-| `methods` | Agent methods used, sorted |
-| `response_bytes` | `total` and `by_method`: size of the daemon's responses as compact JSON |
-| `until` | The `--until` goal, or null |
-| `milestone_tick` | Tick the goal was reached, or null. Set only when `--until` is set |
-| `start_tick`, `end_tick` | Game tick when the agent started, and the last tick the runner read. Null if the world never answered |
-| `packs_at_start`, `packs` | Science packs with a non-zero count: `name`, `made_by_hand`, `made_by_machine`, `used_by_labs` |
-| `research` | Technologies that finished during the run: `name`, and the `tick` of the poll that first saw each one |
-| `lab_use_by_minute` | For each game minute a poll fell in: `tick` and `used_by_labs` |
-| `resumes` | With `--until`, each early quit: `exit_code`, `tick`, `wall_seconds` |
-| `agent_failed` | Set when the agent exited non-zero within 30 seconds with no `fac` call, twice in a row. The runner then stops resuming it |
-| `autosaves` | Saves written by `--autosave-minutes`, with their ticks |
-| `skills` | Skill directory names passed with `--skill`. A run with any is assisted. Report it apart from benchmark scores |
-| `out_dir` | This directory |
+`docs/run-record.md` lists every `summary.json` field, its type and when it is null.
 
 A smoke summary from the script above has `until` and `milestone_tick` null, `turns` and `cost_usd` null, and `methods` of `["status"]`.
 
@@ -118,7 +90,7 @@ For red science, take the ticks from the summary:
 stage_ticks = milestone_tick - start_tick
 ```
 
-The reference is 5 hours. At 60 ticks a second that is 1,080,000 ticks. If `stage_ticks` is within twice that (2,160,000 ticks, 10 hours), the score is `1080000 / stage_ticks`. Above 1.00 is faster than the reference. If the milestone is missing, or later than that cap, the score is 0.25. The runner records the ticks. Apply the ratio yourself. `--timeout` is a wall-clock limit on the agent. At game speed 1, 36000 seconds is the same 10 hour budget. The score still uses ticks.
+The reference is 5 hours. At 60 ticks a second that is 1,080,000 ticks. If `stage_ticks` is within twice that (2,160,000 ticks, 10 hours), the score is `1080000 / stage_ticks`. Above 1.00 is faster than the reference. If the milestone is missing, or later than that cap, the score is 0.25. The runner records the ticks, and `mise run report` applies the ratio to every run under `target/playtests` (`docs/development.md`, Leaderboard). `--timeout` is a wall-clock limit on the agent. At game speed 1, 36000 seconds is the same 10 hour budget. The score still uses ticks.
 
 `packs` is how you see why a milestone did or did not fire. `made_by_machine` for `automation-science-pack` counts only after you subtract what the agent crafted by hand. `milestone_tick` is the tick labs had used more packs than were ever hand-crafted.
 
