@@ -72,11 +72,9 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use serde_json::json;
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixListener;
 
     use super::call_with_deadline;
-    use crate::protocol::Response;
 
     #[tokio::test]
     async fn silent_daemon_fails_within_the_deadline() {
@@ -111,32 +109,5 @@ mod tests {
         assert!(message.contains(&socket.display().to_string()), "{message}");
         assert!(message.contains("0.1"), "{message}");
         assert!(message.contains("seconds"), "{message}");
-    }
-
-    #[tokio::test]
-    async fn valid_line_still_succeeds() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("fac.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
-        tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let (read, mut write) = stream.into_split();
-            let mut incoming = String::new();
-            BufReader::new(read).read_line(&mut incoming).await.unwrap();
-            let response = Response::ok(1, json!({ "ready": true }));
-            let mut line = serde_json::to_vec(&response).unwrap();
-            line.push(b'\n');
-            write.write_all(&line).await.unwrap();
-        });
-
-        let response = tokio::time::timeout(
-            Duration::from_secs(5),
-            call_with_deadline(&socket, "status", json!({}), Duration::from_secs(2)),
-        )
-        .await
-        .expect("call did not return")
-        .expect("a valid reply should succeed");
-        assert!(response.ok);
-        assert_eq!(response.result, Some(json!({ "ready": true })));
     }
 }

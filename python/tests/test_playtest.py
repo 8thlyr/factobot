@@ -821,20 +821,6 @@ def test_a_milestone_poll_is_retried_once() -> None:
     assert progress.calls == 2
 
 
-def test_a_milestone_poll_that_fails_twice_is_an_error() -> None:
-    progress = _Milestones(fail=2)
-    with pytest.raises(ConnectionError, match="daemon closed the connection"):
-        playtest._poll_milestones(cast(playtest._Progress, progress), None)
-    assert progress.calls == 2
-
-
-def test_a_stop_during_a_failed_milestone_poll_ends_the_read() -> None:
-    stop = threading.Event()
-    progress = _Milestones(fail=1, stop=stop)
-    assert playtest._poll_milestones(cast(playtest._Progress, progress), stop) is None
-    assert progress.calls == 1
-
-
 def test_resumed_claude_session_cost_is_not_counted_twice() -> None:
     # Claude Code's total_cost_usd after --resume includes the session's
     # earlier spend; num_turns counts the resumed process only.

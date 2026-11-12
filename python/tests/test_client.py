@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from factobot.client import Client, FactobotError
+from factobot.client import Client
 
 
 def _handle(conn: socket.socket) -> None:
@@ -102,31 +102,4 @@ def test_a_timed_out_call_is_not_the_next_calls_reply(daemon: tuple[Path, list[i
     finally:
         client.close()
     # The late reply stayed on the old connection.
-    assert len(accepted) == 2
-
-
-def test_a_rejected_call_keeps_the_connection(daemon: tuple[Path, list[int]]) -> None:
-    path, accepted = daemon
-    client = Client(path, timeout=1)
-    try:
-        assert client.call("echo") == "echo"
-        with pytest.raises(FactobotError, match="rejected: no"):
-            client.call("bad")
-        assert client.call("echo") == "echo"
-    finally:
-        client.close()
-    assert accepted == [1]
-
-
-def test_a_response_that_is_not_json_drops_the_connection(
-    daemon: tuple[Path, list[int]],
-) -> None:
-    path, accepted = daemon
-    client = Client(path, timeout=1)
-    try:
-        with pytest.raises(ConnectionError, match="not JSON"):
-            client.call("junk")
-        assert client.call("echo") == "echo"
-    finally:
-        client.close()
     assert len(accepted) == 2

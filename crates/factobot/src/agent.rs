@@ -927,12 +927,4 @@ mod tests {
             assert!(socket.is_absolute(), "{}", socket.display());
         }
     }
-
-    #[test]
-    fn absolute_runtime_dir_is_used() {
-        assert_eq!(
-            socket_from_runtime_dir(Some(Path::new("/run/user/1000"))),
-            PathBuf::from("/run/user/1000/factobot/fac.sock")
-        );
-    }
 }

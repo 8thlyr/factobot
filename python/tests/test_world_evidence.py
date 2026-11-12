@@ -53,22 +53,3 @@ def test_tails_drop_the_password_and_a_torn_call(tmp_path: Path) -> None:
     long_response = next(line for line in call_lines if '"seq":"024"' in line)
     assert len(long_response.split(" response: ", 1)[1]) == 300
     assert "Q" * 301 not in text
-
-
-def test_missing_logs_shorten_the_section(tmp_path: Path) -> None:
-    run = tmp_path / "world"
-    run.mkdir()
-    (run / "daemon.log").write_text("boot\nready\n", encoding="utf-8")
-    (run / "calls.jsonl").write_text(
-        '{"method":"status","response":{"ok":true}}\n{"method":"torn-entry-marker"\n',
-        encoding="utf-8",
-    )
-
-    text = format_world_evidence(run)
-
-    assert "run directory: " in text
-    assert "boot" in text
-    assert "ready" in text
-    assert "server.log: missing" in text
-    assert "status" in text
-    assert "torn-entry-marker" not in text

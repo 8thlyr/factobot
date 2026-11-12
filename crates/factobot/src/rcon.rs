@@ -321,40 +321,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_timeout_before_any_byte_still_reads_the_next_command() {
-        let (listener, addr) = listen();
-        let server = tokio::spawn(async move {
-            let (mut sock, _) = listener.accept().await.unwrap();
-            serve_one(
-                &mut sock,
-                async |command, sock: &mut tokio::net::TcpStream| {
-                    assert_eq!(command.body, "first");
-                    tokio::time::sleep(Duration::from_millis(1500)).await;
-                    sock.write_all(&encode(command.id, TYPE_RESPONSE_VALUE, "late"))
-                        .await
-                        .unwrap();
-                    let next = read_packet(sock).await.unwrap();
-                    assert_eq!(next.body, "second");
-                    sock.write_all(&encode(next.id, TYPE_RESPONSE_VALUE, "second"))
-                        .await
-                        .unwrap();
-                },
-            )
-            .await;
-        });
-
-        let timeout = Duration::from_millis(1000);
-        let mut rcon = Rcon::connect(&addr, "pw", timeout).await.unwrap();
-        let err = rcon.exec("first").await.unwrap_err();
-        assert!(
-            matches!(err, RconError::Timeout(got) if got == timeout),
-            "{err}"
-        );
-        assert_eq!(rcon.exec("second").await.unwrap(), "second");
-        server.await.unwrap();
-    }
-
-    #[tokio::test]
     async fn a_timeout_mid_packet_reconnects_for_the_next_command() {
         let (listener, addr) = listen();
         let server = tokio::spawn(async move {

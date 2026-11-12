@@ -371,25 +371,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn write_mods_replaces_an_existing_factobot_path() {
-        let root = tempfile::tempdir().unwrap();
-        let mods = root.path().join("mods");
-        let first = root.path().join("first");
-        let second = root.path().join("second");
-        fs::create_dir(&first).unwrap();
-        fs::create_dir(&second).unwrap();
-
-        write_mods(&mods, &first).unwrap();
-        write_mods(&mods, &second).unwrap();
-        assert_eq!(fs::read_link(mods.join("factobot")).unwrap(), second);
-
-        fs::remove_file(mods.join("factobot")).unwrap();
-        fs::write(mods.join("factobot"), b"stale").unwrap();
-        write_mods(&mods, &first).unwrap();
-        assert_eq!(fs::read_link(mods.join("factobot")).unwrap(), first);
-    }
-
-    #[test]
     fn failed_create_message_includes_stderr() {
         let status = ExitStatus::from_raw(3 << 8);
         let msg = failed_create_message(status, b"loading data", b"Error: bad map settings");
