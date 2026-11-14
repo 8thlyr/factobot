@@ -1,34 +1,57 @@
-"""Timelapse framing and captions: the picture keeps the whole factory in view, and
-captions name what happened during the run, at the tick it happened."""
+"""Timelapse framing and captions: the picture keeps the factory in view without
+jumping or pumping, and captions name what happened during the run, at the tick
+it happened."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from factobot.timelapse import Box, milestone_events, next_frame
+from factobot.timelapse import Box, core_box, milestone_events, next_frame
 
 
-def test_the_frame_grows_to_hold_the_factory_and_never_shrinks() -> None:
+def test_the_frame_zooms_out_to_the_factory_then_settles_in_slowly() -> None:
     frame = next_frame(None, None, (10.0, 5.0))
     assert frame.center == (10.0, 5.0)
     assert round(frame.width / frame.height, 6) == round(16 / 9, 6)
 
-    # An outpost far to the east: the frame zooms out over several frames.
+    # The factory spreads east: the frame zooms out over several frames.
     factory = Box(-20, -10, 300, 40)
     widths = []
     for _ in range(30):
         previous = frame
         frame = next_frame(frame, factory, (0.0, 0.0))
+        # It only zooms out; its centre may drift toward the factory's.
+        assert frame.width >= previous.width
         assert frame.left <= previous.left and frame.right >= previous.right
-        assert frame.top <= previous.top and frame.bottom >= previous.bottom
         assert round(frame.width / frame.height, 6) == round(16 / 9, 6)
         widths.append(frame.width)
     assert widths[0] < widths[-1] / 2, "it moved there in one jump"
     assert frame.left <= factory.left and frame.right >= factory.right - 0.5
     assert frame.top <= factory.top and frame.bottom >= factory.bottom
 
-    # The factory loses its outpost: the picture stays where it was.
-    assert next_frame(frame, Box(0, 0, 40, 30), (0.0, 0.0)) == frame
+    # The factory's box gets smaller: the frame closes in a little each frame,
+    # never by more than a tenth, and never out again.
+    smaller = Box(0, 0, 40, 30)
+    for _ in range(80):
+        previous = frame
+        frame = next_frame(frame, smaller, (0.0, 0.0))
+        assert previous.width * 0.9 <= frame.width <= previous.width
+    assert frame.left <= smaller.left and frame.right >= smaller.right
+    assert frame.width < 100  # the smaller box with its margin, at 16:9
+
+
+def test_the_core_leaves_out_a_far_outpost_and_the_line_to_it() -> None:
+    chunks: dict[str, list[float]] = {
+        "0,0": [300, 2, 3, 30, 31],
+        "1,0": [250, 33, 1, 60, 29],
+        "0,1": [200, 1, 33, 31, 50],
+        # A pipe line east and an oil outpost at its end, as in the seed 1 run
+        # of 2026-11-14.
+        **{f"{x},0": [3, 32 * x + 1, 10, 32 * x + 30, 11] for x in range(2, 10)},
+        "10,0": [40, 321, 8, 330, 20],
+    }
+    assert core_box(chunks) == Box(1, 1, 60, 50)
+    assert core_box([]) is None
 
 
 def _frame(

@@ -1,11 +1,12 @@
-"""A timelapse of a world: camera frames of the whole factory at a steady game-time
+"""A timelapse of a world: camera frames of the factory at a steady game-time
 interval, and a video made from them (decision 89).
 
-Capture asks the dev socket for the box around the player force's buildings,
-grows the picture's frame toward it, and renders that frame with the camera at
-noon. Each frame goes to `timelapse/frame-NNNNNN.png` in the run directory with
-one line in `timelapse/frames.jsonl`: its tick, frame, building counts and the
-science and rocket milestones so far, which the video turns into captions.
+Capture asks the dev socket where the player force's buildings stand, moves the
+picture's frame toward the box around the densest of them, and renders that
+frame with the camera at noon. Each frame goes to `timelapse/frame-NNNNNN.png`
+in the run directory with one line in `timelapse/frames.jsonl`: its tick, area,
+building counts and the science and rocket milestones so far, which the video
+turns into captions.
 
     python -m factobot.timelapse capture RUN_DIR [--every 30]   # attach to a running world
     python -m factobot.timelapse render RUN_DIR -o out.mp4      # make the video
@@ -35,13 +36,22 @@ TICKS_PER_SECOND = 60
 # Pixels per tile at zoom 1.
 TILE_PX = 32
 FRAME_SIZE = (1920, 1080)
-# Tiles of ground left around the outermost buildings.
+# Tiles of ground left around the factory.
 MARGIN = 12.0
 # The smallest frame, in tiles: zoom 1 on a 1920x1080 picture.
 MIN_WIDTH = 60.0
-# Share of the way a frame edge moves toward the factory's edge per frame, so a
-# far outpost zooms the picture out over a few frames instead of in one jump.
+# Share of the way a frame edge moves out toward the factory's edge per frame,
+# so a new part of the factory zooms the picture out over a few frames instead
+# of in one jump, and the slower share it moves in when the factory's box lies
+# inside it, so the picture never pumps in and out.
 GROW_RATE = 0.35
+SHRINK_RATE = 0.08
+# The frame holds the densest map chunks that together hold this share of the
+# buildings. The rest are far outposts and the pole, pipe and belt lines to them:
+# framing them too left the factory itself in a corner of an empty picture (seed
+# 1, 2026-11-14: an oil outpost 250 tiles east held 2% of the buildings).
+CORE_SHARE = 0.9
+CHUNK_TILES = 32
 
 # Building counts each frame records; types, except the names after them.
 COUNTED_TYPES = (
@@ -58,18 +68,20 @@ COUNTED_TYPES = (
 )
 COUNTED_NAMES = ("pumpjack", "oil-refinery", "chemical-plant")
 
-# One dev `lua` call per frame: the box around the player force's buildings
-# (not its character), the character's position and the building counts.
-# Read only: it changes nothing in the world.
+# One dev `lua` call per frame: per map chunk, the count and box of the player
+# force's buildings (not its character), keyed "x,y"; the character's position;
+# the building counts. Read only: it changes nothing in the world.
 FRAME_LUA = (
     "local s = game.surfaces[1] "
-    "local l, t, r, b "
+    "local chunks = {} "
     'for _, e in pairs(s.find_entities_filtered{force = "player"}) do '
     'if e.type ~= "character" then '
     "local p = e.position "
-    "if l == nil then l, t, r, b = p.x, p.y, p.x, p.y else "
-    "if p.x < l then l = p.x end if p.x > r then r = p.x end "
-    "if p.y < t then t = p.y end if p.y > b then b = p.y end end end end "
+    f"local k = math.floor(p.x / {CHUNK_TILES}) .. ',' .. math.floor(p.y / {CHUNK_TILES}) "
+    "local c = chunks[k] "
+    "if c == nil then chunks[k] = {1, p.x, p.y, p.x, p.y} else c[1] = c[1] + 1 "
+    "if p.x < c[2] then c[2] = p.x end if p.y < c[3] then c[3] = p.y end "
+    "if p.x > c[4] then c[4] = p.x end if p.y > c[5] then c[5] = p.y end end end end "
     "local counts = {} "
     "for _, k in pairs({"
     + ", ".join(f'"{name}"' for name in COUNTED_TYPES)
@@ -78,7 +90,7 @@ FRAME_LUA = (
     + ", ".join(f'"{name}"' for name in COUNTED_NAMES)
     + '}) do counts[k] = s.count_entities_filtered{force = "player", name = k} end '
     'local body = s.find_entities_filtered{type = "character", limit = 1}[1] '
-    "return {tick = game.tick, box = l and {l, t, r, b} or nil, counts = counts, "
+    "return {tick = game.tick, chunks = chunks, counts = counts, "
     "body = body and {body.position.x, body.position.y} or {0, 0}}"
 )
 
@@ -113,6 +125,28 @@ def _fit(box: Box, aspect: float, min_width: float) -> Box:
     return Box(x - width / 2, y - height / 2, x + width / 2, y + height / 2)
 
 
+def core_box(chunks: dict[str, list[float]] | list[Any], share: float = CORE_SHARE) -> Box | None:
+    """The box around the buildings in the fewest, densest chunks that hold `share`
+    of them all. `chunks` maps a chunk to `[count, left, top, right, bottom]` of
+    its buildings; Lua writes an empty table as a list."""
+    if not chunks:
+        return None
+    assert isinstance(chunks, dict)
+    densest = sorted(chunks.items(), key=lambda item: (-item[1][0], item[0]))
+    total = sum(stats[0] for _, stats in densest)
+    kept: list[list[float]] = []
+    for _, stats in densest:
+        kept.append(stats)
+        if sum(held[0] for held in kept) >= share * total:
+            break
+    return Box(
+        min(stats[1] for stats in kept),
+        min(stats[2] for stats in kept),
+        max(stats[3] for stats in kept),
+        max(stats[4] for stats in kept),
+    )
+
+
 def next_frame(
     previous: Box | None,
     buildings: Box | None,
@@ -121,16 +155,18 @@ def next_frame(
     aspect: float = FRAME_SIZE[0] / FRAME_SIZE[1],
     margin: float = MARGIN,
     min_width: float = MIN_WIDTH,
-    rate: float = GROW_RATE,
+    grow: float = GROW_RATE,
+    shrink: float = SHRINK_RATE,
 ) -> Box:
     """The map area the next frame shows.
 
     The goal is the buildings' box with `margin` around it (the area around the
     body before anything is built). The first frame is the goal at `aspect` and
-    at least `min_width` tiles across. After that the frame never shrinks: each
-    edge the goal lies beyond moves `rate` of the way there, and the frame then
-    widens or heightens to `aspect`, so the picture zooms out smoothly as the
-    factory grows and stays put while it fits.
+    at least `min_width` tiles across. After that each edge moves `grow` of the
+    way out to the goal's edge when the goal lies beyond it, and `shrink` of the
+    way in when it lies inside, and the frame then widens or heightens to
+    `aspect`: the picture zooms out quickly and smoothly as the factory grows,
+    and settles in slowly when it can.
     """
     if buildings is None:
         x, y = body
@@ -142,19 +178,26 @@ def next_frame(
             buildings.right + margin,
             buildings.bottom + margin,
         )
+    fitted = _fit(goal, aspect, min_width)
     if previous is None:
-        return _fit(goal, aspect, min_width)
+        return fitted
 
-    def toward(old: float, new: float, outward: float) -> float:
-        return old + rate * (new - old) if (new - old) * outward > 0 else old
+    def toward(old: float, out: float, settled: float, outward: float) -> float:
+        # Out to the factory's edge; in only as far as the whole goal at `aspect`,
+        # so an edge the aspect holds out does not creep in while another grows.
+        if (out - old) * outward > 0:
+            return old + grow * (out - old)
+        if (settled - old) * outward < 0:
+            return old + shrink * (settled - old)
+        return old
 
-    grown = Box(
-        toward(previous.left, goal.left, -1),
-        toward(previous.top, goal.top, -1),
-        toward(previous.right, goal.right, 1),
-        toward(previous.bottom, goal.bottom, 1),
+    moved = Box(
+        toward(previous.left, goal.left, fitted.left, -1),
+        toward(previous.top, goal.top, fitted.top, -1),
+        toward(previous.right, goal.right, fitted.right, 1),
+        toward(previous.bottom, goal.bottom, fitted.bottom, 1),
     )
-    return _fit(grown, aspect, min_width)
+    return _fit(moved, aspect, min_width)
 
 
 def dev_socket(run_dir: Path) -> Path:
@@ -201,7 +244,7 @@ class Capture:
 
     def _frame(self) -> dict[str, Any]:
         seen = self.dev.call("lua", {"code": FRAME_LUA})
-        buildings = Box(*seen["box"]) if seen.get("box") else None
+        buildings = core_box(seen["chunks"])
         body = (float(seen["body"][0]), float(seen["body"][1]))
         box = next_frame(self.box, buildings, body, aspect=self.size[0] / self.size[1])
         zoom = self.size[0] / (box.width * TILE_PX)
