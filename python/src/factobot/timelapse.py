@@ -408,7 +408,7 @@ def _ass_styles(cut: Cut) -> str:
             "DejaVu Sans",
             big,
             8 if not cut.vertical else 2,
-            round(70 * unit) if not cut.vertical else round(330 * unit),
+            round(70 * unit) if not cut.vertical else round(250 * unit),
         ),
         ("Card", "DejaVu Sans", round(48 * unit), 5, 0),
     ]
@@ -484,7 +484,7 @@ def overlay_ass(
             cut.intro,
             body_end,
             "Card",
-            f"{{\\an8\\pos({cut.width // 2},{round(230 * unit)})\\fs{round(64 * unit)}\\b1}}"
+            f"{{\\an8\\pos({cut.width // 2},{round(110 * unit)})\\fs{round(64 * unit)}\\b1}}"
             f"{title}\\N{{\\fs{round(40 * unit)}\\b0\\c&HDDDDDD&}}Factorio from a fresh map,"
             "\\Nin real time",
         )
@@ -563,7 +563,7 @@ def outcome_line(frames: Sequence[dict[str, Any]], events: Sequence[Event]) -> s
     return f"{hours} of game time"
 
 
-def _video_filter(cut: Cut, source: tuple[int, int], ass: Path) -> str:
+def _video_filter(cut: Cut, ass: Path) -> str:
     """The ffmpeg filter graph from the concatenated frames to the finished picture.
 
     `framerate` blends neighbouring frames, so frames shorter than the output's
@@ -575,14 +575,13 @@ def _video_filter(cut: Cut, source: tuple[int, int], ass: Path) -> str:
             f"[0:v]{smooth},scale={cut.width}:{cut.height}:flags=lanczos,"
             f"setsar=1,format=yuv420p,{subtitles}[v]"
         )
-    # Vertical: the landscape frame across the middle, over a blurred, darkened
-    # copy of itself that fills the rest of the screen.
-    inner_height = round(cut.width * source[1] / source[0] / 2) * 2
+    # Vertical: a square from the middle of the frame, where the factory is,
+    # over a blurred, darkened copy of the frame that fills the rest of the screen.
     return (
         f"[0:v]{smooth},split[a][b];"
         f"[a]scale=-2:{cut.height},crop={cut.width}:{cut.height},gblur=sigma=40,"
         "eq=brightness=-0.22:saturation=0.8[bg];"
-        f"[b]scale={cut.width}:{inner_height}:flags=lanczos[fg];"
+        f"[b]crop=ih:ih,scale={cut.width}:{cut.width}:flags=lanczos[fg];"
         f"[bg][fg]overlay=0:(H-h)/2,setsar=1,format=yuv420p,{subtitles}[v]"
     )
 
@@ -632,7 +631,6 @@ def render(
                 outcome=outcome_line(frames, events),
             )
         )
-        source = _png_size(first)
         out.parent.mkdir(parents=True, exist_ok=True)
         command = [
             ffmpeg,
@@ -647,7 +645,7 @@ def render(
             "-i",
             os.fspath(work / "frames.txt"),
             "-filter_complex",
-            _video_filter(cut, source, ass),
+            _video_filter(cut, ass),
             "-map",
             "[v]",
             "-t",
@@ -666,13 +664,6 @@ def render(
         ]
         subprocess.run(command, check=True)
     return out
-
-
-def _png_size(path: Path) -> tuple[int, int]:
-    """Width and height from a PNG's IHDR chunk."""
-    with path.open("rb") as file:
-        header = file.read(24)
-    return int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")
 
 
 def _size(text: str) -> tuple[int, int]:
