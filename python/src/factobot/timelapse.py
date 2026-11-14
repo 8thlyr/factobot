@@ -407,10 +407,45 @@ class Cut:
 
 LANDSCAPE = Cut(1920, 1080, seconds=90.0, intro=3.5, outro=4.5)
 VERTICAL = Cut(1080, 1920, seconds=25.0, intro=2.5, outro=3.5)
-# Seconds a milestone caption stays up; captions closer together queue.
+# Seconds a milestone caption stays up, and the least it stays when the next
+# one is due sooner.
 CAPTION_SECONDS = 2.8
+MIN_CAPTION_SECONDS = 1.4
+# The captions the short vertical cut keeps.
+HEADLINE_TITLES = frozenset(PACK_TITLES.values()) | {"Rocket silo built", "Rocket launched"}
 ORANGE = "&H001C9FFF"  # #FF9F1C, as ASS writes colours (alpha, blue, green, red)
 URL = "github.com/8thlyr/factobot"
+
+
+def _frame_seconds(cut: Cut, frames: int) -> float:
+    """Seconds of video each frame gets: what the title card, the end card and a
+    caption's hold on the last frame leave of the cut."""
+    return (cut.seconds - cut.intro - cut.outro - CAPTION_SECONDS) / frames
+
+
+def caption_times(wanted: Sequence[float], end: float) -> list[tuple[float, float] | None]:
+    """When each caption shows, given the video time its milestone happens at.
+
+    A caption starts on time, or when the one before it ends, and stays up
+    CAPTION_SECONDS, cut short to no less than MIN_CAPTION_SECONDS when the next
+    one is due. One that would start more than MIN_CAPTION_SECONDS late, or
+    after `end`, is left out (None): a caption long after the picture shows it
+    no longer says what is happening.
+    """
+    shown: list[tuple[float, float] | None] = []
+    free = float("-inf")
+    for index, at in enumerate(wanted):
+        start = max(at, free)
+        if start - at > MIN_CAPTION_SECONDS or start >= end:
+            shown.append(None)
+            continue
+        stop = start + CAPTION_SECONDS
+        if index + 1 < len(wanted) and wanted[index + 1] < stop:
+            stop = max(start + MIN_CAPTION_SECONDS, wanted[index + 1])
+        stop = min(stop, end)
+        shown.append((start, stop))
+        free = stop
+    return shown
 
 
 def _clock(seconds: float) -> str:
@@ -484,7 +519,7 @@ def overlay_ass(
 ) -> str:
     """The video's text as an ASS subtitle script: title card, clock, building
     counts, milestone captions and end card, timed to `cut`."""
-    step = (cut.seconds - cut.intro - cut.outro) / len(frames)
+    step = _frame_seconds(cut, len(frames))
     end = cut.seconds
     unit = min(cut.width, cut.height) / 1080
     dim = (
@@ -552,18 +587,17 @@ def overlay_ass(
         stop = following[0] if following else body_end
         add(2, at, stop, "Clock", clock)
         add(2, at, stop, "Counts", counts)
-    free_at = cut.intro
     detail = round(30 * unit * (1.3 if cut.vertical else 1))
-    for event in events:
-        start = max(cut.intro + event.frame * step, free_at)
-        if start >= body_end:
-            break
-        stop = min(start + CAPTION_SECONDS, body_end)
-        free_at = stop
+    if cut.vertical:
+        # 25 seconds hold only the science tiers and the rocket.
+        events = [event for event in events if event.title in HEADLINE_TITLES]
+    wanted = [cut.intro + event.frame * step for event in events]
+    for event, times in zip(events, caption_times(wanted, body_end), strict=True):
+        if times is None:
+            continue
         add(
             3,
-            start,
-            stop,
+            *times,
             "Caption",
             f"{{\\fad(200,350)}}{event.title}\\N{{\\fs{detail}\\b0}}"
             f"after {_clock(event.tick / TICKS_PER_SECOND)} of game time",
@@ -642,21 +676,26 @@ def render(
     frames = read_frames(directory)
     if len(frames) < 2:
         raise SystemExit(f"{directory} has {len(frames)} frames; a video needs 2 or more")
-    events = milestone_events(frames)
     summary_path = run_dir / "summary.json"
     summary = json.loads(summary_path.read_text()) if summary_path.exists() else {}
+    # A run that stops at the launch stops its world before the next frame, so
+    # the launch is in the summary and not in the frames.
+    launched = summary.get("milestone_tick") if summary.get("until") == "rocket" else None
+    if launched is not None and frames[-1].get("rocket_launched_tick") is None:
+        frames = [*frames[:-1], {**frames[-1], "rocket_launched_tick": launched}]
+    events = milestone_events(frames)
     if title is None:
         model = summary.get("model")
         title = f"{model} builds a factory" if model else "An AI agent builds a factory"
-    step = (cut.seconds - cut.intro - cut.outro) / len(frames)
+    step = _frame_seconds(cut, len(frames))
     with tempfile.TemporaryDirectory(prefix="factobot-timelapse-") as scratch:
         work = Path(scratch)
-        # The first and last frames are listed twice, so the title and end
-        # cards sit on a still picture and the blend starts after them.
+        # The first and last frames are listed twice, so the title card, the
+        # last caption and the end card sit on a still picture.
         first, last = directory / frames[0]["file"], directory / frames[-1]["file"]
         entries = [(first, cut.intro)]
         entries += [(directory / record["file"], step) for record in frames]
-        entries += [(last, cut.outro), (last, cut.outro)]
+        entries += [(last, CAPTION_SECONDS + cut.outro), (last, cut.outro)]
         (work / "frames.txt").write_text(
             "ffconcat version 1.0\n"
             + "".join(
@@ -699,6 +738,12 @@ def render(
             "slow",
             "-crf",
             "18",
+            # Under the upload limits of the common video sites (X takes 512 MB):
+            # blended frames of grass and ore are noisy and need many bits.
+            "-maxrate",
+            "16M",
+            "-bufsize",
+            "32M",
             "-pix_fmt",
             "yuv420p",
             "-movflags",
@@ -742,8 +787,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         cut = VERTICAL if args.vertical else LANDSCAPE
         if args.seconds is not None:
-            if args.seconds <= cut.intro + cut.outro:
-                parser.error(f"--seconds must be more than {cut.intro + cut.outro:g}")
+            shortest = cut.intro + cut.outro + CAPTION_SECONDS
+            if args.seconds <= shortest:
+                parser.error(f"--seconds must be more than {shortest:g}")
             cut = Cut(cut.width, cut.height, args.seconds, cut.intro, cut.outro, cut.fps)
         if shutil.which("ffmpeg") is None:
             parser.error("render needs ffmpeg on PATH")

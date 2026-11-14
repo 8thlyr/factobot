@@ -6,7 +6,30 @@ from __future__ import annotations
 
 from typing import Any
 
-from factobot.timelapse import Box, core_box, milestone_events, next_frame
+from factobot.timelapse import (
+    CAPTION_SECONDS,
+    MIN_CAPTION_SECONDS,
+    Box,
+    caption_times,
+    core_box,
+    milestone_events,
+    next_frame,
+)
+
+
+def test_crowded_captions_are_shortened_or_dropped_never_late() -> None:
+    # Five firsts within a second of video, then one on its own.
+    wanted = [10.0, 10.2, 10.4, 10.6, 10.8, 30.0]
+    shown = caption_times(wanted, end=85.0)
+    kept = [(at, times) for at, times in zip(wanted, shown, strict=True) if times]
+    assert len(kept) < len(wanted)
+    for (at, (start, stop)), following in zip(kept, [*kept[1:], None], strict=True):
+        assert at <= start <= at + MIN_CAPTION_SECONDS
+        assert stop - start >= MIN_CAPTION_SECONDS
+        if following is not None:
+            assert stop <= following[1][0]
+    assert shown[-1] == (30.0, 30.0 + CAPTION_SECONDS)
+    assert caption_times([84.0], end=85.0) == [(84.0, 85.0)]
 
 
 def test_the_frame_zooms_out_to_the_factory_then_settles_in_slowly() -> None:
