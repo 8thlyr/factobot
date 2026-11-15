@@ -4531,6 +4531,7 @@ end
   -- How long research may stand still, or the agent stay silent, before the
   -- HUD says so, and how few free inventory slots it warns at.
   local RESEARCH_STALL_TICKS = 2 * 60 * 60
+  local SLOW_MINUTES = 30 -- labs waiting are warned of only with this much research to go
   local REPEAT_TICKS = 20 * 60 -- a warning that still holds is repeated this often
   local SILENCE_TICKS = 3 * 60 * 60
   local FEW_FREE_SLOTS = 8
@@ -4660,7 +4661,9 @@ end
     local research = "none"
     if current then
       research = string.format("%s %d%%", current.name, math.floor(force.research_progress * 100))
-      -- Labs waiting for a pack name the pack (decision 93).
+      -- Labs waiting for a pack name the pack (decision 93). Labs are sized
+      -- above the pack lines, so a few always wait on plan: the warning is
+      -- for half of them or more waiting with SLOW_MINUTES or more to go.
       local pace = M.research_pace(force)
       local waiting, slow = nil, nil
       if pace then
@@ -4668,22 +4671,25 @@ end
           research = string.format("%s, %d min left", research, pace.minutes_left)
         end
         if has_lab and pace.short_of then
-          local it = #pace.short_of == 1 and "it" or "them"
           waiting = string.format(
             "%d of %d labs are waiting for %s",
             pace.labs_waiting,
             pace.labs,
             table.concat(pace.short_of, " and ")
           )
-          slow = pace.minutes_left
-              and string.format(
-                "%s, so %s takes %d more minutes: make more of %s",
-                waiting,
-                current.name,
-                pace.minutes_left,
-                it
-              )
-            or string.format("%s: make more of %s", waiting, it)
+          if
+            pace.labs_waiting * 2 >= pace.labs
+            and pace.minutes_left
+            and pace.minutes_left >= SLOW_MINUTES
+          then
+            slow = string.format(
+              "%s, so %s takes %d more minutes: make more of %s",
+              waiting,
+              current.name,
+              pace.minutes_left,
+              #pace.short_of == 1 and "it" or "them"
+            )
+          end
         end
       end
       local seen = s.research_seen
