@@ -608,13 +608,6 @@ FIRST_BUILT = (
     ("oil-refinery", "First oil refinery"),
     ("rocket-silo", "Rocket silo built"),
 )
-# A frame's counts on the video, by key and label.
-SHOWN_COUNTS = (
-    ("mining-drill", "drills"),
-    ("furnace", "furnaces"),
-    ("assembling-machine", "assemblers"),
-    ("transport-belt", "belts"),
-)
 
 
 @dataclass(frozen=True)
@@ -669,11 +662,13 @@ class Cut:
     picture: tuple[int, int, int, int]
     # With a launch clip (decision 95): the push-in's shorter length, since it
     # only leads into the clip; how many times real speed the clip plays the
-    # wait before lift-off at (the flight plays in real time); and the seconds
-    # it holds its last shot after the rocket has gone.
+    # wait before lift-off at, and the flight at (slower than real time, since
+    # the camera may stop filming within a second of lift-off); and the seconds
+    # the clock runs on over its last shot.
     launch_finale: float = 3.0
     launch_speed: float = 4.0
-    launch_hold: float = 2.5
+    launch_flight: float = 0.4
+    launch_hold: float = 1.0
     # Seconds the launch clip takes in this video; 0 without one.
     launch: float = 0.0
     fps: int = 30
@@ -688,19 +683,19 @@ class Cut:
 
     @property
     def body(self) -> float:
-        """Seconds the frames get."""
-        return self.seconds - self.intro - self.finale - self.launch - self.outro
+        """Seconds the frames get; the title card sits over their first `intro`."""
+        return self.seconds - self.finale - self.launch - self.outro
 
 
-LANDSCAPE = Cut(1920, 1080, 62.0, intro=3.0, finale=6.5, outro=4.5, picture=(0, 0, 1920, 1080))
+LANDSCAPE = Cut(1920, 1080, 64.0, intro=3.0, finale=6.5, outro=4.5, picture=(0, 0, 1920, 1080))
 # The same video for a phone: the picture fills the screen and the text sits
 # over it, sized to read there.
 VERTICAL = replace(LANDSCAPE, width=1080, height=1920, picture=(0, 0, 1080, 1920))
 BACKGROUND = (14, 14, 16)
 # Seconds a caption stays up, and the least it stays when the next one is due
 # sooner.
-CAPTION_SECONDS = 2.8
-MIN_CAPTION_SECONDS = 1.4
+CAPTION_SECONDS = 3.1
+MIN_CAPTION_SECONDS = 3.0
 ORANGE = "&H001C9FFF"  # #FF9F1C, as ASS writes colours (alpha, blue, green, red)
 ORANGE_RGB = (255, 159, 28)
 GREY = "&H00C8C8C8"
@@ -760,18 +755,18 @@ MIN_TILES = 24.0
 # factory spreads, and the share of the factory's machines its active core holds.
 MAX_TILES = 100.0
 CORE_SHARE = 0.85
-# Seconds of video the camera's path is smoothed over (a Gaussian's sigma), and
-# how many times it is smoothed and kept inside the frames.
-CAMERA_SIGMA = 2.0
-CAMERA_PASSES = 4
-CAMERA_ZOOM = 1.25
-CAMERA_PAN = 0.12
+# The camera works in shots (decision 97): it holds one view for at least
+# SHOT_SECONDS of video, the view a moment or a clip asks for for as long as
+# it asks, and eases from one view to the next over SHOT_EASE seconds, so it
+# never wanders or pumps in and out between them.
+SHOT_SECONDS = 3.2
+SHOT_EASE = 1.1
 # Pacing: a frame's share of the video is this share of the mean growth plus its
 # own growth, smoothed over a Gaussian of PACE_SIGMA frames. Growth is weighed
 # against what was built before it: divided by (RELATIVE_FLOOR + built) to the
 # RELATIVE_POWER (the 2026-11-15 rocket run's first 20 minutes got 0.7 s of 40
 # without this, 3.9 s with it).
-CALM_SHARE = 0.25
+CALM_SHARE = 2.0
 PACE_SIGMA = 4.0
 RELATIVE_FLOOR = 100.0
 RELATIVE_POWER = 0.7
@@ -782,27 +777,24 @@ FADE_SECONDS = 0.35
 FINALE_TILES = 30.0
 FINALE_MEET = 0.45
 FINALE_PUSH = 0.6
-# Following the character (--follow, decision 97): the camera centres on where
-# it stood in each frame, as close as the frame's pixels allow, eases over a
-# shorter Gaussian (applied CAMERA_PASSES times, about 1 s in all) and pans
-# faster, since the agent walks the whole map.
-FOLLOW_SIGMA = 0.5
-FOLLOW_PAN = 0.8
 # A moment (a caption, from --highlights or the milestones) slows the video:
 # this many seconds more, spread over a Gaussian of HOLD_SIGMA frames about
 # the first frame at or after its tick, while the camera closes in on it.
-HOLD_SECONDS = 1.3
+HOLD_SECONDS = 1.6
 HOLD_SIGMA = 1.2
 # Video seconds before the clock reaches a moment that the camera heads for its
 # map point, and after that it stays.
 MOMENT_LEAD = 2.0
 MOMENT_STAY = 2.2
+# Game ticks after the agent's first machine that the title card and the second
+# after it play over.
+OPENING_TICKS = 4 * 60 * TICKS_PER_SECOND
 # A clip from a save at a moment: seconds of video it plays (at the game's own
 # speed), seconds it dissolves in and out over, seconds the camera takes to
 # close in after the dissolve and to pull back before the next, and how close
 # it comes, in pixels of the video per tile. Video seconds around it in which
 # the camera already heads for it.
-CLIP_PLAY = 5.0
+CLIP_PLAY = 4.0
 CLIP_FADE = 0.5
 CLIP_PUSH = 1.2
 CLIP_VIEW_PX = 24.0
@@ -1216,61 +1208,62 @@ def hold_seconds(
     return added
 
 
-def smooth_camera(
-    aims: Sequence[Box],
-    areas: Sequence[Box],
-    fps: int,
-    *,
-    sigma: float = CAMERA_SIGMA,
-    pan: float = CAMERA_PAN,
+def shot_camera(
+    aims: Sequence[Box], areas: Sequence[Box], groups: Sequence[int | None], fps: int
 ) -> list[Box]:
-    """The picture's map area in each video frame, given where it aims and the
-    area its pictures cover there.
+    """The picture's map area in each video frame, given where it aims, the area
+    its pictures cover there, and which moment or clip (a group) it belongs to.
 
-    The aims are averaged over a Gaussian of `sigma` seconds, so the camera
-    eases from one aim to the next, then kept inside the pictures; doing both
-    CAMERA_PASSES times lets it ease into a narrower picture ahead of time. The
-    camera then zooms no faster than CAMERA_ZOOM a second, narrowing early
-    rather than late, and pans no faster than `pan` of its width a second,
-    so a frame that covers more than the one before (the capture zoomed out)
-    opens the picture gradually instead of in one jump."""
+    The video is cut into shots: each run of one group is a shot, and the
+    frames between are cut into shots of at least SHOT_SECONDS. A shot holds
+    one view: the middle of its aims (the median, so a walk away and back does
+    not drag it) at the widest of them. A shot no wider or narrower than both
+    its neighbours takes the nearer of their sizes, so the camera never zooms
+    in for one shot and straight back out. It eases from one shot's view to the
+    next over SHOT_EASE about the cut, and stays inside the pictures."""
     aspect = aims[0].width / aims[0].height
-    path = list(aims)
-    sigma *= fps
-    for _ in range(CAMERA_PASSES):
-        xs = _smooth([box.center[0] for box in path], sigma)
-        ys = _smooth([box.center[1] for box in path], sigma)
-        sizes = _smooth([math.log(box.width) for box in path], sigma)
-        path = [
-            _inside(_at((x, y), math.exp(size), aspect), area)
-            for x, y, size, area in zip(xs, ys, sizes, areas, strict=True)
-        ]
-    step = math.log(CAMERA_ZOOM) / fps
-    sizes = [math.log(box.width) for box in path]
-    for n in range(1, len(sizes)):
-        sizes[n] = min(sizes[n], sizes[n - 1] + step)
-    for n in range(len(sizes) - 2, -1, -1):
-        sizes[n] = min(sizes[n], sizes[n + 1] + step)
-    path = [
-        _inside(_at(box.center, math.exp(size), aspect), area)
-        for box, size, area in zip(path, sizes, areas, strict=True)
+    shortest = round(SHOT_SECONDS * fps)
+    starts = [0]
+    n = 1
+    while n <= len(aims):
+        if n == len(aims) or groups[n] != groups[n - 1]:
+            run_start = starts[-1]
+            if groups[n - 1] is None and n - run_start >= 2 * shortest:
+                pieces = (n - run_start) // shortest
+                starts += [run_start + (n - run_start) * k // pieces for k in range(1, pieces)]
+            if n < len(aims):
+                starts.append(n)
+        n += 1
+    ends = [*starts[1:], len(aims)]
+    views = []
+    fits = []
+    for start, end in zip(starts, ends, strict=True):
+        xs = sorted(box.center[0] for box in aims[start:end])
+        ys = sorted(box.center[1] for box in aims[start:end])
+        width = max(box.width for box in aims[start:end])
+        views.append(_at((xs[len(xs) // 2], ys[len(ys) // 2]), width, aspect))
+        # As wide as every picture in the shot allows, so it never has to shrink.
+        fits.append(min(min(a.width, a.height * aspect) for a in areas[start:end]))
+    widths = [view.width for view in views]
+    for k in range(1, len(views) - 1):
+        low, high = sorted((widths[k - 1], widths[k + 1]))
+        widths[k] = min(max(widths[k], low), high)
+    views = [
+        _at(view.center, min(width, fit), aspect)
+        for view, width, fit in zip(views, widths, fits, strict=True)
     ]
-
-    def toward(box: Box, previous: Box, area: Box) -> Box:
-        reach = pan * box.width / fps
-        (x, y), (px, py) = box.center, previous.center
-        x = min(max(x, px - reach), px + reach)
-        y = min(max(y, py - reach), py + reach)
-        return _inside(_at((x, y), box.width, aspect), area)
-
-    # Forward, back (to set off early toward an area that will pin the camera),
-    # and forward again, since a pinned frame cannot follow the backward pass.
-    for n in range(1, len(path)):
-        path[n] = toward(path[n], path[n - 1], areas[n])
-    for n in range(len(path) - 2, -1, -1):
-        path[n] = toward(path[n], path[n + 1], areas[n])
-    for n in range(1, len(path)):
-        path[n] = toward(path[n], path[n - 1], areas[n])
+    half = round(SHOT_EASE * fps / 2)
+    path = []
+    for k, (start, end) in enumerate(zip(starts, ends, strict=True)):
+        for n in range(start, end):
+            view = views[k]
+            if k > 0 and n < start + half:
+                u = 0.5 + (n - start) / (2 * half)
+                view = _between(views[k - 1], views[k], _ease(u))
+            elif k + 1 < len(views) and n >= end - half:
+                u = (n - (end - half)) / (2 * half)
+                view = _between(views[k], views[k + 1], _ease(u))
+            path.append(_inside(view, areas[n]))
     return path
 
 
@@ -1382,44 +1375,46 @@ def launch_camera(area: Box, cut: Cut) -> Box:
     return _inside(_at(area.center, min(area.width, area.height * cut.aspect), cut.aspect), area)
 
 
-def launch_timeline(shots: Sequence[dict[str, Any]], cut: Cut) -> tuple[list[int], float]:
-    """For each video frame of the launch clip, the shot it shows; and the video
-    time, from the clip's start, the rocket passes the middle of the picture,
-    when the outcome comes up below it.
+def launch_timeline(shots: Sequence[dict[str, Any]], cut: Cut) -> tuple[list[float], float]:
+    """For each video frame of the launch clip, the game tick it shows (the
+    picture blends the shots either side of it); and the video time, from the
+    clip's start, of lift-off, when the outcome comes up.
 
     The wait from the launch order to lift-off plays at `cut.launch_speed`
-    times real speed and the flight in real time; the last shot then holds for
-    `cut.launch_hold`."""
-    ticks = [shot["tick"] for shot in shots]
-    first, last = ticks[0], ticks[-1]
+    times real speed and the flight at `cut.launch_flight`; the clock then runs
+    on at that pace over the last shot for `cut.launch_hold`."""
+    first, last = shots[0]["tick"], shots[-1]["tick"]
     silo_y = shots[0]["silo"][1]
-    middle = Box(*shots[0]["box"]).center[1]
-
-    def first_above(y: float) -> int:
-        return next(
-            (
-                shot["tick"]
-                for shot in shots
-                if shot.get("rocket_y") is not None and shot["rocket_y"] < y
-            ),
-            last,
-        )
-
-    lift = first_above(silo_y)
+    lift = next(
+        (
+            shot["tick"]
+            for shot in shots
+            if shot.get("rocket_y") is not None and shot["rocket_y"] < silo_y
+        ),
+        last,
+    )
     speed = cut.launch_speed * TICKS_PER_SECOND
+    flight = cut.launch_flight * TICKS_PER_SECOND
     wait = (lift - first) / speed
+    count = round((wait + (last - lift) / flight + cut.launch_hold) * cut.fps)
+    shown = [
+        first + n / cut.fps * speed if n / cut.fps < wait else lift + (n / cut.fps - wait) * flight
+        for n in range(count)
+    ]
+    return shown, wait
 
-    def tick_at(seconds: float) -> float:
-        if seconds < wait:
-            return first + seconds * speed
-        return min(last, lift + (seconds - wait) * TICKS_PER_SECOND)
 
-    count = round((wait + (last - lift) / TICKS_PER_SECOND + cut.launch_hold) * cut.fps)
-    # The latest shot taken by then; the small margin keeps float error from
-    # showing the one before a shot due on that exact tick.
-    shown = [max(0, bisect_right(ticks, tick_at(n / cut.fps) + 1e-6) - 1) for n in range(count)]
-    passed = first_above(middle)
-    return shown, wait + (passed - lift) / TICKS_PER_SECOND
+def _launch_layers(shots: Sequence[dict[str, Any]], tick: float, area: Box) -> tuple[Layer, ...]:
+    """The launch shots either side of `tick`, blended by how near each is."""
+    ticks = [shot["tick"] for shot in shots]
+    at = max(0, bisect_right(ticks, tick + 1e-6) - 1)
+    if at + 1 >= len(shots):
+        return (Layer(shots[-1]["path"], area, 1.0),)
+    weight = (tick - ticks[at]) / (ticks[at + 1] - ticks[at])
+    return (
+        Layer(shots[at]["path"], area, 1 - weight),
+        Layer(shots[at + 1]["path"], area, weight),
+    )
 
 
 def caption_times(wanted: Sequence[float], end: float) -> list[tuple[float, float] | None]:
@@ -1502,7 +1497,6 @@ class Look:
     pad: int
     clock: int
     label: int
-    counts: int
     when: int
     title: int
     bar: int
@@ -1511,8 +1505,8 @@ class Look:
 
 def _look(cut: Cut) -> Look:
     if cut.vertical:
-        return Look(pad=64, clock=76, label=26, counts=30, when=42, title=62, bar=420, card=72)
-    return Look(pad=64, clock=66, label=22, counts=26, when=36, title=58, bar=380, card=84)
+        return Look(pad=64, clock=84, label=32, when=42, title=62, bar=430, card=72)
+    return Look(pad=64, clock=72, label=27, when=36, title=58, bar=400, card=84)
 
 
 def _ass_styles(look: Look) -> str:
@@ -1521,7 +1515,6 @@ def _ass_styles(look: Look) -> str:
     styles = [
         ("Clock", "JetBrains Mono", look.clock, 1, "&H00FFFFFF", 0),
         ("Label", "DejaVu Sans", look.label, 1, GREY, 4),
-        ("Counts", "DejaVu Sans", look.counts, 0, GREY, 0),
         ("When", "JetBrains Mono", look.when, 1, ORANGE, 0),
         ("Title", "DejaVu Sans", look.title, 1, "&H00FFFFFF", 0),
         ("Card", "DejaVu Sans", look.card, 1, "&H00FFFFFF", 0),
@@ -1556,16 +1549,15 @@ def overlay_ass(
     cut: Cut,
     *,
     ticks: Sequence[float],
-    counts: Sequence[str],
     captions: Sequence[Caption],
     card: str,
     end_card: str,
     target: float | None,
 ) -> str:
     """The video's text as an ASS subtitle script: the title card over the
-    intro, then the game clock (from `ticks`, one per video frame), a bar from
-    0 to `target` ticks when there is one, the building `counts` and the
-    lower-third captions, then the end card over the outro."""
+    intro, then the game clock (from `ticks`, one per video frame) with a bar
+    from 0 to `target` ticks when there is one, and the lower-third captions,
+    then the end card over the outro."""
     look = _look(cut)
     fps = cut.fps
     end = cut.seconds
@@ -1580,21 +1572,23 @@ def overlay_ass(
 
     middle = f"\\an5\\pos({cut.width // 2},{cut.height // 2})"
     dim = f"{{\\an7\\pos(0,0)\\1c&H000000&\\1a&H48&\\p1}}{_rect(0, 0, cut.width, cut.height)}"
-    add(0, 0, cut.intro, "Shape", f"{{\\fad(0,600)}}{dim}")
+    # The title card dims the picture less, so the first drills show through.
+    light = dim.replace("\\1a&H48&", "\\1a&H98&")
+    add(0, 0, cut.intro, "Shape", f"{{\\fad(0,600)}}{light}")
     add(1, 0, cut.intro, "Card", f"{{\\fad(250,600){middle}}}{card}")
     add(0, hud_end, end, "Shape", f"{{\\fad(600,0)}}{dim}")
     add(1, hud_end, end, "Card", f"{{\\fad(600,0){middle}}}{end_card}")
 
-    # The clock, the bar and the counts change when their text or width does.
+    # The clock and the bar change when their text or width does.
     top = round(pad * (1.6 if cut.vertical else 0.75))
-    clock_y = top + look.label + 10
-    bar_y = clock_y + round(look.clock * 1.32)
-    add(2, hud_start, hud_end, "Label", f"{{\\pos({pad},{top})}}GAME TIME")
+    clock_y = top + look.label + 8
+    bar_y = clock_y + round(look.clock * 1.3)
+    label = "GAME TIME"
     if target:
-        track = _rect(pad, bar_y, look.bar, 6)
+        label += f" · TARGET {_hms(target)[:-3]}"
+        track = _rect(pad, bar_y, look.bar, 7)
         add(2, hud_start, hud_end, "Shape", f"{{\\an7\\pos(0,0)\\1a&HA8&\\p1}}{track}")
-        hours = f"{target / TICKS_PER_SECOND / 3600:g}H TARGET"
-        add(2, hud_start, hud_end, "Label", f"{{\\an9\\pos({pad + look.bar},{bar_y + 14})}}{hours}")
+    add(2, hud_start, hud_end, "Label", f"{{\\fad(400,0)\\pos({pad},{top})}}{label}")
     first = round(hud_start * fps)
     last = min(len(ticks), round(hud_end * fps))
 
@@ -1611,16 +1605,8 @@ def overlay_ass(
         widths = [round(look.bar * min(1.0, tick / target)) for tick in ticks]
         for start, stop, width in runs(widths):
             if width > 0:
-                fill = _rect(pad, bar_y, width, 6)
+                fill = _rect(pad, bar_y, width, 7)
                 add(3, start, stop, "Shape", f"{{\\an7\\pos(0,0)\\1c&H1C9FFF&\\p1}}{fill}")
-    counts_at = (
-        f"{{\\an7\\pos({pad},{bar_y + 58})}}"
-        if cut.vertical
-        else f"{{\\an9\\pos({cut.width - pad},{top})}}"
-    )
-    for start, stop, text in runs(counts):
-        if text:
-            add(3, start, stop, "Counts", counts_at + text)
 
     # Lower thirds: an orange rule, the time above the title, sliding in.
     base = cut.height - round(pad * (3.2 if cut.vertical else 1.5))
@@ -1801,7 +1787,8 @@ def _silo(placements: Sequence[Placed]) -> tuple[float, float] | None:
 class Beat:
     """One video frame of the body before the camera is set: the pictures
     blended there, the map area they all cover, where the camera aims, the game
-    tick on the clock, where the character stands, and the frame on screen."""
+    tick on the clock, where the character stands, the frame on screen, and
+    the moment or clip it belongs to (one shot of the camera), if any."""
 
     layers: tuple[Layer, ...]
     area: Box
@@ -1809,6 +1796,7 @@ class Beat:
     tick: float
     body: tuple[float, float] | None
     index: int
+    group: int | None = None
 
 
 def _body(record: dict[str, Any]) -> tuple[float, float] | None:
@@ -1857,22 +1845,25 @@ def splice_clips(
     fps = cut.fps
     ticks = [beat.tick for beat in beats]
     aims = [beat.aim for beat in beats]
+    groups = [beat.group for beat in beats]
     lead = round(CLIP_LEAD * fps)
     plans = []
-    for moment in sorted(clips, key=lambda m: m.tick):
+    for number, moment in enumerate(sorted(clips, key=lambda m: m.tick)):
         at = min(bisect_right(ticks, moment.clip[0]["tick"]), len(beats) - 1)
         area = Box(*moment.clip[0]["box"])
         focus = moment.at or area.center
         meet = _inside(_at(focus, beats[at].aim.width, cut.aspect), _overlap(beats[at].area, area))
+        group = -1 - number
         for i in range(max(0, at - lead), min(len(beats), at + lead)):
             aims[i] = _inside(meet, beats[i].area)
+            groups[i] = group
         view = _inside(_at(focus, cut.picture[2] / CLIP_VIEW_PX, cut.aspect), area)
-        plans.append((at, moment, area, meet, view))
+        plans.append((at, moment, area, meet, view, group))
     out: list[Beat] = []
     pushes: list[tuple[Box, float] | None] = []
     done = 0
-    for at, moment, area, meet, view in plans:
-        out += [replace(beats[i], aim=aims[i]) for i in range(done, at)]
+    for at, moment, area, meet, view, group in plans:
+        out += [replace(beats[i], aim=aims[i], group=groups[i]) for i in range(done, at)]
         pushes += [None] * (at - done)
         done = at
         base = beats[at]
@@ -1889,9 +1880,9 @@ def splice_clips(
             covered = area if weight >= 1 else _overlap(base.area, area)
             push = _ease(min(u - CLIP_FADE, CLIP_PLAY - CLIP_FADE - u) / CLIP_PUSH)
             body = _body(shot) or base.body
-            out.append(Beat(layers, covered, meet, shot["tick"], body, base.index))
+            out.append(Beat(layers, covered, meet, shot["tick"], body, base.index, group))
             pushes.append((view, push))
-    out += [replace(beats[i], aim=aims[i]) for i in range(done, len(beats))]
+    out += [replace(beats[i], aim=aims[i], group=groups[i]) for i in range(done, len(beats))]
     pushes += [None] * (len(beats) - done)
     return out, pushes
 
@@ -1899,34 +1890,30 @@ def splice_clips(
 def aim_at_moments(
     beats: Sequence[Beat], moments: Sequence[Moment], frames: Sequence[dict[str, Any]], cut: Cut
 ) -> list[Beat]:
-    """The beats with the camera aimed at each moment's map point, as close as
-    the frames allow, from MOMENT_LEAD seconds before the clock reaches it to
-    MOMENT_STAY after, so it has arrived by then."""
+    """The beats with each moment's own shot, from MOMENT_LEAD seconds before
+    the clock reaches it to MOMENT_STAY after: aimed at its map point, as close
+    as the frames allow, when it has one."""
     ticks = [beat.tick for beat in beats]
     aimed = list(beats)
-    for moment in moments:
-        if moment.at is None or moment.clip:
+    for number, moment in enumerate(moments):
+        if moment.clip:
             continue
         at = bisect_right(ticks, moment.tick - 1)
         first = max(0, at - round(MOMENT_LEAD * cut.fps))
         for n in range(first, min(len(beats), at + round(MOMENT_STAY * cut.fps))):
             beat = beats[n]
-            aim = _at(moment.at, _least(frames[beat.index], cut), cut.aspect)
-            aimed[n] = replace(beat, aim=_inside(aim, beat.area))
+            aim = beat.aim
+            if moment.at is not None:
+                aim = _inside(
+                    _at(moment.at, _least(frames[beat.index], cut), cut.aspect), beat.area
+                )
+            aimed[n] = replace(beat, aim=aim, group=number)
     return aimed
 
 
 def _caption_when(tick: float) -> str:
     minutes = int(tick // TICKS_PER_SECOND // 60)
     return f"{minutes // 60}:{minutes % 60:02d}"
-
-
-def _counts_text(record: dict[str, Any]) -> str:
-    parts = []
-    for key, label in SHOWN_COUNTS:
-        count = record["counts"].get(key, 0)
-        parts.append(f"{count:,} {label if count != 1 else label.removesuffix('s')}")
-    return " · ".join(parts)
 
 
 def render(
@@ -1959,10 +1946,10 @@ def render(
         names = ", ".join(map(str, run_dirs))
         raise SystemExit(f"{len(frames)} frames in {names}; a video needs 2 or more")
     launch = footage.launch
-    clip: list[int] = []
-    outcome_in_clip = 0.0
+    clip: list[float] = []
+    lift_in_clip = 0.0
     if len(launch) >= 2:
-        clip, outcome_in_clip = launch_timeline(launch, cut)
+        clip, lift_in_clip = launch_timeline(launch, cut)
         clip_seconds = len(clip) / cut.fps
         if seconds is None:
             seconds = cut.seconds - cut.finale + cut.launch_finale + clip_seconds
@@ -1993,37 +1980,43 @@ def render(
         targets = follow_targets(frames, cut)
     ticks = [record["tick"] for record in frames]
     holds = hold_seconds(ticks, [m.tick for m in moments if not m.clip])
+    # The title card and the second after it play over the first OPENING_TICKS
+    # after the agent's first machine, evenly, so the video opens on its first
+    # drills at work rather than racing past them.
+    built = next((p for p in footage.placements if p.machine and p.count > 0), None)
+    opening = [
+        i for i, tick in enumerate(ticks) if built is None or tick <= built.tick + OPENING_TICKS
+    ][: max(1, len(ticks) // 20)]
+    for i in opening:
+        holds[i] += (cut.intro + 1) / len(opening)
     left = cut.body - len(clips) * CLIP_PLAY - sum(holds)
     if left < CAPTION_SECONDS:
         raise SystemExit(f"{cut.seconds:g} s leaves the frames {left:.1f} s; give more")
     durations = [d + h for d, h in zip(frame_durations(growth, left), holds, strict=True)]
     beats = aim_at_moments(frame_beats(frames, targets, durations, cut.fps), moments, frames, cut)
+    # The opening is one shot on that first machine.
+    if built is not None:
+        for n in range(min(len(beats), round((cut.intro + 1) * cut.fps))):
+            beat = beats[n]
+            if beat.group is None:
+                aim = _at((built.x, built.y), _least(frames[beat.index], cut), cut.aspect)
+                beats[n] = replace(beat, aim=_inside(aim, beat.area), group=len(moments))
     beats, pushes = splice_clips(beats, clips, cut)
-    cameras = smooth_camera(
+    cameras = shot_camera(
         [beat.aim for beat in beats],
         [beat.area for beat in beats],
+        [beat.group for beat in beats],
         cut.fps,
-        sigma=FOLLOW_SIGMA if follow else CAMERA_SIGMA,
-        pan=FOLLOW_PAN if follow else CAMERA_PAN,
     )
     for n, push in enumerate(pushes):
         if push is not None and push[1] > 0:
             cameras[n] = _inside(_between(cameras[n], push[0], push[1]), beats[n].area)
+    # The title card sits over the frames' first seconds, which already move.
     body = [
         Shot(beat.layers, camera, beat.body) for beat, camera in zip(beats, cameras, strict=True)
     ]
-    # The opening settles from the whole first frame onto the camera's start.
-    intro = round(cut.intro * cut.fps)
-    first_area = Box(*frames[0]["box"])
-    wide = _inside(_at(cameras[0].center, first_area.width, cut.aspect), first_area)
-    opening = [
-        Shot(
-            beats[0].layers, _between(wide, cameras[0], _ease(n / max(1, intro - 1))), beats[0].body
-        )
-        for n in range(intro)
-    ]
     least = _least(frames[-1], cut)
-    body_end = cut.intro + len(body) / cut.fps
+    body_end = len(body) / cut.fps
     last = Path(frames[-1]["path"])
     last_area = Box(*frames[-1]["box"])
     if clip:
@@ -2040,25 +2033,24 @@ def render(
             cut,
             end_tiles=view.height,
         )
-        finale_ticks = [float(launch[0]["tick"])] * len(finale)
-        finale += [_still(Path(launch[index]["path"]), clip_area, view) for index in clip]
-        finale_ticks += [float(launch[index]["tick"]) for index in clip]
-        outcome_at = body_end + cut.finale + outcome_in_clip
+        finale += [Shot(_launch_layers(launch, tick, clip_area), view) for tick in clip]
+        start, order = float(frames[-1]["tick"]), float(launch[0]["tick"])
+        count = round(cut.finale * cut.fps)
+        finale_ticks = [start + (order - start) * n / count for n in range(count)] + clip
+        outcome_at = body_end + cut.finale + lift_in_clip
     else:
         focus = _silo(footage.placements) or body[-1].camera.center
         finale = finale_shots(last, last_area, least, body[-1].camera, focus, end_still, cut)
         finale_ticks = [float(frames[-1]["tick"])] * len(finale)
         outcome_at = body_end + cut.finale * FINALE_MEET
-    shots = opening + body + finale
+    shots = body + finale
     total = round(cut.seconds * cut.fps)
     shots += [shots[-1]] * (total - len(shots))
-    clock = [float(frames[0]["tick"])] * intro + [beat.tick for beat in beats] + finale_ticks
+    clock = [beat.tick for beat in beats] + finale_ticks
     clock += [clock[-1]] * (total - len(clock))
     for n in range(1, len(clock)):
         # A clip plays seconds that the frames after it then pass again.
         clock[n] = max(clock[n], clock[n - 1])
-    counts = [_counts_text(frames[0])] * intro + [_counts_text(frames[b.index]) for b in beats]
-    counts += [counts[-1]] * (total - len(counts))
 
     # A moment's caption comes up as the clock reaches it, or once its clip has
     # dissolved in; the launch's over the clip once the rocket is above its
@@ -2066,7 +2058,7 @@ def render(
     def clip_start(moment: Moment) -> float:
         first = moment.clip[0]["path"]
         n = next(i for i, beat in enumerate(beats) if beat.layers[-1].path == first)
-        return (intro + n) / cut.fps + CLIP_FADE
+        return n / cut.fps + CLIP_FADE
 
     titled = [m for m in moments if m.title]
     wanted = [
@@ -2100,7 +2092,6 @@ def render(
             overlay_ass(
                 cut,
                 ticks=clock,
-                counts=counts,
                 captions=captions,
                 card=card,
                 end_card=end_card,
