@@ -704,6 +704,8 @@ URL = "github.com/8thlyr/factobot"
 # foot take, and how dark they are where they start (0 to 1).
 SHADE_SHARE = 0.26
 SHADE_DARK = 0.55
+# Game seconds a video second below which the clock shows tenths.
+SLOW_CLOCK = 3.0
 
 # The video's own camera (decision 90). The frames are cropped and enlarged to
 # follow the factory, from the buildings the agent placed (`world/calls.jsonl`).
@@ -1599,7 +1601,16 @@ def overlay_ass(
                 yield start / fps, n / fps, values[start]
                 start = n
 
-    for start, stop, text in runs([_hms(tick) for tick in ticks]):
+    # Where the game runs slower than SLOW_CLOCK game seconds a video second (a
+    # clip, the launch), the clock adds tenths, so it never seems to stop.
+    texts = []
+    for n, tick in enumerate(ticks):
+        ahead = ticks[min(n + fps, len(ticks) - 1)] - tick
+        text = _hms(tick)
+        if ahead < SLOW_CLOCK * TICKS_PER_SECOND:
+            text += f".{int(tick % TICKS_PER_SECOND * 10 // TICKS_PER_SECOND)}"
+        texts.append(text)
+    for start, stop, text in runs(texts):
         add(3, start, stop, "Clock", f"{{\\pos({pad - 3},{clock_y})}}{text}")
     if target:
         widths = [round(look.bar * min(1.0, tick / target)) for tick in ticks]
