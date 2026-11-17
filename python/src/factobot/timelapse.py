@@ -668,7 +668,7 @@ class Cut:
     launch_finale: float = 3.0
     launch_speed: float = 4.0
     launch_flight: float = 0.4
-    launch_hold: float = 1.0
+    launch_hold: float = 1.5
     # Seconds the launch clip takes in this video; 0 without one.
     launch: float = 0.0
     fps: int = 30
@@ -704,8 +704,6 @@ URL = "github.com/8thlyr/factobot"
 # foot take, and how dark they are where they start (0 to 1).
 SHADE_SHARE = 0.26
 SHADE_DARK = 0.55
-# Game seconds a video second below which the clock shows tenths.
-SLOW_CLOCK = 3.0
 
 # The video's own camera (decision 90). The frames are cropped and enlarged to
 # follow the factory, from the buildings the agent placed (`world/calls.jsonl`).
@@ -761,8 +759,8 @@ CORE_SHARE = 0.85
 # SHOT_SECONDS of video, the view a moment or a clip asks for for as long as
 # it asks, and eases from one view to the next over SHOT_EASE seconds, so it
 # never wanders or pumps in and out between them.
-SHOT_SECONDS = 3.2
-SHOT_EASE = 1.1
+SHOT_SECONDS = 3.6
+SHOT_EASE = 2.0
 # Pacing: a frame's share of the video is this share of the mean growth plus its
 # own growth, smoothed over a Gaussian of PACE_SIGMA frames. Growth is weighed
 # against what was built before it: divided by (RELATIVE_FLOOR + built) to the
@@ -796,7 +794,7 @@ OPENING_TICKS = 4 * 60 * TICKS_PER_SECOND
 # close in after the dissolve and to pull back before the next, and how close
 # it comes, in pixels of the video per tile. Video seconds around it in which
 # the camera already heads for it.
-CLIP_PLAY = 4.0
+CLIP_PLAY = 5.0
 CLIP_FADE = 0.5
 CLIP_PUSH = 1.2
 CLIP_VIEW_PX = 24.0
@@ -1238,21 +1236,25 @@ def shot_camera(
         n += 1
     ends = [*starts[1:], len(aims)]
     views = []
-    fits = []
+    commons = []
     for start, end in zip(starts, ends, strict=True):
         xs = sorted(box.center[0] for box in aims[start:end])
         ys = sorted(box.center[1] for box in aims[start:end])
         width = max(box.width for box in aims[start:end])
         views.append(_at((xs[len(xs) // 2], ys[len(ys) // 2]), width, aspect))
-        # As wide as every picture in the shot allows, so it never has to shrink.
-        fits.append(min(min(a.width, a.height * aspect) for a in areas[start:end]))
+        # The map every picture in the shot covers: a view inside it holds
+        # perfectly still while the pictures under it change.
+        common = areas[start]
+        for area in areas[start + 1 : end]:
+            common = _overlap(common, area)
+        commons.append(common)
     widths = [view.width for view in views]
     for k in range(1, len(views) - 1):
         low, high = sorted((widths[k - 1], widths[k + 1]))
         widths[k] = min(max(widths[k], low), high)
     views = [
-        _at(view.center, min(width, fit), aspect)
-        for view, width, fit in zip(views, widths, fits, strict=True)
+        _inside(_at(view.center, min(width, common.width, common.height * aspect), aspect), common)
+        for view, width, common in zip(views, widths, commons, strict=True)
     ]
     half = round(SHOT_EASE * fps / 2)
     path = []
@@ -1578,8 +1580,10 @@ def overlay_ass(
     light = dim.replace("\\1a&H48&", "\\1a&H98&")
     add(0, 0, cut.intro, "Shape", f"{{\\fad(0,600)}}{light}")
     add(1, 0, cut.intro, "Card", f"{{\\fad(250,600){middle}}}{card}")
-    add(0, hud_end, end, "Shape", f"{{\\fad(600,0)}}{dim}")
-    add(1, hud_end, end, "Card", f"{{\\fad(600,0){middle}}}{end_card}")
+    # The end: a fade to black, then the end card on black, never over the picture.
+    black = f"{{\\an7\\pos(0,0)\\1c&H000000&\\p1}}{_rect(0, 0, cut.width, cut.height)}"
+    add(5, hud_end, end, "Shape", f"{{\\fad(500,0)}}{black}")
+    add(6, hud_end + 0.6, end, "Card", f"{{\\fad(400,0){middle}}}{end_card}")
 
     # The clock and the bar change when their text or width does.
     top = round(pad * (1.6 if cut.vertical else 0.75))
@@ -1601,16 +1605,7 @@ def overlay_ass(
                 yield start / fps, n / fps, values[start]
                 start = n
 
-    # Where the game runs slower than SLOW_CLOCK game seconds a video second (a
-    # clip, the launch), the clock adds tenths, so it never seems to stop.
-    texts = []
-    for n, tick in enumerate(ticks):
-        ahead = ticks[min(n + fps, len(ticks) - 1)] - tick
-        text = _hms(tick)
-        if ahead < SLOW_CLOCK * TICKS_PER_SECOND:
-            text += f".{int(tick % TICKS_PER_SECOND * 10 // TICKS_PER_SECOND)}"
-        texts.append(text)
-    for start, stop, text in runs(texts):
+    for start, stop, text in runs([_hms(tick) for tick in ticks]):
         add(3, start, stop, "Clock", f"{{\\pos({pad - 3},{clock_y})}}{text}")
     if target:
         widths = [round(look.bar * min(1.0, tick / target)) for tick in ticks]
