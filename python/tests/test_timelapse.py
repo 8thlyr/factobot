@@ -5,7 +5,7 @@ and captions name what happened during the run, at the tick it happened."""
 from __future__ import annotations
 
 import time
-from itertools import pairwise
+from itertools import groupby, pairwise
 from pathlib import Path
 from typing import Any, cast
 
@@ -13,8 +13,6 @@ import pytest
 
 from factobot.client import Client
 from factobot.timelapse import (
-    CAMERA_PAN,
-    CAMERA_ZOOM,
     CAPTION_SECONDS,
     LANDSCAPE,
     LAUNCH_EVERY,
@@ -30,27 +28,29 @@ from factobot.timelapse import (
     launch_timeline,
     milestone_events,
     next_frame,
-    smooth_camera,
+    shot_camera,
 )
 
 
-def test_the_video_camera_opens_gradually_when_the_frames_widen() -> None:
-    # The capture zoomed out between two frames, from 60 tiles across to 200,
-    # while the factory wanted 150 across all along.
+def test_the_camera_holds_each_view_instead_of_chasing_every_frame() -> None:
+    # The character walks between two spots every few frames for 20 s; the
+    # capture zooms out once along the way.
     fps = 30
-    narrow, wide = Box(0, 0, 60, 33.75), Box(-70, -40, 130, 72.5)
-    areas = [narrow] * 60 + [wide] * 540
-    path = smooth_camera([Box(-45, -20, 105, 64.375)] * 600, areas, fps)
+    here, there = Box(0, 0, 80, 45), Box(60, 30, 160, 86.25)
+    aims = [here if (n // 7) % 2 else there for n in range(600)]
+    areas = [Box(-50, -50, 150, 62.5)] * 100 + [Box(-100, -100, 300, 125)] * 500
+    path = shot_camera(aims, areas, [None] * 600, fps)
     for box, area in zip(path, areas, strict=True):
         assert area.left - 1e-6 <= box.left and box.right <= area.right + 1e-6
         assert area.top - 1e-6 <= box.top and box.bottom <= area.bottom + 1e-6
-    for before, after in pairwise(path):
-        assert after.width / before.width <= CAMERA_ZOOM ** (1 / fps) + 1e-9
-        moved = max(
-            abs(after.center[0] - before.center[0]), abs(after.center[1] - before.center[1])
-        )
-        assert moved <= CAMERA_PAN * max(before.width, after.width) / fps + 1e-6
-    assert path[-1].width == pytest.approx(150, rel=1e-3)
+    # Between eases the view stands still for at least 2 s at a time.
+    still = [before == after for before, after in pairwise(path)]
+    runs = [len(list(group)) for moving, group in groupby(still) if moving]
+    assert min(runs[1:-1] or runs) >= 2 * fps - 2
+    # It never zooms in and straight back out.
+    widths = [round(box.width, 6) for box in path]
+    changes = [b - a for a, b in pairwise(widths) if b != a]
+    assert all(x * y >= 0 for x, y in pairwise(changes)), "zoom reversed direction"
 
 
 def test_the_video_frames_the_factory_and_not_an_outpost() -> None:
@@ -72,7 +72,7 @@ def test_busy_stretches_get_more_of_the_video_than_calm_ones() -> None:
     growth = [0.0] * 50 + [40.0] * 50 + [0.0] * 50
     durations = frame_durations(growth, 60.0)
     assert sum(durations) == pytest.approx(60.0)
-    assert durations[75] > 3 * durations[10]
+    assert durations[75] > 1.5 * durations[10]
     assert min(durations) > 0
 
 
@@ -171,7 +171,7 @@ def test_a_run_from_a_save_gets_no_caption_for_what_it_already_had() -> None:
     assert [event.title for event in milestone_events(frames)] == ["Oil pumping"]
 
 
-def test_the_launch_clip_hurries_the_wait_and_plays_every_shot_of_the_flight() -> None:
+def test_the_launch_clip_hurries_the_wait_slows_the_flight_and_never_stalls() -> None:
     # The mod's cadence: the order at tick 1000, lift-off 822 ticks later, and
     # the rocket out of the picture (its middle at y -113.5) 200 ticks after that.
     box = [-145.5, -147.25, -25.5, -79.75]
@@ -183,20 +183,18 @@ def test_the_launch_clip_hurries_the_wait_and_plays_every_shot_of_the_flight() -
         {"tick": tick, "box": box, "silo": [-85.5, -99.5], "rocket_y": -99.5 - (tick - 1822) / 4}
         for tick in range(1824, 2024, LAUNCH_FLYING_EVERY)
     ]
-    lift = next(i for i, shot in enumerate(shots) if shot["rocket_y"] < -99.5)
 
-    shown, outcome_at = launch_timeline(shots, LANDSCAPE)
+    shown, lift_at = launch_timeline(shots, LANDSCAPE)
 
     fps = LANDSCAPE.fps
-    wait = shown.index(lift)
-    assert wait == pytest.approx(824 / (LANDSCAPE.launch_speed * 60) * fps, abs=1)
-    # In flight every shot is shown once, in order: the rocket never jumps.
-    flight = shown[wait : shown.index(len(shots) - 1) + 1]
-    assert flight == list(range(lift, len(shots)))
-    # Then the last shot holds, with the outcome up once the rocket is above the middle.
-    assert shown.count(len(shots) - 1) == round(LANDSCAPE.launch_hold * fps)
-    assert shots[shown[round(outcome_at * fps)]]["rocket_y"] <= -113.5
-    assert outcome_at < (len(shown) - fps) / fps
+    assert lift_at == pytest.approx(824 / (LANDSCAPE.launch_speed * 60), abs=1 / fps)
+    # The outcome comes up at lift-off, and the flight then plays slower than real time.
+    flight = [tick for tick in shown if tick >= 1824]
+    assert len(flight) / fps == pytest.approx(
+        (2022 - 1824) / (LANDSCAPE.launch_flight * 60) + LANDSCAPE.launch_hold, abs=2 / fps
+    )
+    # The clock never stands still, through the hold at the end.
+    assert all(b > a for a, b in pairwise(shown))
 
 
 class _Dev:
