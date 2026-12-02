@@ -70,10 +70,12 @@ a mall, steel and the oil outpost: 11 labs and 2 pumpjacks at 1:05, 0
 refineries, and `oil-processing` at 1:02. Blue was not reached at 1:05. The loss
 was not the opening; it was the lab count and the oil chain.
 
-Until 32 labs stand and red and green feed them, build nothing else except
-power and the minimum needed to make labs and packs. The probe's 11 labs at
-1:05 is the failure to avoid. Start the oil outpost before 0:48, while green is
-still being built; at 1:02 it is already behind.
+Build the red and green pack lines first, then the 32-lab row in the same pass.
+Do not let the lab row delay green: the 2h pace is green at 0:24 and 32 labs at
+0:33. A second probe on 2026-12-02 with the earlier lab-first wording reached
+green at 0:32 and only 3 labs at 0:33, 7.5 minutes behind the first probe's
+green, before an API rate limit ended it. Start the oil outpost before 0:48,
+while green is still being built; at 1:02 it is already behind.
 
 Reach errors were 48 of 193 failed calls. After a reach error, walk to the spot
 the error names before the next placement. A failed place is a build turn.
