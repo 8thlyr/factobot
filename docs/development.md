@@ -124,6 +124,31 @@ task, skill, agent and model against the manifest. `mise run verify-run RUN=<run
 directory>` re-hashes every artifact and re-checks the attempt; it prints `PASS`
 or names what changed. `docs/run-record.md` lists the fields it writes.
 
+### Verifying the wedge fix
+
+Before a record attempt, replay the 11/15 cliff in a throwaway seed-1 world. The
+body stopped at `(214.12, 321.79)`, 0.01 tiles from the cliff at `(214, 322.5)`,
+where the pathfinder refused every route. The test passes when a walk away from
+the cliff ends `done` and moves the body:
+
+```sh
+uv run --project python python - <<'PY'
+from factobot.harness import start_world
+
+with start_world(seed=1, speed=20) as world:
+    world.lua('game.players[1].character.teleport({214.12, 321.79})')
+    job = world.agent.call("walk", {"x": 0, "y": 320})
+    done = world.agent.call("wait", {"id": job["id"], "timeout": 120})
+    print(done)
+    assert done["state"] == "done", done
+    assert done.get("distance_walked", 0) > 1, done
+PY
+```
+
+Run it before the official attempt, not as part of the timed run. A failure here
+means the margin in `mod/factobot/agent.lua` no longer matches the game and the
+record attempt should wait.
+
 ### Timelapse
 
 `--timelapse SECONDS` (with `--camera`) has a playtest render the factory every SECONDS of game time, and `mise run rocket` does it every 30 (`TIMELAPSE=` changes it). Each frame is a 1920x1080 dev screenshot at noon, framed on the player force's buildings in the densest map chunks that hold 90% of them, with 12 tiles of margin, so far outposts and the lines to them stay out of the picture; the frame zooms out over a few frames as the factory grows and closes in slowly when it can (decision 89). Frames go to `timelapse/frame-NNNNNN.png` in the run directory, with one line each in `timelapse/frames.jsonl`: the tick, the wall time, the area shown, building counts and the science and rocket milestones so far. A frame is 3 to 5 MB, so a 9-hour run keeps about 5 GB.

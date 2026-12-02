@@ -143,3 +143,18 @@ The camera and timelapse stay on in the official task, since the video is the
 public artifact and the measured game-time cost is about 11 s. A run that cannot
 afford the camera can pass `--no-camera` when creating the attempt and a matching
 run; `verify` does not require either.
+
+### Record run checklist
+
+1. The machine is free: `mise run worlds` shows no other world and the load is
+   low. One world per host; a second world is the only way to miss 60 UPS.
+2. `mise run check` is green on the exact commit.
+3. The wedge check in `docs/development.md` passes on seed 1.
+4. Create the attempt from a clean checkout, commit it, and push the attempt
+   commit. The run refuses a dirty tree and a mismatched task, skill, agent,
+   model or seed.
+5. `mise run rocket-official ATTEMPT=attempts/<id>.json`, with no `SAVE=` or
+   `NOTES=`.
+6. `mise run verify-run RUN=<run directory>` prints `PASS`.
+7. Publish the run directory, `MANIFEST.sha256`, the video and the attempt
+   commit. The manifest names every file, so a later edit is visible.

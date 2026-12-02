@@ -63,6 +63,8 @@ Before you leave the base for a far site (oil, a new patch), run the check, fix 
 
 The picture shows that something is wrong and roughly where; `fac observe` and `fac inspect` give the coordinates and the reason. The result's `area` gives the tiles at the image's corners, so a point's tile is `left + px / (32 * zoom)`, `top + py / (32 * zoom)`. Night is dark; the icons still show.
 
+For a record attempt, read [references/speedrun-2h.md](references/speedrun-2h.md): its deadlines and rates are derived from the human 2.x world record and have not been observed in a factobot world. The `By` column below is the tested 6:20 plan. Use the 2h file only when the task says to chase a record, and check every number against the run's own `fac stats` before trusting it.
+
 ## Phases
 
 Work through these in order. Each ends on checks you can see; don't start the next on an assumption. "Queue" is the research batch from references/research.md.
@@ -126,3 +128,4 @@ By is the game time (the HUD's `time`) at which the phase should pass its exit c
 - [references/research.md](references/research.md): trigger technologies, the queue in batches, what to skip, how many labs.
 - [references/troubleshooting.md](references/troubleshooting.md): symptoms mapped to `fac inspect` fields and the fix.
 - [references/endgame.md](references/endgame.md): oil, blue, purple, yellow, rocket inputs, silo and launch.
+- [references/speedrun-2h.md](references/speedrun-2h.md): the derived 2:00 target, for a record attempt only.
