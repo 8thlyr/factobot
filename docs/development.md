@@ -139,6 +139,10 @@ Run it before the official attempt, not as part of the timed run. A failure here
 means the margin in `mod/factobot/agent.lua` no longer matches the game and the
 record attempt should wait.
 
+Verified on 2026-12-02 in a boat.dev default box: the body started at
+`(214.12, 321.79)`, the walk ended `done` at `(0.89, 320.35)`, and it walked
+273.3 tiles. That is the live proof for decision 99.
+
 ### Timelapse
 
 `--timelapse SECONDS` (with `--camera`) has a playtest render the factory every SECONDS of game time, and `mise run rocket` does it every 30 (`TIMELAPSE=` changes it). Each frame is a 1920x1080 dev screenshot at noon, framed on the player force's buildings in the densest map chunks that hold 90% of them, with 12 tiles of margin, so far outposts and the lines to them stay out of the picture; the frame zooms out over a few frames as the factory grows and closes in slowly when it can (decision 89). Frames go to `timelapse/frame-NNNNNN.png` in the run directory, with one line each in `timelapse/frames.jsonl`: the tick, the wall time, the area shown, building counts and the science and rocket milestones so far. A frame is 3 to 5 MB, so a 9-hour run keeps about 5 GB.
