@@ -85,6 +85,10 @@ run = "listen=${LISTEN:-$(command -v tailscale >/dev/null && ip=$(tailscale ip -
 description = "Re-hash a record run and check it against its pre-committed attempt: RUN=target/playtests/<run> mise run verify-run"
 run = "uv run --project python python -m factobot.record verify ${RUN:?set RUN=<run dir>}"
 
+[tasks.verify-wedge]
+description = "Replay the 11/15 cliff in a throwaway seed-1 world (boots Factorio; no camera). Passes when the body walks clear of (214.12,321.79)"
+run = "cargo build --locked && uv run --project python python -m factobot.verify_wedge"
+
 [tasks.timelapse]
 description = "Video from runs' timelapse frames (decisions 89, 90 and 97), with Pillow and ffmpeg: mise run timelapse -- target/playtests/<run> [<run continued from its save> ...] -o out.mp4 [--follow] [--highlights FILE] [--target HOURS] [--note TEXT] [--vertical] [--seconds N] [--title TEXT] [--end-still PNG --end-still-area X,Y,TILES]. 1920x1080 and 64 s by default; --vertical makes the same video at 1080x1920. Clips for --highlights: uv run --project python python -m factobot.timelapse shoot <save.zip> -o <dir>"
 run = "uv run --project python python -m factobot.timelapse render"

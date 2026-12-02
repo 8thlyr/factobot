@@ -132,17 +132,7 @@ where the pathfinder refused every route. The test passes when a walk away from
 the cliff ends `done` and moves the body:
 
 ```sh
-uv run --project python python - <<'PY'
-from factobot.harness import start_world
-
-with start_world(seed=1, speed=20) as world:
-    world.lua('game.players[1].character.teleport({214.12, 321.79})')
-    job = world.agent.call("walk", {"x": 0, "y": 320})
-    done = world.agent.call("wait", {"id": job["id"], "timeout": 120})
-    print(done)
-    assert done["state"] == "done", done
-    assert done.get("distance_walked", 0) > 1, done
-PY
+mise run verify-wedge
 ```
 
 Run it before the official attempt, not as part of the timed run. A failure here
