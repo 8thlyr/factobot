@@ -121,7 +121,9 @@ Totals: 20 assembling machines (6 become AM2), 16 labs, 41 inserters, 15 fast in
 
 ## Build order
 
-Commands below put the anchor tile's centre at (0.5, 0.5): every coordinate is the offset plus 0.5. For an anchor at (ax, ay), add ax - 0.5 and ay - 0.5. Each group is one standing spot, outside the buildings it places, and the spots are listed in build order. Every spot is within 9 tiles of what it places, because `fac walk` stops up to 1 tile short. Walk between spots round the ends of the rows or over belts; the gap at dx 10 between the green assemblers is walkable.
+The whole block can be run by `scripts/science-block.py AX AY`, where AX, AY is the anchor tile: it reads this build order, moves every coordinate to the anchor, and walks the tested standing spots. `--dry-run` prints the commands; `--no-mall` stops before the mall. The commands below are the source and the script's input.
+
+Commands below put the anchor tile's centre at (0.5, 0.5): every coordinate is the offset plus 0.5. For an anchor tile (ax, ay), add ax and ay to every coordinate; `scripts/science-block.py AX AY` does this. Each group is one standing spot, outside the buildings it places, and the spots are listed in build order. Every spot is within 9 tiles of what it places, because `fac walk` stops up to 1 tile short. Walk between spots round the ends of the rows or over belts; the gap at dx 10 between the green assemblers is walkable.
 
 ### 1. Red milestone cell, before any belt
 

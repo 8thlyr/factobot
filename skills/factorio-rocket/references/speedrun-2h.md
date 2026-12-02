@@ -62,6 +62,11 @@ under a second. If a block needs mixed rows (machines, inserters on both sides,
 poles, belts), write the row commands with offsets from the anchor in
 `notes.md`, and issue them in one script.
 
+Once the iron and copper trunks reach the science anchor and the pole line
+reaches it, run `scripts/science-block.py AX AY` from the skill directory. It
+lays the tested red, green and 16-lab block with the tested standing spots.
+`--dry-run` prints the commands. Do not redesign that block by hand.
+
 ## Probe lesson, 2026-12-02
 
 A 65-minute probe with a camera and a frame every 10 game seconds reached red

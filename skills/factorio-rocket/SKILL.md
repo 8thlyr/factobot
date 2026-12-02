@@ -129,3 +129,4 @@ By is the game time (the HUD's `time`) at which the phase should pass its exit c
 - [references/troubleshooting.md](references/troubleshooting.md): symptoms mapped to `fac inspect` fields and the fix.
 - [references/endgame.md](references/endgame.md): oil, blue, purple, yellow, rocket inputs, silo and launch.
 - [references/speedrun-2h.md](references/speedrun-2h.md): the derived 2:00 target, for a record attempt only.
+- [scripts/science-block.py](scripts/science-block.py): run the tested red, green and 16-lab block from an anchor, with its tested standing spots.
