@@ -62,6 +62,22 @@ under a second. If a block needs mixed rows (machines, inserters on both sides,
 poles, belts), write the row commands with offsets from the anchor in
 `notes.md`, and issue them in one script.
 
+## Probe lesson, 2026-12-02
+
+A 65-minute probe with a camera and a frame every 10 game seconds reached red
+at 0:11 and green at 0:24, on the 2h pace. Then it spent the next 40 minutes on
+a mall, steel and the oil outpost: 11 labs and 2 pumpjacks at 1:05, 0
+refineries, and `oil-processing` at 1:02. Blue was not reached at 1:05. The loss
+was not the opening; it was the lab count and the oil chain.
+
+Until 32 labs stand and red and green feed them, build nothing else except
+power and the minimum needed to make labs and packs. The probe's 11 labs at
+1:05 is the failure to avoid. Start the oil outpost before 0:48, while green is
+still being built; at 1:02 it is already behind.
+
+Reach errors were 48 of 193 failed calls. After a reach error, walk to the spot
+the error names before the next placement. A failed place is a build turn.
+
 ## Order of work
 
 1. Labs and pack lines first: 32 labs by 0:33, doubled by 1:01; all five pack
