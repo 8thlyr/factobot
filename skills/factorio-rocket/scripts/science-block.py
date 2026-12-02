@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -31,6 +32,109 @@ REFERENCE = SKILL / "references" / "science.md"
 COORD = re.compile(r"(?<![\w.])(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)(?![\w.])")
 SECTION = re.compile(r"^### (\d+)\.")
 SKIP = ("fac insert ", "fac take ", "fac inspect ", "fac research ", "fac screenshot ")
+
+# `place` needs the body within build reach of the building's nearest edge
+# (decision 35, docs/protocol.md), which is 10 tiles. A walk ends up to its
+# `within` (default 1) tile short of the spot asked for, so the body may stand
+# 1 tile farther away than planned. Keep every planned spot within 9 tiles and
+# even a short walk still places in reach.
+BUILD_REACH = 10.0
+WALK_SHORTFALL = 1.0
+SAFE_REACH = BUILD_REACH - WALK_SHORTFALL
+# A long `place --to` is split into segments of at most this many tiles. The
+# line job walks beside the segment, so only the first tile must be in reach.
+LINE_SEGMENT = 24
+
+
+Point = tuple[float, float]
+
+
+def point(text: str) -> Point:
+    x, y = text.split(",")
+    return float(x), float(y)
+
+
+def coords(p: Point) -> str:
+    return f"{p[0]:g},{p[1]:g}"
+
+
+def distance(a: Point, b: Point) -> float:
+    return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+def standing_spot(target: Point, stand: Point | None) -> Point:
+    """A spot that leaves room for a walk to stop a tile short."""
+    if stand is None:
+        return target[0] + 3.0, target[1]
+    dx = stand[0] - target[0]
+    dy = stand[1] - target[1]
+    length = math.hypot(dx, dy)
+    step = SAFE_REACH - WALK_SHORTFALL
+    return target[0] + dx / length * step, target[1] + dy / length * step
+
+
+def segments(start: Point, end: Point) -> list[tuple[Point, Point]]:
+    """Split a straight tile line into contiguous chunks of LINE_SEGMENT tiles."""
+    dx = end[0] - start[0]
+    dy = end[1] - start[1]
+    steps = int(max(abs(dx), abs(dy)))
+    if steps < 1:
+        return [(start, end)]
+    ux = dx / steps
+    uy = dy / steps
+    tiles = [start]
+    for i in range(1, steps + 1):
+        tiles.append((start[0] + ux * i, start[1] + uy * i))
+    chunks = [tiles[i : i + LINE_SEGMENT] for i in range(0, len(tiles), LINE_SEGMENT)]
+    return [(chunk[0], chunk[-1]) for chunk in chunks]
+
+
+def plan(commands: list[list[str]]) -> list[tuple[list[str], float | None]]:
+    """Insert walks so every placement starts within reach.
+
+    Each step is the command and, for a placement, its distance from the spot
+    the body stands on when it runs. A `place --to` ends beside the far end
+    (decision 58), so the body is modelled there for the next command, and a
+    long line is cut into segments between which that end is within reach.
+    """
+    steps: list[tuple[list[str], float | None]] = []
+    stand: Point | None = None
+
+    def approach(target: Point) -> Point:
+        nonlocal stand
+        if stand is None or distance(stand, target) > SAFE_REACH:
+            stand = standing_spot(target, stand)
+            steps.append((["walk", coords(stand), "--wait"], None))
+        return stand
+
+    for arguments in commands:
+        verb = arguments[0]
+        if verb == "walk":
+            stand = point(arguments[1])
+            steps.append((arguments, None))
+            continue
+        if verb != "place":
+            steps.append((arguments, None))
+            continue
+        item = arguments[1]
+        start = point(arguments[2])
+        if "--to" not in arguments:
+            here = approach(start)
+            steps.append((arguments, distance(here, start)))
+            continue
+        split = arguments.index("--to")
+        end = point(arguments[split + 1])
+        tail = arguments[split + 2 :]
+        for seg_start, seg_end in segments(start, end):
+            here = approach(seg_start)
+            steps.append(
+                (
+                    ["place", item, coords(seg_start), "--to", coords(seg_end), *tail],
+                    distance(here, seg_start),
+                )
+            )
+            stand = seg_end
+    return steps
 
 
 def shifted(text: str, ax: float, ay: float) -> str:
@@ -143,10 +247,11 @@ def preflight(commands: list[list[str]], force: bool) -> bool:
     return False
 
 
-def run(arguments: list[str], dry_run: bool) -> None:
+def run(arguments: list[str], dry_run: bool, reach: float | None = None) -> None:
     command = ["fac", *arguments]
     if dry_run:
-        print(" ".join(command))
+        note = f"  # {reach:.1f} tiles from the body" if reach is not None else ""
+        print(" ".join(command) + note)
         return
     print(" ".join(command), flush=True)
     result = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -189,16 +294,17 @@ def main() -> int:
     if not REFERENCE.is_file():
         parser.error(f"no {REFERENCE}")
     commands = build_order(args.anchor_x, args.anchor_y, not args.no_mall)
+    steps = plan(commands)
     print(
-        f"{len(commands)} commands for anchor {args.anchor_x:g},{args.anchor_y:g}",
+        f"{len(steps)} commands for anchor {args.anchor_x:g},{args.anchor_y:g}",
         flush=True,
     )
     if args.check:
         return 0 if preflight(commands, args.force) else 1
     if not args.dry_run and not preflight(commands, args.force):
         return 1
-    for arguments in commands:
-        run(arguments, args.dry_run)
+    for arguments, reach in steps:
+        run(arguments, args.dry_run, reach)
     return 0
 
 

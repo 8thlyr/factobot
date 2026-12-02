@@ -121,9 +121,9 @@ Totals: 20 assembling machines (6 become AM2), 16 labs, 41 inserters, 15 fast in
 
 ## Build order
 
-The whole block can be run by `scripts/science-block.py AX AY`, where AX, AY is the anchor tile: it reads this build order, moves every coordinate to the anchor, and walks the tested standing spots. `--dry-run` prints the commands; `--no-mall` stops before the mall. The commands below are the source and the script's input.
+The whole block can be run by `scripts/science-block.py AX AY`, where AX, AY is the anchor tile: it reads this build order, moves every coordinate to the anchor, and walks the tested standing spots. `--dry-run` prints the commands, each placement with its distance from the spot the body stands on (for example `fac place lab 4.5,-11.5  # 8.9 tiles from the body`); `--no-mall` stops before the mall. The commands below are the source and the script's input.
 
-Commands below put the anchor tile's centre at (0.5, 0.5): every coordinate is the offset plus 0.5. For an anchor tile (ax, ay), add ax and ay to every coordinate; `scripts/science-block.py AX AY` does this. Each group is one standing spot, outside the buildings it places, and the spots are listed in build order. Every spot is within 9 tiles of what it places, because `fac walk` stops up to 1 tile short. Walk between spots round the ends of the rows or over belts; the gap at dx 10 between the green assemblers is walkable.
+Commands below put the anchor tile's centre at (0.5, 0.5): every coordinate is the offset plus 0.5. For an anchor tile (ax, ay), add ax and ay to every coordinate; `scripts/science-block.py AX AY` does this. Each group is one standing spot, outside the buildings it places, and the spots are listed in build order. Build reach is 10 tiles (decision 35), and `fac walk` stops up to 1 tile short, so the script keeps every spot within 9 tiles of what it places and inserts a walk whenever a command would start farther away. A `place --to` row longer than 24 tiles is split into contiguous segments; each segment is a line job that walks beside itself, so only its first tile must be in reach, and the body ends beside the segment's far end (decision 58). Walk between spots round the ends of the rows or over belts; the gap at dx 10 between the green assemblers is walkable.
 
 ### 1. Red milestone cell, before any belt
 
