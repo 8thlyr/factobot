@@ -17,7 +17,6 @@ stdout, the daemon's call log, autosaves and a summary.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import importlib.metadata
 import json
 import math
@@ -39,7 +38,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
 
-from factobot import sandbox
+from factobot import record, sandbox
 from factobot.client import PROTOCOL_VERSION, FactobotError
 from factobot.harness import World, find_agent_fac, start_world
 from factobot.timelapse import LAUNCH_DISARM_LUA, Capture
@@ -139,7 +138,11 @@ def _stop_within(stop: threading.Event | None, seconds: float) -> bool:
     return True
 
 
-def _set_on_signals(stop: threading.Event, signums: tuple[signal.Signals, ...]) -> None:
+def _set_on_signals(
+    stop: threading.Event,
+    signums: tuple[signal.Signals, ...],
+    info: dict[str, Any] | None = None,
+) -> None:
     """Set `stop` on the first of `signums`; later ones are swallowed, except that
     a second Ctrl-C (SIGINT) interrupts the runner at once.
 
@@ -162,6 +165,14 @@ def _set_on_signals(stop: threading.Event, signums: tuple[signal.Signals, ...]) 
         signal.signal(signal.SIGINT, signal.default_int_handler)
 
     def on_signal(first: int, _frame: object) -> None:
+        if info is not None:
+            try:
+                name = signal.Signals(first).name
+            except ValueError:
+                name = str(first)
+            info.setdefault("signum", first)
+            info.setdefault("signal", name)
+            info.setdefault("at", _utc_now())
         for signum in signums:
             signal.signal(signum, lambda *_: None)
         if signal.SIGINT in signums:
@@ -198,7 +209,7 @@ NOTES_FILE = "notes.md"
 TICKS_PER_MINUTE = 3600
 
 # `summary.json` shape. docs/run-record.md lists the keys.
-SCHEMA = 1
+SCHEMA = 2
 
 # `fac ... --wait` blocks for up to 600 s, so a harness's shell must not cut it
 # off or move it to the background sooner (milliseconds, with some slack).
@@ -390,24 +401,11 @@ def _utc_now() -> str:
 
 
 def _sha256_text(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
+    return record.sha256_text(text)
 
 
 def _sha256_tree(root: Path) -> str:
-    """SHA-256 of the files under `root`, in sorted relative-path order.
-
-    Each file updates the digest with its `/`-separated path, a NUL, its bytes
-    and a NUL. A file symbolic link counts as the file it points at. A directory
-    symbolic link is not walked.
-    """
-    digest = hashlib.sha256()
-    files = sorted(path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file())
-    for rel in files:
-        digest.update(rel.encode())
-        digest.update(b"\0")
-        digest.update((root / rel).read_bytes())
-        digest.update(b"\0")
-    return digest.hexdigest()
+    return record.sha256_tree(root)
 
 
 def _package_version() -> str | None:
@@ -418,36 +416,7 @@ def _package_version() -> str | None:
 
 
 def _git_state() -> dict[str, Any] | None:
-    """Commit and dirty flag of the checkout that contains the working directory.
-
-    None outside a checkout, and when git cannot name HEAD. `dirty` is true when
-    `git status --porcelain` prints anything (staged, unstaged or untracked).
-    """
-    env = os.environ.copy()
-    env.pop("GIT_DIR", None)
-    env.pop("GIT_WORK_TREE", None)
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    try:
-        commit = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            check=True,
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-        status = subprocess.run(
-            ["git", "status", "--porcelain"],
-            check=True,
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    sha = (commit.stdout or "").strip()
-    if not sha:
-        return None
-    return {"commit": sha, "dirty": bool((status.stdout or "").strip())}
+    return record.git_state()
 
 
 def _world_versions(world: World) -> tuple[str | None, str | None, int | float | None]:
@@ -495,7 +464,7 @@ def run_playtest(
     env_names: Sequence[str] = (),
     expose: Sequence[Path] = (),
     skills: Sequence[Path] = (),
-    seed: int,
+    seed: int | None = None,
     camera: bool,
     timeout: float,
     setup: str | None = None,
@@ -507,6 +476,8 @@ def run_playtest(
     autosave_minutes: float | None = None,
     timelapse: float | None = None,
     stop: threading.Event | None = None,
+    stop_info: dict[str, Any] | None = None,
+    attempt: Path | None = None,
 ) -> dict[str, Any]:
     """Run one agent against a world. `command`, if given, replaces the `agent` preset.
 
@@ -519,6 +490,29 @@ def run_playtest(
     leaves there is copied to the run directory at every autosave and when
     the run ends.
     """
+    manifest: dict[str, Any] | None = None
+    if attempt is not None:
+        manifest = record.load_attempt(attempt)
+        if command is not None:
+            raise SystemExit("an attempt uses a preset harness, not a command after --")
+        if save is not None or notes is not None:
+            raise SystemExit("an attempt starts from a fresh map; --save and --notes are refused")
+        if seed is not None and seed != manifest["seed"]:
+            raise SystemExit(f"--seed {seed} does not match the attempt's {manifest['seed']}")
+        seed = manifest["seed"]
+        if _sha256_text(task) != manifest["task_sha256"]:
+            raise SystemExit("the task does not match the one the attempt was made for")
+        if {skill.name: _sha256_tree(skill) for skill in skills} != manifest["skills"]:
+            raise SystemExit("the skills do not match the ones the attempt was made for")
+        if agent != manifest["agent"] or (model or DEFAULT_MODEL) != manifest["model"]:
+            raise SystemExit("the agent or model does not match the attempt")
+        state_now = _git_state()
+        if state_now is None or state_now["dirty"]:
+            raise SystemExit("an attempt needs a clean git checkout")
+        if not record.is_ancestor(manifest["base_commit"], state_now["commit"]):
+            raise SystemExit("the attempt's base commit is not in this checkout's history")
+    if seed is None:
+        raise SystemExit("no seed; pass --seed or --attempt")
     # The daemon loads an existing world/save.zip and then ignores --seed and
     # --save, and it appends to world/calls.jsonl. A reused directory would
     # play the earlier world while the summary recorded this run's seed.
@@ -568,6 +562,8 @@ def run_playtest(
         out_dir.mkdir(parents=True, exist_ok=True)
         # agentview orders runs by this file's mtime: when the run started.
         (out_dir / "started").touch()
+        if attempt is not None:
+            shutil.copy2(attempt, out_dir / "attempt.json")
         summary = _run(
             harness,
             task,
@@ -585,10 +581,14 @@ def run_playtest(
             autosave_minutes=autosave_minutes,
             timelapse=timelapse,
             stop=stop,
+            stop_info=stop_info,
             skills=skills,
+            attempt=manifest,
         )
         summary["skills"] = [skill.name for skill in skills]
         _write_summary(out_dir, summary)
+        if manifest is not None:
+            record.write_manifest(out_dir)
     finally:
         # The home holds a copy of the login: it goes even if the notes fail to copy.
         try:
@@ -616,7 +616,9 @@ def _run(
     autosave_minutes: float | None,
     timelapse: float | None,
     stop: threading.Event | None,
+    stop_info: dict[str, Any] | None = None,
     skills: Sequence[Path] = (),
+    attempt: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     transcript = out_dir / "transcript.jsonl"
     # A reused --out may hold an earlier run's transcript. Remove it now, so a
@@ -630,6 +632,9 @@ def _run(
     game_version: str | None = None
     mod_version: str | None = None
     game_speed: int | float | None = None
+    map_settings_sha256: str | None = None
+    world_hash_start: dict[str, Any] | None = None
+    world_hash_end: dict[str, Any] | None = None
     start: dict[str, Any] | None = None
     progress: _Progress | None = None
     milestones: dict[str, Any] | None = None
@@ -681,6 +686,14 @@ def _run(
                         "--until needs a milestone the run has yet to reach"
                     )
             game_version, mod_version, game_speed = _world_versions(world)
+            if attempt is not None:
+                settings = out_dir / "world" / "map-gen-settings.json"
+                if settings.is_file():
+                    map_settings_sha256 = record.sha256_file(settings)
+                try:
+                    world_hash_start = world.world_hash()
+                except (OSError, FactobotError):
+                    world_hash_start = None
             progress = _Progress(world, start)
             milestones = start
             autosaver = (
@@ -796,6 +809,11 @@ def _run(
                     raise
                 stopped = True
                 milestones = progress.milestones
+            if attempt is not None:
+                try:
+                    world_hash_end = world.world_hash()
+                except (OSError, FactobotError):
+                    world_hash_end = None
     except (OSError, FactobotError, RuntimeError) as err:
         # systemctl stop and Ctrl-C signal the daemon and the sandbox too, so a stop
         # can make start_world (RuntimeError: the daemon exited before it was
@@ -824,6 +842,49 @@ def _run(
             "protocol": PROTOCOL_VERSION,
         },
         "game_speed": game_speed,
+        "clock": {
+            "samples": len(progress.speed_samples) if progress else 0,
+            "speed_min": min(progress.speed_samples)
+            if progress and progress.speed_samples
+            else None,
+            "speed_max": max(progress.speed_samples)
+            if progress and progress.speed_samples
+            else None,
+            "speed_changes": progress.speed_changes if progress else 0,
+            "paused_samples": progress.paused_samples if progress else 0,
+        },
+        "git_end": _git_state(),
+        "attempt": (
+            None
+            if attempt is None
+            else {
+                "id": attempt["id"],
+                "base_commit": attempt["base_commit"],
+                "created_at": attempt["created_at"],
+                "sha256": record.sha256_file(out_dir / "attempt.json"),
+            }
+        ),
+        "map": (
+            None
+            if attempt is None
+            else {
+                "seed": seed,
+                "save": None,
+                "settings_sha256": map_settings_sha256,
+                "world_hash_start": world_hash_start,
+                "world_hash_end": world_hash_end,
+            }
+        ),
+        "stop": (
+            None
+            if not stopped
+            else {
+                "signum": (stop_info or {}).get("signum"),
+                "signal": (stop_info or {}).get("signal"),
+                "at": (stop_info or {}).get("at"),
+                "tick": (milestones or start or {}).get("tick"),
+            }
+        ),
         "task_sha256": _sha256_text(task),
         "setup_sha256": None if setup is None else _sha256_text(setup),
         "skill_sha256": {skill.name: _sha256_tree(skill) for skill in skills},
@@ -961,6 +1022,12 @@ class _Progress:
         # The latest milestones read, which the summary falls back on when the
         # daemon is already saving for a stop signal of its own.
         self.milestones = start
+        # The clock as sampled on each poll. A speed change or a paused tick
+        # that the runner never asks about is a hole a record cannot afford.
+        self.speed_samples: list[float] = []
+        self.speed_changes = 0
+        self.paused_samples = 0
+        self._last_speed: float | None = None
 
     def _researched(self) -> dict[str, Any]:
         return self.world.lua(RESEARCHED_LUA)
@@ -969,6 +1036,15 @@ class _Progress:
         """Read the milestones, note what changed, and return them."""
         milestones = self.world.milestones()
         self.milestones = milestones
+        speed = milestones.get("speed")
+        if isinstance(speed, int | float) and not isinstance(speed, bool):
+            speed = float(speed)
+            self.speed_samples.append(speed)
+            if self._last_speed is not None and speed != self._last_speed:
+                self.speed_changes += 1
+            self._last_speed = speed
+        if milestones.get("paused") is True:
+            self.paused_samples += 1
         now = self._researched()
         # An empty Lua table comes back as an empty object.
         for name in sorted(set(now["names"] or []) - self.known):
@@ -1356,6 +1432,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument(
+        "--attempt",
+        type=Path,
+        metavar="FILE",
+        help="a pre-committed attempt manifest (python -m factobot.record new): the run "
+        "uses its seed, task, skills, agent and model, starts from a fresh map, and "
+        "refuses --save, --notes or a dirty checkout",
+    )
+    parser.add_argument(
         "--camera",
         action="store_true",
         help="also start a camera client, which gives the agent `fac screenshot` (decision 67)",
@@ -1440,6 +1524,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--autosave-minutes must be more than 0")
     if args.timelapse is not None and (args.timelapse <= 0 or not args.camera):
         parser.error("--timelapse needs more than 0 seconds and --camera")
+    if args.attempt is not None and (args.save is not None or args.notes is not None):
+        parser.error("--attempt starts from a fresh map; --save and --notes are refused")
 
     # SIGTERM (systemctl stop, kill), SIGHUP (a closed terminal) and a first
     # Ctrl-C end the run the way --timeout does: stop the agent, stop the world,
@@ -1447,7 +1533,8 @@ def main(argv: list[str] | None = None) -> int:
     # agent running, and systemd sends a second SIGTERM that must not cut that
     # cleanup short. A second Ctrl-C interrupts the runner at once.
     stop = threading.Event()
-    _set_on_signals(stop, (signal.SIGTERM, signal.SIGHUP, signal.SIGINT))
+    stop_info: dict[str, Any] = {}
+    _set_on_signals(stop, (signal.SIGTERM, signal.SIGHUP, signal.SIGINT), stop_info)
     # The stamp has one-second resolution, so two runs of one task started in
     # the same second would share a directory and the second would load the
     # first's world. The suffix keeps those directories apart.
@@ -1463,7 +1550,7 @@ def main(argv: list[str] | None = None) -> int:
         env_names=args.env,
         expose=[path.absolute() for path in args.expose],
         skills=[path.resolve() for path in args.skill],
-        seed=args.seed,
+        seed=None if args.attempt is not None else args.seed,
         camera=args.camera,
         timeout=args.timeout,
         setup=setup_file.read_text() if setup_file.exists() else None,
@@ -1475,6 +1562,8 @@ def main(argv: list[str] | None = None) -> int:
         autosave_minutes=args.autosave_minutes,
         timelapse=args.timelapse,
         stop=stop,
+        stop_info=stop_info,
+        attempt=args.attempt,
     )
     print(json.dumps(summary, indent=2))
     if args.until is not None:

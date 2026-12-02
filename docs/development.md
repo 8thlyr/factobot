@@ -114,6 +114,16 @@ The prompt has the agent keep `notes.md` in its working directory: its map, base
 
 `--skill DIR` (repeatable) copies a skill directory with a `SKILL.md` into the sandbox home, where the harness finds it on its own: `~/.claude/skills/<name>/` for Claude Code and `~/.omp/agent/skills/<name>/` for omp. Nothing else from the repository goes in. Claude Code reads `~/.claude/skills` only with the `user` setting source, so with skills it runs with `--setting-sources user,local` (the sandbox home has no other user settings), `--tools Bash,Read,Skill`, and without `--disable-slash-commands`, which turns skills off; its own bundled skills then show as well. omp runs with `--skills <names>`, a filter on skill names, in place of `--no-skills`. `summary.json` lists the skills under `skills`. A custom command after `--` takes no `--skill`.
 
+### Record run
+
+`mise run rocket-official ATTEMPT=attempts/<id>.json` is the rocket track with a
+pre-committed attempt (decision 98). Create the manifest with
+`python -m factobot.record new`, commit it, then run. The runner refuses
+`SAVE=`, `NOTES=`, a custom command and a dirty checkout, and checks the seed,
+task, skill, agent and model against the manifest. `mise run verify-run RUN=<run
+directory>` re-hashes every artifact and re-checks the attempt; it prints `PASS`
+or names what changed. `docs/run-record.md` lists the fields it writes.
+
 ### Timelapse
 
 `--timelapse SECONDS` (with `--camera`) has a playtest render the factory every SECONDS of game time, and `mise run rocket` does it every 30 (`TIMELAPSE=` changes it). Each frame is a 1920x1080 dev screenshot at noon, framed on the player force's buildings in the densest map chunks that hold 90% of them, with 12 tiles of margin, so far outposts and the lines to them stay out of the picture; the frame zooms out over a few frames as the factory grows and closes in slowly when it can (decision 89). Frames go to `timelapse/frame-NNNNNN.png` in the run directory, with one line each in `timelapse/frames.jsonl`: the tick, the wall time, the area shown, building counts and the science and rocket milestones so far. A frame is 3 to 5 MB, so a 9-hour run keeps about 5 GB.

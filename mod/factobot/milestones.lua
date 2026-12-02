@@ -137,8 +137,16 @@ function M.report()
     }
   end
   -- Lua can't write a JSON null; the daemon adds rocket_launched_tick: null
-  -- while there is none.
-  return { tick = game.tick, packs = result, rocket_launched_tick = s.rocket_launched }
+  -- while there is none. `speed` and `paused` let the runner sample the clock
+  -- on the poll it already makes, so a changed speed or a paused tick is in
+  -- the summary instead of surviving only in the server log.
+  return {
+    tick = game.tick,
+    speed = game.speed,
+    paused = game.tick_paused,
+    packs = result,
+    rocket_launched_tick = s.rocket_launched,
+  }
 end
 
 return M

@@ -583,6 +583,12 @@ local function step_walk(character, job)
   if outcome == "arrived" then
     finish(job, "done")
   elseif outcome == STUCK then
+    -- A walk that stops against terrain leaves the body where the next walk
+    -- may also have no route. Step clear once and carry on, as a player
+    -- holding a direction key would, instead of ending the walk there.
+    if M.free_body(character, job) then
+      return
+    end
     local away = distance(character.position, job.target)
     finish(job, "failed", { error = string.format("%s, %.1f tiles from the target", STUCK, away) })
   elseif outcome then
@@ -855,7 +861,7 @@ local function no_path_reason(character, target, line, unfinished)
     return "no path: nothing walkable reaches that point"
   end
   if not explored then
-    return "no path: nothing walkable reaches that point"
+    return "no path: that ground is not explored yet; walk to it in shorter legs"
   end
   closed, room, bounds = room_around(character, layers, target)
   if closed then
@@ -940,11 +946,14 @@ end
 -- The pathfinder plans no route from where the character's box touches
 -- anything, whatever the goal (probed on 2.1.24 with seed 1's cliffs: from
 -- a body touching a cliff's slanted face, a start 1/256 tile east routes).
--- Walking into a slanted cliff face leaves the body touching it, while
--- walking into a building's straight side leaves a 1/256 tile gap, which
--- the pathfinder accepts.
--- A box grown by this much overlaps what the body is pressed against.
-M.PRESSED = 0.0035
+-- Walking into a slanted cliff face can leave a gap wider than a building's
+-- 1/256: the 2026-11-15 run stopped 0.01 tiles from a cliff and every later
+-- route failed. A margin wider than that gap is therefore needed to notice
+-- the wedge. It is only consulted after the pathfinder has refused a route,
+-- so the extra width cannot turn a working route into a nudge; a body that
+-- is a 1/256 gap from a building and has no route for another reason just
+-- walks a step clear before the route is planned again.
+M.PRESSED = 1 / 64
 
 -- What the body's box, grown by `margin` tiles, overlaps, or nil.
 function M.touching(character, margin)

@@ -2,7 +2,7 @@
 
 `python -m factobot.playtest` writes one directory, named with `--out` (by default `target/playtests/<task>-<timestamp>-<random>`, where `<random>` is 8 hex digits so two runs started in the same second get different directories). A directory that already holds a world (`world/save.zip` or `world/calls.jsonl`) is refused. `summary.json` in that directory is the record of what ran. The runner writes it to a temporary file in the directory and moves it into place, so a signal during the write does not leave a truncated file.
 
-`schema` is `1`. This document describes that shape.
+`schema` is `2`. This document describes that shape. An attempt run also writes `attempt.json`, `MANIFEST.sha256`, and checks them with `python -m factobot.record verify`.
 
 ## `summary.json`
 
@@ -10,7 +10,7 @@ Times are UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ`. `started_at` is taken when the run
 
 `git` is the checkout that contains the working directory the run was started from: `commit` is `git rev-parse HEAD`, and `dirty` is true when `git status --porcelain` prints anything (staged, unstaged or untracked). `git` is null outside a checkout, and when git cannot name `HEAD`.
 
-`versions.factobot` is the installed Python package version. `versions.game` and `versions.mod` are `script.active_mods` for `base` and `factobot`, and `game_speed` is `game.speed`, read from the world once it is up. `versions.protocol` is the protocol version this package speaks. `versions.game`, `versions.mod` and `game_speed` are null when that read did not happen or the world did not report a string or a number.
+`versions.factobot` is the installed Python package version. `versions.game` and `versions.mod` are `script.active_mods` for `base` and `factobot`, and `game_speed` is `game.speed`, read from the world once it is up. `versions.protocol` is the protocol version this package speaks. `versions.game`, `versions.mod` and `game_speed` are null when that read did not happen or the world did not report a string or a number. `clock` samples `game.speed` and `game.tick_paused` on every poll, so a speed change or a paused tick appears there even though `game_speed` is one boot-time read.
 
 `task_sha256` is the SHA-256 of the task text (the task file's contents, not the preamble the harness adds in front of it). `setup_sha256` is the SHA-256 of the setup Lua, and null when the run had no setup file. Both are lowercase hex of the UTF-8 text.
 
@@ -20,7 +20,7 @@ Times are UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ`. `started_at` is taken when the run
 
 | Key | Type | Null when |
 |---|---|---|
-| `schema` | integer | never. `1` for this shape |
+| `schema` | integer | never. `2` for this shape |
 | `started_at` | string | never |
 | `ended_at` | string | never |
 | `git` | object | outside a git checkout, or when git cannot name `HEAD` |
@@ -32,6 +32,29 @@ Times are UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ`. `started_at` is taken when the run
 | `versions.mod` | string | the world was not read, or did not report `factobot` |
 | `versions.protocol` | integer | never |
 | `game_speed` | number | the world was not read, or did not report a speed |
+| `clock` | object | never |
+| `clock.samples` | integer | never. Polls that reported a speed |
+| `clock.speed_min` | number | no sample reported one |
+| `clock.speed_max` | number | no sample reported one |
+| `clock.speed_changes` | integer | never. Times the sampled speed changed |
+| `clock.paused_samples` | integer | never. Polls with `game.tick_paused` true |
+| `git_end` | object | outside a checkout, or when git cannot name `HEAD` at the end |
+| `attempt` | object | the run did not use `--attempt` |
+| `attempt.id` | string | not present when `attempt` is null |
+| `attempt.base_commit` | string | not present when `attempt` is null |
+| `attempt.created_at` | string | not present when `attempt` is null |
+| `attempt.sha256` | string | not present when `attempt` is null. The copied `attempt.json` |
+| `map` | object | the run did not use `--attempt` |
+| `map.seed` | integer | not present when `map` is null |
+| `map.save` | null | always null in an attempt |
+| `map.settings_sha256` | string | `world/map-gen-settings.json` was not written |
+| `map.world_hash_start` | object | the world hash could not be read at boot |
+| `map.world_hash_end` | object | the world hash could not be read at the end |
+| `stop` | object | the run was not stopped by a signal |
+| `stop.signum` | integer | not present when `stop` is null |
+| `stop.signal` | string | not present when `stop` is null |
+| `stop.at` | string | not present when `stop` is null |
+| `stop.tick` | integer | not present when `stop` is null |
 | `task_sha256` | string | never |
 | `setup_sha256` | string | the run had no setup file |
 | `skill_sha256` | object | never. Empty when no skill was installed. Each value is a string |
@@ -80,6 +103,8 @@ Times are UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ`. `started_at` is taken when the run
 | Path | What it holds |
 |---|---|
 | `started` | Empty file, created when the run directory is made. `agent-view` orders runs by its modification time. |
+| `attempt.json` | The pre-committed attempt manifest, copied byte for byte. Present only with `--attempt`. |
+| `MANIFEST.sha256` | `sha256  relative/path` for every file in the run directory except itself and `.summary.*.tmp`, written after `summary.json`. `python -m factobot.record verify RUN_DIR` checks it. |
 | `transcript.jsonl` | The harness's stdout. Absent when the agent never started. |
 | `world/save.zip` | The save the server writes when it quits. Absent when the world never booted. |
 | `world/calls.jsonl` | The daemon's call log, appended while the world runs. |
@@ -91,3 +116,30 @@ Times are UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ`. `started_at` is taken when the run
 | `timelapse/launch/frame-NNNNNN.jpg` | The launch clip (decision 95), when `--timelapse` is set and the agent launched a rocket: 1920x1080 shots of the silo from the launch order until the rocket has left the picture, numbered from 1. |
 | `timelapse/launch/frames.jsonl` | One line per shot: `frame`, `file`, `tick`, `box` (left, top, right, bottom in tiles), `zoom`, `silo` (its x and y) and `rocket_y` (the rocket's y, null when the silo holds no rocket). |
 | `notes.md` | The agent's `notes.md`, copied at each autosave and when the run ends (decision 85). Absent when the agent wrote none. |
+
+## Record runs
+
+A record run starts from an attempt committed before the map exists:
+
+```sh
+python -m factobot.record new attempts/2026-12-02-rocket-1.json \
+  --task playtests/rocket.md --skill skills/factorio-rocket \
+  --agent omp --model claude-opus-5-5
+git add attempts/2026-12-02-rocket-1.json
+git commit -m "Attempt: 2026-12-02 rocket 1"
+mise run rocket-official ATTEMPT=attempts/2026-12-02-rocket-1.json
+mise run verify-run RUN=target/playtests/rocket-<timestamp>-<random>
+```
+
+The manifest fixes the seed (random unless `--seed`), the task and skill tree
+hashes, the agent, the model and the base commit. The runner refuses `--save`,
+`--notes`, a custom command and a dirty checkout, and refuses a seed, task,
+skill, agent or model that differs from the manifest. The summary records the
+map settings hash, the world hash at the start and end, a clock sample on every
+poll, the exit signal and the git state at the end, and `MANIFEST.sha256` hashes
+every artifact. `verify` re-hashes them and re-checks that binding.
+
+The camera and timelapse stay on in the official task, since the video is the
+public artifact and the measured game-time cost is about 11 s. A run that cannot
+afford the camera can pass `--no-camera` when creating the attempt and a matching
+run; `verify` does not require either.
