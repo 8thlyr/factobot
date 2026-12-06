@@ -299,18 +299,37 @@ mod tests {
         assert!(matches!(err, RconError::Protocol(_)), "{err}");
     }
 
-    /// Speaks just enough RCON for `connect` and `exec`: one command per connection.
-    async fn serve_one(
-        sock: &mut tokio::net::TcpStream,
-        reply: impl AsyncFnOnce(Packet, &mut tokio::net::TcpStream),
-    ) {
-        let auth = read_packet(sock).await.unwrap();
-        assert_eq!(auth.kind, TYPE_AUTH);
-        sock.write_all(&encode(auth.id, TYPE_AUTH_RESPONSE, ""))
-            .await
-            .unwrap();
-        let command = read_packet(sock).await.unwrap();
-        reply(command, sock).await;
+    /// Accepts RCON clients on a loopback port and hands each authenticated
+    /// connection to the test, in order. The port is an ephemeral one, so any
+    /// other local process can connect to it too; a connection that does not
+    /// open with an auth packet is dropped rather than counted as the client.
+    /// Every connection gets its own task, so a stray one never blocks the
+    /// real client.
+    fn serve_clients(
+        listener: tokio::net::TcpListener,
+    ) -> tokio::sync::mpsc::UnboundedReceiver<tokio::net::TcpStream> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let Ok(auth) = read_packet(&mut sock).await else {
+                        return;
+                    };
+                    if auth.kind != TYPE_AUTH {
+                        return;
+                    }
+                    if sock
+                        .write_all(&encode(auth.id, TYPE_AUTH_RESPONSE, ""))
+                        .await
+                        .is_ok()
+                    {
+                        let _ = tx.send(sock);
+                    }
+                });
+            }
+        });
+        rx
     }
 
     fn listen() -> (tokio::net::TcpListener, String) {
@@ -323,33 +342,27 @@ mod tests {
     #[tokio::test]
     async fn a_timeout_mid_packet_reconnects_for_the_next_command() {
         let (listener, addr) = listen();
+        let mut clients = serve_clients(listener);
         let server = tokio::spawn(async move {
-            let (mut sock, _) = listener.accept().await.unwrap();
-            let partial = tokio::spawn(async move {
-                serve_one(
-                    &mut sock,
-                    async |command, sock: &mut tokio::net::TcpStream| {
-                        let packet = encode(command.id, TYPE_RESPONSE_VALUE, "cut-off");
-                        sock.write_all(&packet[..2]).await.unwrap();
-                        // Stay quiet so the client gives up mid-frame.
-                        tokio::time::sleep(Duration::from_secs(5)).await;
-                    },
-                )
-                .await;
+            let mut first = clients.recv().await.unwrap();
+            let command = read_packet(&mut first).await.unwrap();
+            assert_eq!(command.body, "partial");
+            // Send two bytes of the reply, then stay quiet so the client gives
+            // up mid-frame. The connection is held until the test is done.
+            let held = tokio::spawn(async move {
+                let packet = encode(command.id, TYPE_RESPONSE_VALUE, "cut-off");
+                first.write_all(&packet[..2]).await.unwrap();
+                tokio::time::sleep(Duration::from_secs(5)).await;
             });
 
-            let (mut sock, _) = listener.accept().await.unwrap();
-            serve_one(
-                &mut sock,
-                async |command, sock: &mut tokio::net::TcpStream| {
-                    assert_eq!(command.body, "next");
-                    sock.write_all(&encode(command.id, TYPE_RESPONSE_VALUE, "ok"))
-                        .await
-                        .unwrap();
-                },
-            )
-            .await;
-            partial.abort();
+            let mut second = clients.recv().await.unwrap();
+            let command = read_packet(&mut second).await.unwrap();
+            assert_eq!(command.body, "next");
+            second
+                .write_all(&encode(command.id, TYPE_RESPONSE_VALUE, "ok"))
+                .await
+                .unwrap();
+            held.abort();
         });
 
         let timeout = Duration::from_millis(1000);
