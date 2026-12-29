@@ -38,5 +38,5 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 multiple-versions = "deny"
 wildcards = "deny"
 skip = [
-    { crate = "syn@2.0.119", reason = "tracing-attributes 0.1.31 still depends on syn 2. clap_derive, serde_derive, thiserror-impl and tokio-macros depend on syn 3." },
+    { crate = "windows-link@0.2.1", reason = "windows-sys 0.61 requires 0.2, while Tokio 1.55 requires 0.101. These macros share no runtime state. Remove when both use the same version." },
 ]
